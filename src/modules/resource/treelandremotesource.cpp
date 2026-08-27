@@ -1337,7 +1337,7 @@ QList<DebugEvent> TreelandRemoteSource::getEvents(quint64 afterSeq)
     m_eventIdleTimer->start(EventCaptureIdleMs);
 
     QList<DebugEvent> result;
-    for (const auto &e : m_events) {
+    for (const auto &e : std::as_const(m_events)) {
         if (e.seq() > afterSeq)
             result.append(e);
     }

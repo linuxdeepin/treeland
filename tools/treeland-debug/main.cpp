@@ -1766,7 +1766,7 @@ static int runTop(Session &session, int timeoutMs, int intervalMs)
             }
         }
         // Update prevFrames for next cycle.
-        for (const auto &r : rows)
+        for (const auto &r : std::as_const(rows))
             prevFrames[r.id] = r.frames;
 
         // Sort by framesDelta descending (most active first).
@@ -1974,7 +1974,7 @@ static int runEvents(Session &session, int timeoutMs, int intervalMs)
             QCoreApplication::quit();
             return;
         }
-        for (const auto &e : events) {
+        for (const auto &e : std::as_const(events)) {
             lastSeq = std::max(lastSeq, e.seq());
             const QString time = QDateTime::fromMSecsSinceEpoch(e.timestampMs()).toString("HH:mm:ss.zzz");
             QString targetName;

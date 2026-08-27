@@ -155,7 +155,10 @@ void WExtImageCaptureSourceV1Impl::start(bool with_cursors)
     m_renderer->setCacheBuffer(false);
     m_renderer->setVisible(false);
     m_renderer->setOutput(m_output);
-    m_renderer->setSourceList({m_renderRoot.data()}, true);
+    // Offscreen: the renderer only draws into the buffer the capture client
+    // hands us; the viewport carries the capture target's mapping and damage.
+    m_captureViewport = std::make_shared<WSGViewport>();
+    m_renderer->attachViewport(m_captureViewport, m_renderRoot.data(), true);
 
     // The native frame event supplies the client targets while QRhi is recording.
     if (!m_frameConnection) {
@@ -214,6 +217,7 @@ void WExtImageCaptureSourceV1Impl::releaseRendering()
 
     m_pendingFrames.clear();
     delete m_renderer.data();
+    m_captureViewport.reset();
     delete m_renderRoot.data();
 }
 
@@ -312,9 +316,15 @@ void WExtImageCaptureSourceV1Impl::renderFrame()
     if (sizeChanged)
         updateConstraints(pixelSize);
 
+    // The renderer's settle step is the single "should this produce a frame"
+    // decision: tracker-committed damage while tracking is on, scene dirtiness
+    // otherwise. beginRender()'s forced full paint is a separate concern (the
+    // client buffer has no history), so it must not drive this event.
+    const bool redraw = m_renderer->settleDamage();
+
     WPixmanRegion damage;
-    if (sizeChanged || m_renderer->isSceneDirty()
-        || devicePixelRatio != m_renderer->currentDevicePixelRatio()) {
+    if (sizeChanged || redraw
+        || devicePixelRatio != m_renderer->devicePixelRatio()) {
         pixman_region32_union_rect(damage, damage, 0, 0, pixelSize.width(), pixelSize.height());
     }
 
@@ -351,7 +361,7 @@ void WExtImageCaptureSourceV1Impl::copy_frame(struct wlr_ext_image_capture_sourc
 }
 
 void WExtImageCaptureSourceV1Impl::copy_frame(wlr_ext_image_copy_capture_frame_v1 *dst_frame,
-                                              [[maybe_unused]] wlr_ext_image_capture_source_v1_frame_event *frame_event)
+                                              wlr_ext_image_capture_source_v1_frame_event *frame_event)
 {
     Q_ASSERT(dst_frame);
 
@@ -375,6 +385,18 @@ void WExtImageCaptureSourceV1Impl::copy_frame(wlr_ext_image_copy_capture_frame_v
         return;
     }
 
+    // The frame event's damage is the part of the destination buffer the
+    // client still needs updated: the client did not draw it, so this is the
+    // buffer age for the copy. Without an event, assume the whole buffer.
+    WDamageRegion bufferAgeDamage(true);
+    if (frame_event && frame_event->damage) {
+        const WPixmanRegion damage(frame_event->damage);
+        const QRect fullRect(QPoint(0, 0), QSize(source.width, source.height));
+        bufferAgeDamage = (WPixmanRegion(fullRect) - damage).isEmpty()
+            ? WDamageRegion(true)
+            : WDamageRegion(damage, false);
+    }
+
     auto *renderer = m_output->renderer();
     const bool isSoftware = wlr_renderer_is_pixman(renderer);
 
@@ -386,8 +408,8 @@ void WExtImageCaptureSourceV1Impl::copy_frame(wlr_ext_image_copy_capture_frame_v
             return;
         }
 
-        if (beginRender(dst_frame, buffer))
-            finishRender(dst_frame, buffer);
+        if (beginRender(dst_frame, buffer, bufferAgeDamage))
+            finishRender(dst_frame, bufferAgeDamage);
         return;
     }
 
@@ -404,36 +426,62 @@ void WExtImageCaptureSourceV1Impl::copy_frame(wlr_ext_image_copy_capture_frame_v
         return;
     }
 
-    renderShm(dst_frame, buffer);
+    renderShm(dst_frame, buffer, bufferAgeDamage);
 }
 
-void WExtImageCaptureSourceV1Impl::renderShm(wlr_ext_image_copy_capture_frame_v1 *frame, wlr_buffer *buffer)
+void WExtImageCaptureSourceV1Impl::renderShm(wlr_ext_image_copy_capture_frame_v1 *frame,
+                                             wlr_buffer *buffer,
+                                             const WDamageRegion &bufferAgeDamage)
 {
-    // beginRender() opens and closes its own read access while importing the
-    // pixman texture; wlr_buffer forbids nesting, so open the write access only
-    // after that import and keep it open for the whole paint.
-    if (!beginRender(frame, buffer))
+    // The software renderer writes into the shm buffer through its imported
+    // pixman image. Importing closed its read access already, so open the write
+    // access for the whole paint and release it before reporting the frame.
+    if (!beginRender(frame, buffer, bufferAgeDamage))
         return;
 
-    void *data;
-    uint32_t format;
-    size_t stride;
-    if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_WRITE, &data, &format, &stride)) {
+    void *data = nullptr;
+    uint32_t format = 0;
+    size_t stride = 0;
+    if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_WRITE,
+                                          &data, &format, &stride)) {
         m_renderer->endRender();
+        m_lockedCaptureBuffer.reset();
         wlr_ext_image_copy_capture_frame_v1_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
         return;
     }
 
-    finishRender(frame, buffer);
+    m_renderer->render(bufferAgeDamage);
     wlr_buffer_end_data_ptr_access(buffer);
+    m_renderer->endRender();
+
+    auto &pending = m_pendingFrames.emplace_back();
+    pending.frame = frame;
+    pending.buffer = std::move(m_lockedCaptureBuffer);
+    pending.destroyListener.init(&frame->events.destroy, &pending, &PendingFrame::invalidate);
 }
 
-bool WExtImageCaptureSourceV1Impl::beginRender(wlr_ext_image_copy_capture_frame_v1 *dst_frame, wlr_buffer *buffer)
+bool WExtImageCaptureSourceV1Impl::beginRender(wlr_ext_image_copy_capture_frame_v1 *dst_frame,
+                                               wlr_buffer *buffer,
+                                               const WDamageRegion &bufferAgeDamage)
 {
-    if (!m_renderer->beginRender(buffer, m_renderWindow->effectiveDevicePixelRatio(),
-                                 WBufferRenderer::RedirectOpenGLContextDefaultFrameBufferObject,
-                                 WGlobal::ColorLoadPolicy::Clear)) {
-        qCWarning(lcWlImageCapture) << "Cannot use client buffer as a capture render target";
+    // The renderer borrows the buffer for the whole beginRender()…endRender()
+    // cycle, so hold a lock across it; finishRender() hands it to the pending
+    // frame.
+    if (!wlr_buffer_lock(buffer)) {
+        wlr_ext_image_copy_capture_frame_v1_fail(dst_frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN);
+        return false;
+    }
+    m_lockedCaptureBuffer.reset(buffer);
+
+    m_renderer->setDevicePixelRatio(m_renderWindow->effectiveDevicePixelRatio());
+    // The frame event says which buffer areas the client still has to update;
+    // everything else already holds the previous frame. A full-damage event
+    // means the target content cannot be trusted and is cleared instead.
+    const auto mode = bufferAgeDamage.isFull ? WGlobal::ColorLoadPolicy::Clear
+                                             : WGlobal::ColorLoadPolicy::Preserve;
+    if (!m_renderer->beginRender(buffer, mode)) {
+        qCWarning(lcWlImageCapture) << "Cannot render the capture into the client buffer";
+        m_lockedCaptureBuffer.reset();
         wlr_ext_image_copy_capture_frame_v1_fail(dst_frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN);
         return false;
     }
@@ -441,16 +489,18 @@ bool WExtImageCaptureSourceV1Impl::beginRender(wlr_ext_image_copy_capture_frame_
     return true;
 }
 
-void WExtImageCaptureSourceV1Impl::finishRender(wlr_ext_image_copy_capture_frame_v1 *dst_frame, wlr_buffer *buffer)
+void WExtImageCaptureSourceV1Impl::finishRender(wlr_ext_image_copy_capture_frame_v1 *dst_frame,
+                                                const WDamageRegion &bufferAgeDamage)
 {
-    // Keep the client buffer alive until endFrame, even if the protocol frame dies.
+    m_renderer->render(bufferAgeDamage);
+    m_renderer->endRender();
+
+    // Keep the client buffer alive until the frame is reported ready, even if
+    // the protocol frame dies first.
     auto &pending = m_pendingFrames.emplace_back();
     pending.frame = dst_frame;
-    pending.buffer.reset(wlr_buffer_lock(buffer));
+    pending.buffer = std::move(m_lockedCaptureBuffer);
     pending.destroyListener.init(&dst_frame->events.destroy, &pending, &PendingFrame::invalidate);
-
-    m_renderer->render(0, {});
-    m_renderer->endRender();
 }
 
 wlr_ext_image_capture_source_v1_cursor *WExtImageCaptureSourceV1Impl::get_pointer_cursor(

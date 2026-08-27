@@ -11,11 +11,16 @@
 #include "wsgtextureprovider.h"
 #include "private/wprivateaccessor_p.h"
 #include "wsgbatchrenderer_p.h"
+#include "wsgdamagetracker_p.h"
+#include "wsgdamagenode_p.h"
+#include "woutput.h"
+#include "woutputrenderwindow.h"
 
 #include <wlr_all.h>
 
 #include <QSGImageNode>
 #include <QSGSimpleRectNode>
+#include <QPainter>
 
 #include <private/qsgsoftwarerenderer_p.h>
 #include <private/qsgsoftwarerenderablenodeupdater_p.h>
@@ -50,19 +55,6 @@ inline static WImageRenderTarget *getImageFrom(const QQuickRenderTarget &rt)
     return static_cast<WImageRenderTarget*>(d->u.paintDevice);
 }
 
-static const wlr_drm_format *pickFormat(wlr_renderer *renderer, uint32_t format)
-{
-    auto r = renderer;
-    if (!r->impl->get_render_formats) {
-        return nullptr;
-    }
-    const wlr_drm_format_set *format_set = r->impl->get_render_formats(r);
-    if (!format_set)
-        return nullptr;
-
-    return wlr_drm_format_set_get(format_set, format);
-}
-
 static void applyTransform(QSGSoftwareRenderer *renderer, const QTransform &t)
 {
     if (t.isIdentity())
@@ -81,9 +73,7 @@ static void applyTransform(QSGSoftwareRenderer *renderer, const QTransform &t)
 }
 
 WBufferRenderer::WBufferRenderer(QQuickItem *parent)
-    : QQuickItem(parent)
-    , m_cacheBuffer(true)
-    , m_hideSource(false)
+    : QQuickItem(*new WBufferRendererPrivate, parent)
 {
     // ensure graphical resources are released before scene graph is invalidated
     // since WBufferRenderer's ItemHasContent bit is unset
@@ -100,102 +90,119 @@ WBufferRenderer::WBufferRenderer(QQuickItem *parent)
 
 WBufferRenderer::~WBufferRenderer()
 {
+    Q_D(WBufferRenderer);
     cleanTextureProvider();
-    resetSources();
+    detachViewport();
 
-    delete m_renderHelper;
+    delete d->renderHelper;
 }
 
 WOutput *WBufferRenderer::output() const
 {
-    return m_output;
+    Q_D(const WBufferRenderer);
+    return d->output;
 }
 
 void WBufferRenderer::setOutput(WOutput *output)
 {
-    if (m_output == output)
+    Q_D(WBufferRenderer);
+    if (d->output == output)
         return;
-    m_output = output;
-    markSceneDirty();
+    d->output = output;
+    notifySceneGraphChanged();
 }
 
-int WBufferRenderer::sourceCount() const
+std::weak_ptr<WSGViewport> WBufferRenderer::viewport() const
 {
-    return m_sourceList.size();
+    Q_D(const WBufferRenderer);
+    return d->viewport;
 }
 
-QList<QQuickItem*> WBufferRenderer::sourceList() const
+QQuickItem *WBufferRenderer::source() const
 {
-    QList<QQuickItem*> list;
-    list.reserve(m_sourceList.size());
-
-    for (const Data &i : std::as_const(m_sourceList))
-        list.append(i.source);
-
-    return list;
+    Q_D(const WBufferRenderer);
+    return d->source;
 }
 
-void WBufferRenderer::setSourceList(QList<QQuickItem*> sources, bool hideSource)
+void WBufferRenderer::attachViewport(std::weak_ptr<WSGViewport> viewport, QQuickItem *source,
+                                     bool hideSource)
 {
-    bool changed = sources.size() != m_sourceList.size() || m_hideSource != hideSource;
-    if (!changed) {
-        for (int i = 0; i < sources.size(); ++i) {
-            if (sources.at(i) != m_sourceList.at(i).source) {
-                changed = true;
-                break;
-            }
-        }
+    Q_D(WBufferRenderer);
+    const auto sameOwner = [](const auto &a, const auto &b) {
+        return !a.owner_before(b) && !b.owner_before(a);
+    };
+
+    if (viewport.expired()) {
+        detachViewport();
+        return;
     }
 
-    if (!changed)
+    if (sameOwner(d->viewport, viewport) && d->source == source && d->hideSource == hideSource)
         return;
 
-    resetSources();
-    m_hideSource = hideSource;
+    detachViewport();
 
-    for (auto s : std::as_const(sources)) {
-        m_sourceList.append({s, nullptr});
+    d->viewport = viewport;
+    d->source = source;
+    d->hideSource = hideSource;
 
-        if (isRootItem(s))
-            continue;
-
-        connect(s, &QQuickItem::destroyed, this, [this] {
-            const int index = indexOfSource(static_cast<QQuickItem*>(sender()));
-            Q_ASSERT(index >= 0);
-            // destroySource accesses m_sourceList[index], so must be called before removeAt
-            destroySource(index);
-            m_sourceList.removeAt(index);
-            markSceneDirty();
+    if (d->source) {
+        d->sourceDestroyed = connect(d->source, &QObject::destroyed, this, [this, d] {
+            d->source = nullptr;
+            detachViewport();
+            notifySceneGraphChanged();
         });
-
-        auto d = QQuickItemPrivate::get(s);
-        d->refFromEffectItem(m_hideSource);
+        QQuickItemPrivate::get(d->source)->refFromEffectItem(d->hideSource);
     }
 
-    markSceneDirty();
+    markFullDamage();
+    notifySceneGraphChanged();
 }
 
-bool WBufferRenderer::isSceneDirty() const
+void WBufferRenderer::detachViewport()
 {
-    return m_sceneDirty;
-}
+    Q_D(WBufferRenderer);
+    d->state.consumedViewportFrameIndex = -1;
 
-void WBufferRenderer::markSceneDirty()
-{
-    m_sceneDirty = true;
-    Q_EMIT sceneGraphChanged();
+    markFullDamage();
+
+    if (d->batchRenderer) {
+        if (auto *tracker = d->batchRenderer->damageTracker()) {
+            if (auto viewport = d->viewport.lock())
+                tracker->removeViewport(viewport.get());
+        }
+        d->batchRenderer = nullptr;
+    }
+
+    QObject::disconnect(d->sourceDestroyed);
+
+    if (d->selfManagedRenderer) {
+        delete d->renderer;
+    }
+    d->renderer = nullptr;
+
+    if (d->source) {
+        auto priv = QQuickItemPrivate::get(d->source);
+        if (!priv->inDestructor)
+            priv->derefFromEffectItem(d->hideSource);
+        d->source = nullptr;
+    }
+    d->viewport.reset();
+    d->hideSource = false;
 }
 
 bool WBufferRenderer::cacheBuffer() const
 {
-    return m_cacheBuffer;
+    Q_D(const WBufferRenderer);
+    return d->cacheBuffer;
 }
 
 void WBufferRenderer::setCacheBuffer(bool newCacheBuffer)
 {
-    if (m_cacheBuffer == newCacheBuffer)
+    Q_D(WBufferRenderer);
+    if (d->cacheBuffer == newCacheBuffer)
         return;
-    m_cacheBuffer = newCacheBuffer;
+    d->cacheBuffer = newCacheBuffer;
     updateTextureProvider();
 
     Q_EMIT cacheBufferChanged();
@@ -203,9 +210,10 @@ void WBufferRenderer::setCacheBuffer(bool newCacheBuffer)
 
 void WBufferRenderer::lockCacheBuffer(QObject *owner)
 {
-    if (m_cacheBufferLocker.contains(owner))
+    Q_D(WBufferRenderer);
+    if (d->cacheBufferLocker.contains(owner))
         return;
-    m_cacheBufferLocker.append(owner);
+    d->cacheBufferLocker.append(owner);
     connect(owner, &QObject::destroyed, this, [this] {
         unlockCacheBuffer(sender());
     });
@@ -214,7 +222,8 @@ void WBufferRenderer::lockCacheBuffer(QObject *owner)
 
 void WBufferRenderer::unlockCacheBuffer(QObject *owner)
 {
-    auto ok = m_cacheBufferLocker.removeOne(owner);
+    Q_D(WBufferRenderer);
+    auto ok = d->cacheBufferLocker.removeOne(owner);
     Q_ASSERT(ok);
     ok = disconnect(owner, &QObject::destroyed, this, nullptr);
     Q_ASSERT(ok);
@@ -223,50 +232,86 @@ void WBufferRenderer::unlockCacheBuffer(QObject *owner)
 
 QColor WBufferRenderer::clearColor() const
 {
-    return m_clearColor;
+    Q_D(const WBufferRenderer);
+    return d->clearColor;
 }
 
 void WBufferRenderer::setClearColor(const QColor &clearColor)
 {
-    m_clearColor = clearColor;
+    Q_D(WBufferRenderer);
+    d->clearColor = clearColor;
 }
 
-QSGRenderer *WBufferRenderer::currentRenderer() const
+QSGRenderer *WBufferRenderer::renderer() const
 {
-    return state.renderer;
+    Q_D(const WBufferRenderer);
+    return d->renderer;
 }
 
-WSGBatchRenderer::Renderer *WBufferRenderer::currentBatchRenderer() const
+WSGBatchRenderer::Renderer *WBufferRenderer::batchRenderer() const
 {
-    Q_ASSERT(state.renderer == state.batchRenderer);
-    return state.batchRenderer;
+    Q_D(const WBufferRenderer);
+    return d->batchRenderer;
 }
 
-qreal WBufferRenderer::currentDevicePixelRatio() const
+qreal WBufferRenderer::devicePixelRatio() const
 {
-    return state.devicePixelRatio;
+    Q_D(const WBufferRenderer);
+    return d->devicePixelRatio;
 }
 
 const QMatrix4x4 &WBufferRenderer::currentWorldTransform() const
 {
-    return state.worldTransform;
+    Q_D(const WBufferRenderer);
+    return d->state.worldTransform;
 }
 
 wlr_buffer *WBufferRenderer::currentBuffer() const
 {
-    return state.buffer.get();
+    Q_D(const WBufferRenderer);
+    return d->state.target;
+}
+
+QSize WBufferRenderer::currentBufferSize() const
+{
+    Q_D(const WBufferRenderer);
+    if (!d->state.target)
+        return {};
+    return QSize(d->state.target->width, d->state.target->height);
 }
 
 wlr_buffer *WBufferRenderer::lastBuffer() const
 {
-    return m_lastBuffer;
+    Q_D(const WBufferRenderer);
+    return d->lastBuffer;
+}
+
+QSize WBufferRenderer::lastBufferSize() const
+{
+    Q_D(const WBufferRenderer);
+    if (!d->lastBuffer)
+        return {};
+    return QSize(d->lastBuffer->width, d->lastBuffer->height);
+}
+
+const WDamageRegion &WBufferRenderer::lastFlushRegion() const
+{
+    Q_D(const WBufferRenderer);
+    return d->lastFlushRegion;
+}
+
+const WDamageRegion &WBufferRenderer::lastRenderRegion() const
+{
+    Q_D(const WBufferRenderer);
+    return d->lastRenderRegion;
 }
 
 QRhiTexture *WBufferRenderer::currentRenderTarget() const
 {
-    if (!state.sgRenderTarget.rt)
+    Q_D(const WBufferRenderer);
+    if (!d->state.sgRenderTarget.rt)
         return nullptr;
-    auto textureRT = static_cast<QRhiTextureRenderTarget*>(state.sgRenderTarget.rt);
+    auto textureRT = static_cast<QRhiTextureRenderTarget*>(d->state.sgRenderTarget.rt);
     auto colorAttachment = textureRT->description().colorAttachmentAt(0);
     if (!colorAttachment)
         return nullptr;
@@ -275,17 +320,8 @@ QRhiTexture *WBufferRenderer::currentRenderTarget() const
 
 bool WBufferRenderer::isColorPreserved() const
 {
-    return state.renderTarget.colorPreserved();
-}
-
-const wlr_damage_ring *WBufferRenderer::damageRing() const
-{
-    return m_damageRing.get();
-}
-
-wlr_damage_ring *WBufferRenderer::damageRing()
-{
-    return m_damageRing.get();
+    Q_D(const WBufferRenderer);
+    return d->state.renderTarget.colorPreserved();
 }
 
 bool WBufferRenderer::isTextureProvider() const
@@ -300,26 +336,34 @@ QSGTextureProvider *WBufferRenderer::textureProvider() const
 
 WSGTextureProvider *WBufferRenderer::wTextureProvider() const
 {
+    Q_D(const WBufferRenderer);
     auto w = qobject_cast<WOutputRenderWindow*>(window());
-    auto d = QQuickItemPrivate::get(this);
-    if (!w || !d->sceneGraphRenderContext() || QThread::currentThread() != d->sceneGraphRenderContext()->thread()) {
+    auto priv = QQuickItemPrivate::get(this);
+    if (!w || !priv->sceneGraphRenderContext() || QThread::currentThread() != priv->sceneGraphRenderContext()->thread()) {
         qCWarning(lcWlBufferRenderer, "WBufferRenderer::textureProvider: can only be queried on the rendering thread of an WOutputRenderWindow");
         return nullptr;
     }
 
-    if (!m_textureProvider) {
-        m_textureProvider.reset(new WSGTextureProvider(w));
-        m_textureProvider->setBuffer(m_lastBuffer);
+    if (!d->textureProvider) {
+        d->textureProvider.reset(new WSGTextureProvider(w));
+        d->textureProvider->setBuffer(d->lastBuffer);
     }
 
-    return m_textureProvider.get();
+    return d->textureProvider.get();
+}
+
+QTransform WBufferRenderer::inputMapToOutput(const QSize &pixelSize) const
+{
+    Q_D(const WBufferRenderer);
+    auto viewport = d->viewport.lock();
+    Q_ASSERT(viewport);
+    return inputMapToOutput(viewport->sourceRect(), viewport->targetRect(),
+                            pixelSize, d->devicePixelRatio);
 }
 
 QTransform WBufferRenderer::inputMapToOutput(const QRectF &sourceRect, const QRectF &targetRect,
                                              const QSize &pixelSize, const qreal devicePixelRatio)
 {
-    Q_ASSERT(pixelSize.isValid());
-
     QTransform t;
     const auto outputSize = QSizeF(pixelSize) / devicePixelRatio;
 
@@ -341,97 +385,46 @@ QTransform WBufferRenderer::inputMapToOutput(const QRectF &sourceRect, const QRe
     return t;
 }
 
-bool WBufferRenderer::beginRender(wlr_buffer *renderTarget, qreal devicePixelRatio,
-                                  RenderFlags flags, WGlobal::ColorLoadPolicy mode)
-{
-    Q_ASSERT(!state.buffer);
-    Q_ASSERT(renderTarget);
-    Q_ASSERT(m_output);
-
-    Q_EMIT beforeRendering();
-
-    return beginRenderImpl(wlr_buffer_lock(renderTarget),
-                           QSize(renderTarget->width, renderTarget->height),
-                           devicePixelRatio, flags, mode);
+inline static QRect scaleToRect(const QRectF &s, qreal scale) {
+    return QRect((s.topLeft() * scale).toPoint(),
+                 (s.size() * scale).toSize());
 }
 
-wlr_buffer *WBufferRenderer::beginRender(const QSize &pixelSize, qreal devicePixelRatio,
-                                        uint32_t format, RenderFlags flags,
-                                        WGlobal::ColorLoadPolicy mode)
+bool WBufferRenderer::beginRender(wlr_buffer *target, WGlobal::ColorLoadPolicy mode)
 {
-    Q_ASSERT(!state.buffer);
-    Q_ASSERT(m_output);
+    Q_D(WBufferRenderer);
+    Q_ASSERT(target);
+    Q_ASSERT(!d->state.target);
+    Q_ASSERT(d->output);
 
-    if (pixelSize.isEmpty())
-        return nullptr;
+    // The helper and its size are internal caches the acquisition needs, not
+    // cycle state: preparing them does not touch the viewport, the damage or
+    // the window.
+    if (!d->renderHelper)
+        d->renderHelper = new WRenderHelper(d->output->renderer());
+    d->renderHelper->setSize(QSize(target->width, target->height));
 
-    Q_EMIT beforeRendering();
-
-    // configure swapchain
-    if (flags.testFlag(RenderFlag::DontConfigureSwapchain)) {
-        auto renderFormat = pickFormat(m_output->renderer(), format);
-        if (!renderFormat) {
-            qCWarning(lcWlBufferRenderer, "wlr_renderer doesn't support format 0x%s", drmGetFormatName(format));
-            return nullptr;
-        }
-
-        if (!m_swapchain || QSize(m_swapchain->width, m_swapchain->height) != pixelSize
-            || m_swapchain->format.format != renderFormat->format) {
-            m_swapchain.reset(wlr_swapchain_create(m_output->allocator(), pixelSize.width(), pixelSize.height(), renderFormat));
-            if (!m_swapchain)
-                return nullptr;
-        }
-    } else if (flags.testFlag(RenderFlag::UseCursorFormats)) {
-        // The configure helpers take a wlr_swapchain**; hand ownership out
-        // temporarily and take it back (possibly a new swapchain) afterwards.
-        wlr_swapchain *sc = m_swapchain.release();
-        bool ok = m_output->configureCursorSwapchain(pixelSize, format, &sc);
-        if (!ok) {
-            m_swapchain.reset(sc);
-            return nullptr;
-        }
-        m_swapchain.reset(sc);
-    } else {
-        wlr_swapchain *sc = m_swapchain.release();
-        bool ok = m_output->configurePrimarySwapchain(pixelSize, format, &sc,
-                                                      !flags.testFlag(DontTestSwapchain));
-        if (!ok) {
-            m_swapchain.reset(sc);
-            return nullptr;
-        }
-        m_swapchain.reset(sc);
-    }
-
-    // TODO: Support scanout buffer of wlr_surface(from WSurfaceItem)
-    auto buffer = wlr_swapchain_acquire(m_swapchain.get());
-    if (!buffer)
-        return nullptr;
-
-    if (!beginRenderImpl(buffer, pixelSize, devicePixelRatio, flags, mode))
-        return nullptr;
-
-    return buffer;
-}
-
-bool WBufferRenderer::beginRenderImpl(wlr_buffer *buffer, const QSize &pixelSize, qreal devicePixelRatio,
-                                      RenderFlags flags, WGlobal::ColorLoadPolicy mode)
-{
-    if (!m_renderHelper)
-        m_renderHelper = new WRenderHelper(m_output->renderer());
-    m_renderHelper->setSize(pixelSize);
-
+    // Acquire the render target before touching any cycle state: returning
+    // false here must not change the pixel size, mark damage, create the
+    // renderer, emit beforeRendering(), clear the last regions, or leave the
+    // target set.
     auto wd = QQuickWindowPrivate::get(window());
     Q_ASSERT(wd->renderControl);
-    auto rt = m_renderHelper->acquireRenderTarget(wd->renderControl, buffer, mode);
-    if (rt.isNull()) {
-        wlr_buffer_unlock(buffer);
+    auto rt = d->renderHelper->acquireRenderTarget(wd->renderControl, target, mode);
+    if (rt.isNull())
         return false;
-    }
 
-    // For software renderer, update the dirty parts relative to the last paint device.
-    WPixmanRegion damage;
-    wlr_damage_ring_rotate_buffer(m_damageRing.get(), buffer, damage);
-    state.dirty = WTools::fromPixmanRegion(damage);
+    ensureRenderer(wd->context);
+
+    // The cycle consumes the damage the caller's settleDamage() committed;
+    // render() asserts that the viewport was settled since the previous
+    // cycle, so a skipped settle fails loudly instead of reusing stale damage.
+    d->lastFlushRegion.clear();
+    d->lastRenderRegion.clear();
+    d->state.target = target;
+    d->state.defaultFboRedirected = false;
+
+    Q_EMIT beforeRendering();
 
     auto rtValue = rt.rt();
     auto rtd = QQuickRenderTargetPrivate::get(&rtValue);
@@ -439,14 +432,7 @@ bool WBufferRenderer::beginRenderImpl(wlr_buffer *buffer, const QSize &pixelSize
 
     if (rtd->type == QQuickRenderTargetPrivate::Type::PaintDevice) {
         sgRT.paintDevice = rtd->u.paintDevice;
-
-        if (devicePixelRatio != 1.0) {
-            state.dirty = QTransform::fromScale(1.0 / devicePixelRatio,
-                                                1.0 / devicePixelRatio).map(state.dirty);
-        }
     } else {
-        state.dirty = QRegion();
-
         Q_ASSERT(rtd->type == QQuickRenderTargetPrivate::Type::RhiRenderTarget);
         sgRT.rt = rtd->u.rhiRt;
         sgRT.cb = wd->redirect.commandBuffer;
@@ -459,40 +445,46 @@ bool WBufferRenderer::beginRenderImpl(wlr_buffer *buffer, const QSize &pixelSize
             auto glContext = QOpenGLContext::currentContext();
             Q_ASSERT(glContext);
             QOpenGLContextPrivate::get(glContext)->defaultFboRedirect = glRT->framebuffer;
+            d->state.defaultFboRedirected = true;
         }
 #endif
     }
 
-    state.flags = flags;
-    state.colorLoadPolicy = mode;
-    state.context = wd->context;
-    state.pixelSize = pixelSize;
-    state.devicePixelRatio = devicePixelRatio;
-    state.buffer.reset(buffer);
-    state.renderTarget = rt;
-    state.sgRenderTarget = sgRT;
-
+    d->state.context = wd->context;
+    d->state.renderTarget = rt;
+    d->state.sgRenderTarget = sgRT;
     return true;
 }
-
-inline static QRect scaleToRect(const QRectF &s, qreal scale) {
-    return QRect((s.topLeft() * scale).toPoint(),
-                 (s.size() * scale).toSize());
-}
-
-void WBufferRenderer::render(int sourceIndex, const QMatrix4x4 &renderMatrix,
-                             const QRectF &sourceRect, const QRectF &targetRect)
+void WBufferRenderer::render(const WDamageRegion &bufferAgeDamage)
 {
-    Q_ASSERT(state.buffer);
+    Q_D(WBufferRenderer);
+    auto viewport = d->viewport.lock();
+    if (Q_UNLIKELY(!viewport))
+        return;
 
-    const auto &source = m_sourceList.at(sourceIndex);
-    QSGRenderer *renderer = ensureRenderer(sourceIndex, state.context);
+    // The damage this cycle consumes must come from a settle that happened
+    // after the previous render; otherwise the viewport still holds the
+    // previous frame's damage and the render would silently reuse it.
+    Q_ASSERT_X(viewport->frameIndex() == d->state.consumedViewportFrameIndex,
+               "WBufferRenderer::render",
+               "render() without a preceding settleDamage(): stale viewport damage");
+
+    // What the target still shows from its last use. A paint device reports
+    // it in the device's own pixels, which the buffer transform below expects
+    // in scene units.
+    WPixmanRegion bufferAge = bufferAgeDamage.region;
+    if (d->state.sgRenderTarget.paintDevice && d->devicePixelRatio != 1.0) {
+        bufferAge = bufferAge.mappedOuter(
+            QTransform::fromScale(1.0 / d->devicePixelRatio, 1.0 / d->devicePixelRatio));
+    }
+
     auto wd = QQuickWindowPrivate::get(window());
+    const QRect bufferRect(QPoint(), currentBufferSize());
 
-    const qreal devicePixelRatio = state.devicePixelRatio;
-    state.renderer = renderer;
-    state.batchRenderer = dynamic_cast<WSGBatchRenderer::Renderer*>(renderer);
-    state.worldTransform = renderMatrix;
+    auto *damageTracker = d->batchRenderer ? d->batchRenderer->damageTracker() : nullptr;
+    const bool tracksDamage = damageTracker != nullptr;
+
+    d->state.worldTransform = viewport->renderMatrix();
     // The renderer should always receive the window's DPR (Device Pixel Ratio)
     // because, regardless of the DPR used for rendering, all resources within
     // a window are loaded based on the window's own DPR.
@@ -513,18 +505,19 @@ void WBufferRenderer::render(int sourceIndex, const QMatrix4x4 &renderMatrix,
     // how Shape fills the QSGTexture provided by fillItem. Therefore, we need to ensure
     // that QSGRenderer::devicePixelRatio and QQuickWindow::effectiveDevicePixelRatio
     // are always consistent. Otherwise, some Items might render incorrectly.
-    renderer->setDevicePixelRatio(window()->effectiveDevicePixelRatio());
-    renderer->setDeviceRect(QRect(QPoint(0, 0), state.pixelSize));
-    renderer->setRenderTarget(state.sgRenderTarget);
-    const auto viewportRect = scaleToRect(targetRect, devicePixelRatio);
 
-    auto softwareRenderer = dynamic_cast<QSGSoftwareRenderer*>(renderer);
+    d->renderer->setDevicePixelRatio(window()->effectiveDevicePixelRatio());
+    d->renderer->setDeviceRect(bufferRect);
+    d->renderer->setRenderTarget(d->state.sgRenderTarget);
+    const auto viewportRect = scaleToRect(viewport->targetRect(), d->devicePixelRatio);
+
+    auto softwareRenderer = dynamic_cast<QSGSoftwareRenderer*>(d->renderer);
     const bool isVulkanRhi = wd->rhi && wd->rhi->backend() == QRhi::Vulkan;
     { // before render
         if (softwareRenderer) {
-            // Avoid do clear before paint, for the software renderer this
-            // work is expensive.
-            const bool clearColor = !state.renderTarget.colorPreserved();
+            // The root software target must clear damaged regions even when its
+            // swapchain preserves contents, or moved items leave stale pixels.
+            const bool clearColor = d->isRootItem(d->source) || !d->state.renderTarget.colorPreserved();
 #if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
             softwareRenderer->setClearColorEnabled(clearColor);
 #else
@@ -533,55 +526,60 @@ void WBufferRenderer::render(int sourceIndex, const QMatrix4x4 &renderMatrix,
                 W_PRIVATE_MEMBER(*bn, QSGSoftRenderableNode_m_opacity_tag{}) = clearColor ? 1 : 0;
             }
 #endif
-            if (!state.dirty.isEmpty()) {
-                W_PRIVATE_MEMBER(*softwareRenderer, QSGAbsSoftRenderer_m_dirtyRegion_tag{}) += state.dirty;
-                state.dirty = QRegion();
+            if (viewport->isFull())
+                softwareRenderer->markDirty();
+            // For software renderer, update the dirty parts relative to the last paint device.
+            if (!bufferAge.isEmpty()) {
+                W_PRIVATE_MEMBER(*softwareRenderer, QSGAbsSoftRenderer_m_dirtyRegion_tag{}) += bufferAge.toQRegion();
+                bufferAge.clear();
             }
 
-            // because software renderer don't supports viewportRect,
-            // so use transform to simulation.
-            const auto mapTransform = inputMapToOutput(sourceRect, targetRect,
-                                                       state.pixelSize, state.devicePixelRatio);
-            if (!mapTransform.isIdentity())
-                state.worldTransform = mapTransform * state.worldTransform;
-            state.worldTransform.optimize();
-            auto image = getImageFrom(state.renderTarget.rt());
-            image->setDevicePixelRatio(devicePixelRatio);
+            // Because QSGSoftwareRenderer does not support hardware viewportRect, simulate
+            // it by pre-baking the logical scene-to-output mapping into worldTransform (dp).
+            d->state.worldTransform = QMatrix4x4(inputMapToOutput(currentBufferSize())) * d->state.worldTransform;
+            d->state.worldTransform.optimize();
+            auto image = getImageFrom(d->state.renderTarget.rt());
+            image->setDevicePixelRatio(d->devicePixelRatio);
 
-            // TODO: Should set to QSGSoftwareRenderer, but it's not support specify matrix.
-            // If transform is changed, it will full repaint.
-            if (isRootItem(source.source)) {
+            // QSGSoftwareRenderer cannot take this viewport matrix directly.
+            // Apply it to the root node or bake it into a separate source.
+            if (d->isRootItem(d->source)) {
                 auto rootTransform = QQuickItemPrivate::get(wd->contentItem)->itemNode();
-                if (rootTransform->matrix() != state.worldTransform)
-                    rootTransform->setMatrix(state.worldTransform);
+                if (rootTransform->matrix() != d->state.worldTransform) {
+                    rootTransform->setMatrix(d->state.worldTransform);
+                    // A viewport transform changes every item's output pixels,
+                    // not only the current swapchain damage region.
+                    softwareRenderer->markDirty();
+                }
             } else {
-                auto t = state.worldTransform.toTransform();
+                auto t = d->state.worldTransform.toTransform();
                 if (t.type() > QTransform::TxTranslate) {
-                    (image->operator QImage &()).fill(renderer->clearColor());
+                    if (clearColor)
+                        (image->operator QImage &()).fill(d->renderer->clearColor());
                     softwareRenderer->markDirty();
                 }
 
                 applyTransform(softwareRenderer, t);
             }
         } else {
-            state.worldTransform.optimize();
+            d->state.worldTransform.optimize();
 
             bool flipY = wd->rhi ? !wd->rhi->isYUpInNDC() : false;
-            if (state.renderTarget.rt().mirrorVertically())
+            if (d->state.renderTarget.rt().mirrorVertically())
                 flipY = !flipY;
 
             if (viewportRect.isValid()) {
                 QRect vr = viewportRect;
                 if (flipY)
-                    vr.moveTop(-vr.y() + state.pixelSize.height() - vr.height());
-                renderer->setViewportRect(vr);
+                    vr.moveTop(-vr.y() + d->state.target->height - vr.height());
+                d->renderer->setViewportRect(vr);
             } else {
-                renderer->setViewportRect(QRect(QPoint(0, 0), state.pixelSize));
+                d->renderer->setViewportRect(bufferRect);
             }
 
-            QRectF rect = sourceRect;
+            QRectF rect = viewport->sourceRect();
             if (!rect.isValid())
-                rect = QRectF(QPointF(0, 0), QSizeF(state.pixelSize) / devicePixelRatio);
+                rect = QRectF(QPointF(0, 0), QSizeF(currentBufferSize()) / d->devicePixelRatio);
 
             const float left = rect.x();
             const float right = rect.x() + rect.width();
@@ -595,7 +593,7 @@ void WBufferRenderer::render(int sourceIndex, const QMatrix4x4 &renderMatrix,
             matrix.ortho(left, right, bottom, top, 1, -1);
 
             QMatrix4x4 projectionMatrix, projectionMatrixWithNativeNDC;
-            projectionMatrix = matrix * state.worldTransform;
+            projectionMatrix = matrix * d->state.worldTransform;
 
             if (wd->rhi && !wd->rhi->isYUpInNDC()) {
                 std::swap(top, bottom);
@@ -603,28 +601,100 @@ void WBufferRenderer::render(int sourceIndex, const QMatrix4x4 &renderMatrix,
                 matrix.setToIdentity();
                 matrix.ortho(left, right, bottom, top, 1, -1);
             }
-            projectionMatrixWithNativeNDC = matrix * state.worldTransform;
+            projectionMatrixWithNativeNDC = matrix * d->state.worldTransform;
 
-            renderer->setProjectionMatrix(projectionMatrix);
-            renderer->setProjectionMatrixWithNativeNDC(projectionMatrixWithNativeNDC);
-
+            d->renderer->setProjectionMatrix(projectionMatrix);
+            d->renderer->setProjectionMatrixWithNativeNDC(projectionMatrixWithNativeNDC);
         }
     }
 
 #ifdef ENABLE_VULKAN_RENDER
-    if (m_renderHelper)
-        m_renderHelper->prepareVulkanRenderTarget(state.sgRenderTarget.cb, state.renderTarget);
+    if (d->renderHelper)
+        d->renderHelper->prepareVulkanRenderTarget(d->state.sgRenderTarget.cb, d->state.renderTarget);
 #endif
-    state.context->renderNextFrame(renderer);
+
+    const QMatrix4x4 toBuffer = sceneToBufferTransform(currentBufferSize());
+
+    if (tracksDamage) {
+        bool bufferInvertible = false;
+        const QMatrix4x4 fromBuffer = toBuffer.inverted(&bufferInvertible);
+        // Damage is accumulated in scene coordinates. The scene extent this
+        // viewport covers is its source rect; deriving it from the origin
+        // instead clips every damage rect away for an output that does not
+        // start at the scene origin: the secondary monitor only ever repaints
+        // its leftmost strip, so its other buffers keep stale content and the
+        // screen alternates between two different images. Without a source
+        // rect, derive the extent from the buffer; when that is impossible,
+        // leave the damage unclipped instead of inventing a scene extent.
+        const QRect sceneOutputRect = sceneOutputRectFor(toBuffer, viewport->sourceRect(),
+                                                         currentBufferSize());
+        // Shared scenes were committed for all outputs by the render window.
+        // Independently owned sources commit above. isFull after that is a
+        // whole-buffer redraw, not a WPixmanRegion.
+        const WDamageRegion &committed = viewport->damageRegion();
+        const bool bufferDamageIsFull = bufferAgeDamage.isFull;
+
+        if (!bufferInvertible || committed.isFull) {
+            d->batchRenderer->setDamage(WDamageRegion(true), WDamageRegion(true), sceneOutputRect);
+        } else {
+            WPixmanRegion scene = sceneOutputRect.isEmpty()
+                ? committed.region
+                : committed.region & sceneOutputRect;
+            WPixmanRegion bufferAgeInScene;
+
+            if (!softwareRenderer && bufferDamageIsFull)
+                bufferAgeInScene = WPixmanRegion(sceneOutputRect);
+            else if (!softwareRenderer && d->state.renderTarget.colorPreserved()
+                     && !bufferAge.isEmpty())
+                bufferAgeInScene = bufferAge.mappedOuter(fromBuffer);
+            WPixmanRegion gpu = scene + bufferAgeInScene;
+            if (!sceneOutputRect.isEmpty())
+                gpu &= sceneOutputRect;
+
+            const bool coversOutput =
+                !sceneOutputRect.isEmpty() && (WPixmanRegion(sceneOutputRect) - gpu).isEmpty();
+            const bool sceneCoversOutput =
+                !sceneOutputRect.isEmpty() && (WPixmanRegion(sceneOutputRect) - scene).isEmpty();
+            WDamageRegion renderDamage =
+                coversOutput ? WDamageRegion(true) : WDamageRegion(gpu, false);
+            WDamageRegion flushDamage =
+                sceneCoversOutput ? WDamageRegion(true) : WDamageRegion(scene, false);
+            d->batchRenderer->setDamage(std::move(flushDamage), std::move(renderDamage),
+                                       sceneOutputRect);
+        }
+    }
+    if (tracksDamage)
+        d->batchRenderer->setDamageScissorTarget(d->state.sgRenderTarget.rt);
+    d->state.context->renderNextFrame(d->renderer);
+    if (tracksDamage)
+        d->batchRenderer->setDamageScissorTarget(nullptr);
 #ifdef ENABLE_VULKAN_RENDER
-    if (m_renderHelper)
-        m_renderHelper->finishVulkanRenderTarget(state.sgRenderTarget.cb, state.renderTarget);
+    if (d->renderHelper)
+        d->renderHelper->finishVulkanRenderTarget(d->state.sgRenderTarget.cb, d->state.renderTarget);
 #endif
 
     { // after render
         if (!softwareRenderer) {
-            // TODO: get damage area from QRhi renderer
-            wlr_damage_ring_add_whole(m_damageRing.get());
+            if (tracksDamage) {
+                d->lastRenderRegion = d->batchRenderer->lastRenderRegion();
+                d->lastFlushRegion = d->batchRenderer->lastFlushRegion();
+
+                const auto bufferDamageFor = [&](const WDamageRegion &damage) {
+                    WPixmanRegion bufferDamage = damage.isFull
+                        ? WPixmanRegion(bufferRect) : damage.region.mappedOuter(toBuffer);
+                    if (viewportRect.isValid())
+                        bufferDamage &= viewportRect;
+                    bufferDamage &= bufferRect;
+                    return bufferDamage;
+                };
+                qCDebug(lcWlBufferRenderer) << "RHI buffer render damage"
+                                          << bufferDamageFor(d->lastRenderRegion)
+                                          << "buffer content damage"
+                                          << bufferDamageFor(d->lastFlushRegion);
+            } else {
+                d->lastRenderRegion.isFull = true;
+                d->lastFlushRegion.isFull = true;
+            }
             // ###: maybe Qt bug? Before executing QRhi::endOffscreenFrame, we may
             // use the same QSGRenderer for multiple drawings. This can lead to
             // rendering the same content for different QSGRhiRenderTarget instances
@@ -636,70 +706,84 @@ void WBufferRenderer::render(int sourceIndex, const QMatrix4x4 &renderMatrix,
             if (!isVulkanRhi)
                 wd->rhi->finish();
         } else {
-            state.dirty = softwareRenderer->flushRegion();
-
-            auto currentImage = getImageFrom(state.renderTarget.rt());
+            d->lastFlushRegion.region = WPixmanRegion::fromQRegion(softwareRenderer->flushRegion());
+            d->lastRenderRegion.region = WPixmanRegion::fromQRegion(softwareRenderer->flushRegion());
+            const QSize logicalSize(
+                qMax(1, qRound(d->state.target->width / qMax(qreal(1), d->devicePixelRatio))),
+                qMax(1, qRound(d->state.target->height / qMax(qreal(1), d->devicePixelRatio))));
+            const bool isFull = (!d->lastFlushRegion.region.isEmpty()
+                    && (WPixmanRegion(QRect(QPoint(0, 0), logicalSize))
+                            - d->lastFlushRegion.region).isEmpty());
+            if (isFull) {
+                d->lastFlushRegion.isFull = true;
+                d->lastRenderRegion.isFull = true;
+            }
+            bufferAge = WPixmanRegion::fromQRegion(softwareRenderer->flushRegion());
+            auto currentImage = getImageFrom(d->state.renderTarget.rt());
             Q_ASSERT(currentImage && currentImage == softwareRenderer->renderTarget().paintDevice);
-            currentImage->setDevicePixelRatio(1.0);
-            const auto scaleTF = QTransform::fromScale(devicePixelRatio, devicePixelRatio);
-            const auto scaledFlushRegion = scaleTF.map(softwareRenderer->flushRegion());
-            WPixmanRegion scaledFlushDamage;
-            bool ok = WTools::toPixmanRegion(scaledFlushRegion, scaledFlushDamage);
-            Q_ASSERT(ok);
-
+            const auto scaleTF = QTransform::fromScale(d->devicePixelRatio, d->devicePixelRatio);
+            const WPixmanRegion scaledFlushDamage = bufferAge.mappedOuter(scaleTF);
             {
                 if (viewportRect.isValid()) {
                     QRect imageRect = (currentImage->operator const QImage &()).rect();
-                    QRegion invalidRegion(imageRect);
+                    WPixmanRegion invalidRegion(imageRect);
                     invalidRegion -= viewportRect;
-                    if (!scaledFlushRegion.isEmpty())
-                        invalidRegion &= scaledFlushRegion;
+                    if (!scaledFlushDamage.isEmpty())
+                        invalidRegion &= scaledFlushDamage;
 
                     if (!invalidRegion.isEmpty()) {
                         QPainter pa(currentImage);
-                        for (const auto r : std::as_const(invalidRegion))
-                            pa.fillRect(r, softwareRenderer->clearColor());
+                        int count = 0;
+                        const pixman_box32_t *rects = invalidRegion.rectangles(&count);
+                        for (int i = 0; i < count && rects; ++i) {
+                            pa.fillRect(QRect(rects[i].x1, rects[i].y1,
+                                              rects[i].x2 - rects[i].x1, rects[i].y2 - rects[i].y1),
+                                        softwareRenderer->clearColor());
+                        }
                     }
                 }
             }
 
-            if (!isRootItem(source.source))
-                applyTransform(softwareRenderer, state.worldTransform.inverted().toTransform());
-            wlr_damage_ring_add(m_damageRing.get(), scaledFlushDamage);
+            if (!d->isRootItem(d->source))
+                applyTransform(softwareRenderer, d->state.worldTransform.inverted().toTransform());
         }
     }
 
-    if (auto dr = qobject_cast<QSGDefaultRenderContext*>(state.context)) {
+    if (auto dr = qobject_cast<QSGDefaultRenderContext*>(d->state.context)) {
         QRhiResourceUpdateBatch *resourceUpdates = wd->rhi->nextResourceUpdateBatch();
         dr->currentFrameCommandBuffer()->resourceUpdate(resourceUpdates);
     }
 
-    if (shouldCacheBuffer())
-        wTextureProvider()->setBuffer(state.buffer.get());
+    if (d->shouldCacheBuffer())
+        wTextureProvider()->setBuffer(d->state.target);
 }
 
-void WBufferRenderer::endRender()
+void WBufferRenderer::endRender(bool framePresented)
 {
-    Q_ASSERT(state.buffer.get());
-    m_sceneDirty = false;
-    {
-        WBufferUnlockPtr buffer;
-        buffer.swap(state.buffer);
-        state.renderer = nullptr;
-        state.batchRenderer = nullptr;
-
-        m_lastBuffer = buffer.get();
-    }
+    Q_D(WBufferRenderer);
+    d->sceneDirty = false;
+    const bool rendered = d->state.target != nullptr;
+    if (d->state.target) {
+        d->lastBuffer = d->state.target;
+        d->state.target = nullptr;
+    }    
 
 #ifndef QT_NO_OPENGL
     auto wd = QQuickWindowPrivate::get(window());
-    if (state.flags.testFlag(RedirectOpenGLContextDefaultFrameBufferObject)
-        && wd->rhi && wd->rhi->backend() == QRhi::OpenGLES2) {
-        auto glContext = QOpenGLContext::currentContext();
-        Q_ASSERT(glContext);
-        QOpenGLContextPrivate::get(glContext)->defaultFboRedirect = GL_NONE;
+    if (d->state.defaultFboRedirected) {
+        if (wd && wd->rhi && wd->rhi->backend() == QRhi::OpenGLES2) {
+            auto glContext = QOpenGLContext::currentContext();
+            Q_ASSERT(glContext);
+            QOpenGLContextPrivate::get(glContext)->defaultFboRedirect = GL_NONE;
+        }
+        d->state.defaultFboRedirected = false;
     }
 #endif
+
+    if (framePresented && rendered) {
+        if (auto viewport = d->viewport.lock())
+            viewport->finishFrame();
+    }
 
     Q_EMIT afterRendering();
 }
@@ -711,27 +795,29 @@ void WBufferRenderer::componentComplete()
 
 void WBufferRenderer::updateTextureProvider()
 {
-    if (!m_textureProvider)
+    Q_D(WBufferRenderer);
+    if (!d->textureProvider)
         return;
 
-    if (shouldCacheBuffer()) {
-        const bool hasCachedBuffer = m_textureProvider->wlrBuffer();
+    if (d->shouldCacheBuffer()) {
+        const bool hasCachedBuffer = d->textureProvider->wlrBuffer();
         // Ensure only update the buffer when the "shouldCacheBuffer" state is changed.
         // If the state is not changed, the buffer is update in the WBufferRenderer::render.
-        if (!hasCachedBuffer && m_lastBuffer)
-            m_textureProvider->setBuffer(m_lastBuffer);
+        if (!hasCachedBuffer && d->lastBuffer)
+            d->textureProvider->setBuffer(d->lastBuffer);
     } else {
-        m_textureProvider->setBuffer(nullptr);
+        d->textureProvider->setBuffer(nullptr);
     }
 }
 
 QSGNode *WBufferRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
 {
+    Q_D(WBufferRenderer);
     auto node = static_cast<QSGImageNode*>(oldNode);
     if (Q_UNLIKELY(!node)) {
         node = window()->createImageNode();
         node->setOwnsTexture(false);
-        node->setTexture(m_textureProvider->texture());
+        node->setTexture(d->textureProvider->texture());
     } else {
         node->markDirty(QSGNode::DirtyMaterial);
     }
@@ -748,20 +834,22 @@ QSGNode *WBufferRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
 
 void WBufferRenderer::invalidateSceneGraph()
 {
-    if (m_textureProvider)
-        m_textureProvider.reset();
-    resetSources();
+    Q_D(WBufferRenderer);
+    if (d->textureProvider)
+        d->textureProvider.reset();
+    detachViewport();
 }
 
 void WBufferRenderer::releaseResources()
 {
     cleanTextureProvider();
-    resetSources();
+    detachViewport();
 }
 
 void WBufferRenderer::cleanTextureProvider()
 {
-    if (m_textureProvider) {
+    Q_D(WBufferRenderer);
+    if (d->textureProvider) {
         class TextureProviderCleanupJob : public QRunnable
         {
         public:
@@ -772,84 +860,162 @@ void WBufferRenderer::cleanTextureProvider()
             QObject *m_object;
         };
 
-        m_textureProvider->invalidate();
+        d->textureProvider->invalidate();
         // Delay clean the textures on the next render after.
         // Only schedule render job if window is still valid
         if (window()) {
-            window()->scheduleRenderJob(new TextureProviderCleanupJob(m_textureProvider.release()),
+            window()->scheduleRenderJob(new TextureProviderCleanupJob(d->textureProvider.release()),
                                         QQuickWindow::AfterRenderingStage);
         } else {
             // Window is being destroyed, clean up immediately
-            m_textureProvider.reset();
+            d->textureProvider.reset();
         }
     }
 }
 
-void WBufferRenderer::resetSources()
+void WBufferRenderer::ensureRenderer(QSGRenderContext *rc)
 {
-    for (int i = 0; i < m_sourceList.size(); ++i) {
-        destroySource(i);
-    }
-    m_sourceList.clear();
-}
+    Q_D(WBufferRenderer);
+    if (!d->renderer) {
+        if (d->isRootItem(d->source)) {
+            d->renderer = QQuickWindowPrivate::get(window())->renderer;
+            d->selfManagedRenderer = false;
+        } else {
+            auto rootNode = WQmlHelper::getRootNode(d->source);
+            Q_ASSERT(rootNode);
 
-void WBufferRenderer::destroySource(int index)
-{
-    auto &s = m_sourceList[index];
-    if (isRootItem(s.source))
-        return;
+            auto dr = qobject_cast<QSGDefaultRenderContext*>(rc);
+            const bool useDepth = dr ? dr->useDepthBufferFor2D() : false;
+            const auto renderMode = useDepth ? QSGRendererInterface::RenderMode2D
+                                             : QSGRendererInterface::RenderMode2DNoDepthBuffer;
+            d->renderer = rc->createRenderer(renderMode);
+            d->selfManagedRenderer = true;
+            // refFromEffectItem provides this Qt-owned root and its dirty
+            // notifications. Borrow it without reparenting nodes; only the
+            // renderer and its separate damage tree belong to this source.
+            d->renderer->setRootNode(rootNode);
 
-    // Renderer of source is delay initialized in ensureRenderer. It might be null here.
-    if (s.renderer) {
-        delete s.renderer;
-        s.renderer = nullptr;
-    }
-    s.source->disconnect(this);
+            d->renderer->setClearColor(d->clearColor);
+        }
 
-    auto d = QQuickItemPrivate::get(s.source);
-    if (d->inDestructor)
-        return;
-
-    d->derefFromEffectItem(m_hideSource);
-}
-
-int WBufferRenderer::indexOfSource(QQuickItem *s)
-{
-    for (int i = 0; i < m_sourceList.size(); ++i) {
-        if (m_sourceList.at(i).source == s) {
-            return i;
+        if (d->renderer) {
+            // The primary renderer is borrowed from the window, so this
+            // connection is the only place every output (and every layer)
+            // learns about scene changes. Without a tracker that feedback is
+            // what keeps the compositor out of a redraw-every-frame loop while
+            // still repainting on real changes.
+            QObject::connect(d->renderer, &QSGRenderer::sceneGraphChanged,
+                             this, &WBufferRenderer::notifySceneGraphChanged);
+            d->batchRenderer = dynamic_cast<WSGBatchRenderer::Renderer*>(d->renderer);
         }
     }
 
-    return -1;
+    syncDamageTracker();
 }
 
-QSGRenderer *WBufferRenderer::ensureRenderer(int sourceIndex, QSGRenderContext *rc)
+// Aligns the batch renderer's damage mode with the runtime configuration and
+// registers this renderer's viewport on the current tracker. setDamageMode()
+// rebuilds the tracker when tracking is turned on, so this runs on every
+// setup/settle instead of only when the renderer is created.
+void WBufferRenderer::syncDamageTracker()
 {
-    Data &d = m_sourceList[sourceIndex];
-    if (isRootItem(d.source))
-        return QQuickWindowPrivate::get(window())->renderer;
+    Q_D(WBufferRenderer);
+    auto viewport = d->viewport.lock();
+    if (!d->batchRenderer || !viewport)
+        return;
 
-    if (Q_LIKELY(d.renderer))
-        return d.renderer;
+    const auto mode = WSGBatchRenderer::Renderer::defaultDamageMode();
+    const bool wasTracking =
+        d->batchRenderer->damageMode() != WSGBatchRenderer::Renderer::DamageMode::Off;
+    if (d->batchRenderer->damageMode() != mode)
+        d->batchRenderer->setDamageMode(mode);
+    // addViewport() is idempotent and shared trackers can be rebuilt by
+    // another renderer, so ask the tracker instead of caching "already
+    // registered" here. Only a newly registered viewport needs the one-off
+    // full frame after enabling tracking.
+    if (auto *tracker = d->batchRenderer->damageTracker()) {
+        if (tracker->addViewport(viewport) && !wasTracking)
+            viewport->markFull();
+    }
+}
 
-    auto rootNode = WQmlHelper::getRootNode(d.source);
-    Q_ASSERT(rootNode);
+// Decision step: commit the tracker's pending damage into the viewport and
+// report whether anything needs a frame. Callers must run it before starting a
+// cycle; render() asserts that a settle happened since the previous render.
+bool WBufferRenderer::settleDamage()
+{
+    Q_D(WBufferRenderer);
+    auto viewport = d->viewport.lock();
+    if (!viewport || !window())
+        return true;
+    auto *wd = QQuickWindowPrivate::get(window());
+    if (!wd || !wd->context)
+        return true;
 
-    auto dr = qobject_cast<QSGDefaultRenderContext*>(rc);
-    const bool useDepth = dr ? dr->useDepthBufferFor2D() : false;
-    const auto renderMode = useDepth ? QSGRendererInterface::RenderMode2D
-                                     : QSGRendererInterface::RenderMode2DNoDepthBuffer;
-    d.renderer = rc->createRenderer(renderMode);
-    d.renderer->setRootNode(rootNode);
-    QObject::connect(d.renderer, &QSGRenderer::sceneGraphChanged,
-                     this, &WBufferRenderer::markSceneDirty);
+    ensureRenderer(wd->context); // syncs the damage mode and viewport
+    // A settle happened for this viewport, whatever damage it produced: the
+    // next render can rely on consuming post-settle damage.
+    d->state.consumedViewportFrameIndex = viewport->frameIndex();
+    if (auto *tracker = d->batchRenderer ? d->batchRenderer->damageTracker() : nullptr) {
+        tracker->commit();
+        return viewport->isDirty();
+    }
+    // No tracker (damage tracking off, or the software backend): a scene graph
+    // change sets sceneDirty and marks the viewport full, render-parameter and
+    // pixel-size changes only mark the viewport, and endRender() clears both.
+    // Report either; returning true unconditionally made every output redraw
+    // every frame, so the compositor never idled.
+    return d->sceneDirty || viewport->isDirty();
+}
 
-    d.renderer->setClearColor(m_clearColor);
+void WBufferRenderer::notifySceneGraphChanged()
+{
+    Q_D(WBufferRenderer);
+    d->sceneDirty = true;
+    Q_EMIT sceneGraphChanged();
+    if (!d->batchRenderer
+        || d->batchRenderer->damageMode() == WSGBatchRenderer::Renderer::DamageMode::Off) {
+        markFullDamage();
+    }
+}
 
-    return d.renderer;
+void WBufferRenderer::setDevicePixelRatio(qreal devicePixelRatio)
+{
+    Q_D(WBufferRenderer);
+    if (qFuzzyCompare(d->devicePixelRatio, devicePixelRatio))
+        return;
+    d->devicePixelRatio = devicePixelRatio;
+    markFullDamage();
+    Q_EMIT devicePixelRatioChanged();
+}
+
+QMatrix4x4 WBufferRenderer::sceneToBufferTransform(const QSize &pixelSize) const
+{
+    Q_D(const WBufferRenderer);
+    auto viewport = d->viewport.lock();
+    Q_ASSERT(viewport);
+    return sceneToBufferTransform(viewport->renderMatrix(), viewport->sourceRect(),
+                                  viewport->targetRect(), pixelSize, d->devicePixelRatio);
+}
+
+QMatrix4x4 WBufferRenderer::sceneToBufferTransform(const QMatrix4x4 &renderMatrix,
+                                                  const QRectF &sourceRect,
+                                                  const QRectF &targetRect,
+                                                  const QSize &pixelSize,
+                                                  qreal devicePixelRatio)
+{
+    QMatrix4x4 scale;
+    scale.scale(devicePixelRatio, devicePixelRatio);
+    const QMatrix4x4 inputMap(inputMapToOutput(sourceRect, targetRect, pixelSize, devicePixelRatio));
+    return scale * (inputMap * renderMatrix);
+}
+
+void WBufferRenderer::markFullDamage()
+{
+    Q_D(WBufferRenderer);
+    if (auto viewport = d->viewport.lock())
+        viewport->markFull();
 }
 
 WAYLIB_SERVER_END_NAMESPACE
 
-#include "moc_wbufferrenderer_p.cpp"

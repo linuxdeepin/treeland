@@ -6,7 +6,7 @@
 #include "woutput.h"
 #include "woutputhelper.h"
 #include "wsgtextureprovider.h"
-#include "wbufferrenderer_p.h"
+#include "woutputbufferrenderer_p.h"
 
 #include <wlr_all.h>
 
@@ -20,7 +20,7 @@ void WOutputViewportPrivate::init()
     Q_ASSERT(!bufferRenderer);
     Q_Q(WOutputViewport);
 
-    bufferRenderer = new WBufferRenderer(q);
+    bufferRenderer = new WOutputBufferRenderer(q);
     QQuickItemPrivate::get(bufferRenderer)->anchors()->setFill(q);
     QObject::connect(bufferRenderer, &WBufferRenderer::cacheBufferChanged,
                      q, &WOutputViewport::cacheBufferChanged);
@@ -76,28 +76,8 @@ void WOutputViewportPrivate::updateImplicitSize()
 
 void WOutputViewportPrivate::updateRenderBufferSource()
 {
-    QList<QQuickItem*> sources;
-
-    if (input) {
-        sources.append(input);
-    } else {
-        // the "nullptr" is on behalf of the window's contentItem
-        sources.append(nullptr);
-    }
-
-    if (extraRenderSource)
-        sources.append(extraRenderSource);
-
+    bufferRenderer->attachViewport(viewport, input, true);
     forceRender = true;
-    bufferRenderer->setSourceList(sources, true);
-}
-
-void WOutputViewportPrivate::setExtraRenderSource(QQuickItem *source)
-{
-    if (extraRenderSource == source)
-        return;
-    extraRenderSource = source;
-    updateRenderBufferSource();
 }
 
 WOutputViewport::WOutputViewport(QQuickItem *parent)
@@ -109,6 +89,12 @@ WOutputViewport::WOutputViewport(QQuickItem *parent)
 WOutputViewport::~WOutputViewport()
 {
     invalidate();
+}
+
+WBufferRenderer *WOutputViewport::bufferRenderer() const
+{
+    W_DC(WOutputViewport);
+    return d->bufferRenderer;
 }
 
 void WOutputViewport::invalidate()

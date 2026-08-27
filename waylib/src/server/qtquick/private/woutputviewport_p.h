@@ -5,11 +5,12 @@
 
 #include "woutputviewport.h"
 #include "woutputrenderwindow.h"
-#include "wbufferrenderer_p.h"
+#include "woutputbufferrenderer_p.h"
 
 #include <wlr_all.h>
 
 #include <QQuickTextureFactory>
+#include <memory>
 #include <private/qquickitem_p.h>
 
 WAYLIB_SERVER_BEGIN_NAMESPACE
@@ -65,7 +66,6 @@ public:
 
     void updateImplicitSize();
     void updateRenderBufferSource();
-    void setExtraRenderSource(QQuickItem *source);
 
     W_DECLARE_PUBLIC(WOutputViewport)
     QList<WOutputViewport*> depends;
@@ -75,8 +75,8 @@ public:
     QQuickTransform *viewportTransform = nullptr;
 
     qreal devicePixelRatio = 1.0;
-    WBufferRenderer *bufferRenderer = nullptr;
-    QPointer<QQuickItem> extraRenderSource;
+    WOutputBufferRenderer *bufferRenderer = nullptr;
+    std::shared_ptr<WSGViewport> viewport = std::make_shared<WSGViewport>();
     QRectF sourceRect;
     QRectF targetRect;
 

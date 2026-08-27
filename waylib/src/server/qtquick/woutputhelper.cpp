@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 
 #include "woutputhelper.h"
+#include <utility>
 #include "wayliblogging.h"
 #include "wrenderhelper.h"
 #include "woutput.h"
@@ -26,11 +27,10 @@ WAYLIB_SERVER_BEGIN_NAMESPACE
 class Q_DECL_HIDDEN WOutputHelperPrivate : public WObjectPrivate
 {
 public:
-    WOutputHelperPrivate(WOutput *output, WOutputHelper *qq, bool c /*contentIsDirty*/)
+    WOutputHelperPrivate(WOutput *output, WOutputHelper *qq)
         : WObjectPrivate(qq)
         , output(output)
         , outputWindow(new QW::Window)
-        , contentIsDirty(c)
     {
         wlr_output_state_init(&state);
 
@@ -64,14 +64,7 @@ public:
         return static_cast<QWlrootsOutputWindow*>(outputWindow->handle());
     }
 
-    void setContentIsDirty(bool newValue);
-
     wlr_buffer *acquireBuffer(wlr_swapchain **sc);
-
-    inline void update() {
-        setContentIsDirty(true);
-        wlr_output_schedule_frame(qwoutput());
-    }
 
     W_DECLARE_PUBLIC(WOutputHelper)
     WOutput *output;
@@ -79,8 +72,6 @@ public:
     wlr_output_layer_state_array layersCache;
     QWindow *outputWindow;
     WRenderHelper *renderHelper = nullptr;
-
-    uint contentIsDirty:1;
 
     struct CommitJobEntry {
         std::function<void(bool, WOutputHelper::ExtraState)> jobWithState;
@@ -92,14 +83,6 @@ public:
     WOutputHelper::ExtraState extraState;
 };
 
-void WOutputHelperPrivate::setContentIsDirty(bool newValue)
-{
-    if (contentIsDirty == newValue)
-        return;
-    contentIsDirty = newValue;
-    Q_EMIT q_func()->contentIsDirtyChanged();
-}
-
 wlr_buffer *WOutputHelperPrivate::acquireBuffer(wlr_swapchain **sc)
 {
     bool ok = wlr_output_configure_primary_swapchain(qwoutput(), &state, sc);
@@ -108,16 +91,10 @@ wlr_buffer *WOutputHelperPrivate::acquireBuffer(wlr_swapchain **sc)
     return wlr_swapchain_acquire(*sc);
 }
 
-WOutputHelper::WOutputHelper(WOutput *output, bool contentIsDirty, QObject *parent)
-    : QObject(parent)
-    , WObject(*new WOutputHelperPrivate(output, this, contentIsDirty))
-{
-}
-
 WOutputHelper::WOutputHelper(WOutput *output, QObject *parent)
-    : WOutputHelper(output, true, parent)
+    : QObject(parent)
+    , WObject(*new WOutputHelperPrivate(output, this))
 {
-
 }
 
 WOutput *WOutputHelper::output() const
@@ -208,23 +185,27 @@ bool WOutputHelper::commit()
     // Execute before-commit jobs
     QList<WOutputHelperPrivate::CommitJobEntry> beforeJobs;
     beforeJobs.swap(d->beforeCommitJobs);
-    for (const auto &entry : beforeJobs) {
+    for (const auto &entry : std::as_const(beforeJobs)) {
         entry.jobWithState(true, d->extraState);
     }
 
     wlr_output_state state = d->state;
     wlr_output_state_init(&d->state);
 
+    bool stateReady = true;
     if (Q_UNLIKELY(d->extraState)) {
         // State-only commit: Use only extraState (no buffer/damage from internal state)
-        // Finish the internal state as we're not using it
-        wlr_output_state_finish(&state);
-        wlr_output_state_copy(&state, d->extraState.get());
+        // wlr_output_state_copy() finishes the destination before replacing it.
+        stateReady = wlr_output_state_copy(&state, d->extraState.get());
+        if (!stateReady)
+            wlr_output_state_init(&state);
     }
 
-    bool ok = wlr_output_commit_state(d->qwoutput(), &state);
+    bool ok = stateReady && wlr_output_commit_state(d->qwoutput(), &state);
     if (!ok) {
-        qCCritical(lcWlOutputHelper, "commit failed on output %s", d->qwoutput()->name);
+        qCCritical(lcWlOutputHelper, stateReady ? "commit failed on output %s"
+                                                : "failed to copy output state for %s",
+                   d->qwoutput()->name);
     }
     wlr_output_state_finish(&state);
     ExtraState committedExtraState = d->extraState;
@@ -235,7 +216,7 @@ bool WOutputHelper::commit()
 
     QList<WOutputHelperPrivate::CommitJobEntry> afterJobs;
     afterJobs.swap(d->afterCommitJobs);
-    for (const auto &entry : afterJobs) {
+    for (const auto &entry : std::as_const(afterJobs)) {
         entry.jobWithState(ok, committedExtraState);
     }
     return ok;
@@ -322,12 +303,6 @@ bool WOutputHelper::testCommit(wlr_buffer *buffer, const wlr_output_layer_state_
     return ok;
 }
 
-bool WOutputHelper::contentIsDirty() const
-{
-    W_DC(WOutputHelper);
-    return d->contentIsDirty;
-}
-
 bool WOutputHelper::needsFrame() const
 {
     W_DC(WOutputHelper);
@@ -343,7 +318,6 @@ bool WOutputHelper::framePending() const
 void WOutputHelper::resetState()
 {
     W_D(WOutputHelper);
-    d->setContentIsDirty(false);
 
     // reset output state
     if (d->state.committed & WLR_OUTPUT_STATE_BUFFER) {
@@ -363,12 +337,6 @@ void WOutputHelper::resetState()
 }
 
 void WOutputHelper::update()
-{
-    W_D(WOutputHelper);
-    d->update();
-}
-
-void WOutputHelper::scheduleFrame()
 {
     W_D(WOutputHelper);
     wlr_output_schedule_frame(d->qwoutput());

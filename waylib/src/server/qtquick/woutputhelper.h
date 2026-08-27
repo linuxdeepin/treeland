@@ -29,7 +29,6 @@ class WAYLIB_SERVER_EXPORT WOutputHelper : public QObject, public WObject
 {
     Q_OBJECT
     W_DECLARE_PRIVATE(WOutputHelper)
-    Q_PROPERTY(bool contentIsDirty READ contentIsDirty NOTIFY contentIsDirtyChanged)
     Q_PROPERTY(bool needsFrame READ needsFrame FINAL)
 
 public:
@@ -83,20 +82,12 @@ public:
     bool setExtraState(ExtraState state);
     ExtraState extraState() const;
 
-    bool contentIsDirty() const;
     bool needsFrame() const;
     bool framePending() const;
     bool willBeEnabled() const;
 
     void resetState();
     void update();
-    void scheduleFrame();
-
-protected:
-    WOutputHelper(WOutput *output, bool contentIsDirty, QObject *parent = nullptr);
-
-Q_SIGNALS:
-    void contentIsDirtyChanged();
 };
 
 WAYLIB_SERVER_END_NAMESPACE
