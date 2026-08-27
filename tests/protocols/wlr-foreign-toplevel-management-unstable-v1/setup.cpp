@@ -8,8 +8,10 @@
 #include "surface/surfacewrapper.h"
 #include "wlr-foreign-toplevel-management-unstable-v1.h"
 #include "workspace/workspace.h"
+#include "output/output.h"
 
 #include <woutputrenderwindow.h>
+#include <woutputviewport.h>
 #include <wbackend.h>
 #include <wforeigntoplevelv1.h>
 
@@ -81,5 +83,5 @@ extern "C" void foreign_toplevel_render(void *)
     // Geometry animations are disabled in protocol_test_setup(), so the state
     // change has already landed when the request was handled; one render lets a
     // queued scene-graph frame apply it before the test reads it back.
-    WaylandServer::instance()->window()->render();
+    WaylandServer::instance()->window()->QQuickWindow::update();
 }

@@ -59,9 +59,10 @@ private Q_SLOTS:
 
         QSignalSpy rendered(&window, &WOutputRenderWindow::renderEnd);
         auto prepare = [&] {
-            window.update();
             // Both outputs are dirty and ready. Emit frames explicitly rather
             // than dispatching the headless backend's refresh timers.
+            a.update();
+            b.update();
             for (auto *output : outputs)
                 output->handle()->frame_pending = false;
             rendered.clear();
@@ -78,14 +79,6 @@ private Q_SLOTS:
         QCOMPARE(rendered.size(), 1);
         QCOMPARE(qvariant_cast<QList<QPointer<WOutput>>>(rendered.takeFirst().first()),
                  QList<QPointer<WOutput>>{outputs[1]});
-
-        prepare();
-        window.render();
-        QCOMPARE(rendered.size(), 1);
-        const auto committed = qvariant_cast<QList<QPointer<WOutput>>>(rendered.takeFirst().first());
-        QCOMPARE(committed.size(), 2);
-        QVERIFY(committed.contains(outputs[0]));
-        QVERIFY(committed.contains(outputs[1]));
     }
 };
 

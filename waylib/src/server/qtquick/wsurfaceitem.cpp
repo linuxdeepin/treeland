@@ -11,6 +11,9 @@
 #include "wsgtextureprovider.h"
 #include "wsurface.h"
 #include "wsurfaceitem_p.h"
+#include "wpixmanregion.h"
+#include "wsgimagenode_p.h"
+#include "wtools.h"
 #include "wayliblogging.h"
 
 #include <private/qquickitem_p.h>
@@ -24,6 +27,7 @@
 #include <QQuickWindow>
 #include <QSGImageNode>
 #include <QSGRenderNode>
+#include <QTransform>
 
 WAYLIB_SERVER_BEGIN_NAMESPACE
 
@@ -226,6 +230,10 @@ public:
 
         Q_ASSERT(!updateTextureConnection);
 
+        // Surface-local; drop it on detach so a later setSurface() cannot
+        // map the previous client's damage onto a different buffer.
+        pendingDamage = WDamageRegion(true);
+
         if (dontCacheLastBuffer) {
             buffer.reset();
             cleanTextureProvider();
@@ -247,9 +255,19 @@ public:
         updateTextureConnection = QObject::connect(surface, &WSurface::commit,
                                                    q, [q, this] (quint32 committedState) {
             const bool bufferChanged = committedState & WLR_SURFACE_STATE_BUFFER;
+            const bool opaqueChanged = committedState & WLR_SURFACE_STATE_OPAQUE_REGION;
+            if (surface && surface->handle()) {
+                WPixmanRegion pixDamage;
+                wlr_surface_get_effective_damage(surface->handle(), pixDamage);
+                pendingDamage += pixDamage;
+            }
 
-            if (bufferChanged && assignBuffer(surface->buffer()))
+            if (bufferChanged) {
+                if (assignBuffer(surface->buffer()))
+                    q->update();
+            } else if (live && (!pendingDamage.isEmpty() || opaqueChanged)) {
                 q->update();
+            }
 
             if (Q_LIKELY((q->isVisible() || lastRendered) && live))
                 surface->scheduleFrameIfNeeded();
@@ -375,6 +393,7 @@ public:
     bool ignoreBufferOffset = false;
     bool lastRendered = false;
     QAtomicInteger<bool> rendered = false;
+    WDamageRegion pendingDamage;
 };
 
 WSurfaceItemContent::WSurfaceItemContent(QQuickItem *parent)
@@ -432,6 +451,8 @@ void WSurfaceItemContent::setSurface(WSurface *surface)
         const auto s = surface->size();
         setImplicitSize(s.width(), s.height());
     }
+
+    d->pendingDamage = WDamageRegion(true);
 
     Q_EMIT surfaceChanged();
 }
@@ -590,6 +611,54 @@ public:
     QPointer<WSurfaceItemContent> m_owner;
 };
 
+static WPixmanRegion mapSurfaceDamageToItem(const WPixmanRegion &surfaceDamage,
+                                            const QSizeF &surfaceSize,
+                                            const QRectF &targetGeometry)
+{
+    if (surfaceDamage.isEmpty())
+        return { };
+    QTransform xf;
+    xf.translate(targetGeometry.x(), targetGeometry.y());
+    if (surfaceSize.width() > 0 && surfaceSize.height() > 0 && targetGeometry.width() > 0
+        && targetGeometry.height() > 0) {
+        xf.scale(targetGeometry.width() / surfaceSize.width(),
+                 targetGeometry.height() / surfaceSize.height());
+    }
+    return surfaceDamage.mappedOuter(xf);
+}
+
+static WPixmanRegion mapSurfaceOpaqueToItem(const pixman_region32_t *opaque,
+                                            const QSizeF &surfaceSize,
+                                            const QRectF &targetGeometry)
+{
+    if (!opaque)
+        return { };
+    WPixmanRegion local(opaque);
+    if (local.isEmpty())
+        return { };
+    QTransform xf;
+    xf.translate(targetGeometry.x(), targetGeometry.y());
+    if (surfaceSize.width() > 0 && surfaceSize.height() > 0 && targetGeometry.width() > 0
+        && targetGeometry.height() > 0) {
+        xf.scale(targetGeometry.width() / surfaceSize.width(),
+                 targetGeometry.height() / surfaceSize.height());
+    }
+    WPixmanRegion mapped = local.mappedInner(xf);
+    mapped &= innerAligned(targetGeometry);
+    return mapped;
+}
+
+static WPixmanRegion surfaceOpaqueInItem(WSurface *surface,
+                                         const QRectF &targetGeometry,
+                                         qreal alphaModifier)
+{
+    if (!surface || !surface->handle() || alphaModifier <= 0.999)
+        return { };
+    return mapSurfaceOpaqueToItem(&surface->handle()->opaque_region,
+                                  surface->size(),
+                                  targetGeometry);
+}
+
 QSGNode *WSurfaceItemContent::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
 {
     W_D(WSurfaceItemContent);
@@ -617,11 +686,33 @@ QSGNode *WSurfaceItemContent::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeD
         node->appendChildNode(fpnode);
     }
 
+    const QRectF targetGeometry(d->ignoreBufferOffset ? QPointF() : d->bufferOffset, size());
+    if (auto *image = dynamic_cast<WSGImageNode*>(node)) {
+        if (d->pendingDamage.isFull || d->pendingDamage.isEmpty()) {
+            image->clearDamageRegion();
+        } else {
+            // Set explicit damage before touching the texture so DirtyMaterial uses
+            // the surface damage instead of the full quad.
+            WPixmanRegion mapped = mapSurfaceDamageToItem(d->pendingDamage.region,
+                                                          d->surface ? d->surface->size() : QSizeF(),
+                                                          targetGeometry);
+            if (smooth())
+                mapped = dilateRegion(mapped, QMargins(1, 1, 1, 1));
+
+            image->setDamageRegion(mapped);
+        }
+
+        if (d->surface)
+            image->setOpaqueRegion(
+                surfaceOpaqueInItem(d->surface, targetGeometry, d->alphaModifier));
+    }
+
+    d->pendingDamage.clear();
+
     auto texture = tp->texture();
     node->setTexture(texture);
     const QRectF textureGeometry = d->bufferSourceBox;
     node->setSourceRect(textureGeometry);
-    const QRectF targetGeometry(d->ignoreBufferOffset ? QPointF() : d->bufferOffset, size());
     node->setRect(targetGeometry);
     node->setFiltering(smooth() ? QSGTexture::Linear : QSGTexture::Nearest);
 
