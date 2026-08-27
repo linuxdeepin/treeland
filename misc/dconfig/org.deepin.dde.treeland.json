@@ -122,6 +122,17 @@
             "description[zh_CN]": "连续闪屏匹配失败达到此次数后禁用该应用的闪屏功能。0 表示永不自动禁用。",
             "permissions": "readwrite",
             "visibility": "public"
+        },
+        "damageTracking": {
+            "value": true,
+            "serial": 0,
+            "flags": [],
+            "name": "Damage Tracking",
+            "name[zh_CN]": "局部重绘",
+            "description": "Track Scene Graph damage and clip GPU redraws to the damaged region. Off restores the previous full-redraw path (no side effects, same output).",
+            "description[zh_CN]": "跟踪场景图 damage，只重绘损坏区域。关闭后回到之前的全量重绘路径，输出结果一致。",
+            "permissions": "readwrite",
+            "visibility": "private"
         }
     }
 }
