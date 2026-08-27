@@ -26,11 +26,10 @@ WAYLIB_SERVER_BEGIN_NAMESPACE
 class Q_DECL_HIDDEN WOutputHelperPrivate : public WObjectPrivate
 {
 public:
-    WOutputHelperPrivate(WOutput *output, WOutputHelper *qq, bool c /*contentIsDirty*/)
+    WOutputHelperPrivate(WOutput *output, WOutputHelper *qq)
         : WObjectPrivate(qq)
         , output(output)
         , outputWindow(new QW::Window)
-        , contentIsDirty(c)
     {
         wlr_output_state_init(&state);
 
@@ -65,16 +64,7 @@ public:
         return static_cast<QWlrootsOutputWindow*>(outputWindow->handle());
     }
 
-    void setContentIsDirty(bool newValue);
-
     wlr_buffer *acquireBuffer(wlr_swapchain **sc);
-
-    inline void update() {
-        if (!output)
-            return;
-        setContentIsDirty(true);
-        wlr_output_schedule_frame(qwoutput());
-    }
 
     W_DECLARE_PUBLIC(WOutputHelper)
     WOutput *output;
@@ -82,8 +72,6 @@ public:
     wlr_output_layer_state_array layersCache;
     QWindow *outputWindow;
     WRenderHelper *renderHelper = nullptr;
-
-    uint contentIsDirty:1;
 
     struct CommitJobEntry {
         std::function<void(bool, WOutputHelper::ExtraState)> jobWithState;
@@ -95,14 +83,6 @@ public:
     WOutputHelper::ExtraState extraState;
 };
 
-void WOutputHelperPrivate::setContentIsDirty(bool newValue)
-{
-    if (contentIsDirty == newValue)
-        return;
-    contentIsDirty = newValue;
-    Q_EMIT q_func()->contentIsDirtyChanged();
-}
-
 wlr_buffer *WOutputHelperPrivate::acquireBuffer(wlr_swapchain **sc)
 {
     bool ok = wlr_output_configure_primary_swapchain(qwoutput(), &state, sc);
@@ -111,16 +91,10 @@ wlr_buffer *WOutputHelperPrivate::acquireBuffer(wlr_swapchain **sc)
     return wlr_swapchain_acquire(*sc);
 }
 
-WOutputHelper::WOutputHelper(WOutput *output, bool contentIsDirty, QObject *parent)
-    : QObject(parent)
-    , WObject(*new WOutputHelperPrivate(output, this, contentIsDirty))
-{
-}
-
 WOutputHelper::WOutputHelper(WOutput *output, QObject *parent)
-    : WOutputHelper(output, true, parent)
+    : QObject(parent)
+    , WObject(*new WOutputHelperPrivate(output, this))
 {
-
 }
 
 WOutput *WOutputHelper::output() const
@@ -325,12 +299,6 @@ bool WOutputHelper::testCommit(wlr_buffer *buffer, const wlr_output_layer_state_
     return ok;
 }
 
-bool WOutputHelper::contentIsDirty() const
-{
-    W_DC(WOutputHelper);
-    return d->contentIsDirty;
-}
-
 bool WOutputHelper::needsFrame() const
 {
     W_DC(WOutputHelper);
@@ -355,7 +323,6 @@ void WOutputHelper::invalidate()
 void WOutputHelper::resetState()
 {
     W_D(WOutputHelper);
-    d->setContentIsDirty(false);
 
     // reset output state
     if (d->state.committed & WLR_OUTPUT_STATE_BUFFER) {
@@ -372,12 +339,6 @@ void WOutputHelper::resetState()
     d->state.image_description = nullptr;
     pixman_region32_clear(&d->state.damage);
     d->state.committed = 0;
-}
-
-void WOutputHelper::update()
-{
-    W_D(WOutputHelper);
-    d->update();
 }
 
 void WOutputHelper::scheduleFrame()

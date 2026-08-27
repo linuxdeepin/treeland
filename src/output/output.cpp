@@ -1794,5 +1794,5 @@ void Output::setOutputColor(qreal brightness,
                                       << "Got:" << state.get();
         }
     }, WOutputHelper::AfterCommitStage);
-    renderWindow->update(viewport);
+    renderWindow->scheduleFrame(viewport);
 }

@@ -50,6 +50,62 @@ struct WBufferDroper {
 using WBufferUnlockPtr = std::unique_ptr<wlr_buffer, WBufferUnlocker>;
 using WBufferDropPtr = std::unique_ptr<wlr_buffer, WBufferDroper>;
 
+class WBufferGuard {
+public:
+    WBufferGuard() = default;
+
+    explicit WBufferGuard(wlr_buffer* b)
+        : b_(b) { if (b_) wlr_buffer_lock(b_); }
+
+    ~WBufferGuard() { unlock(); }
+
+    WBufferGuard(const WBufferGuard&) = delete;
+    WBufferGuard& operator=(const WBufferGuard&) = delete;
+
+    WBufferGuard(WBufferGuard&& o) noexcept
+        : b_(o.b_) { o.b_ = nullptr; }
+    WBufferGuard& operator=(WBufferGuard&& o) noexcept {
+        if (this != &o) {
+            unlock();
+            b_ = o.b_;
+            o.b_ = nullptr;
+        }
+        return *this;
+    }
+
+    void reset(wlr_buffer* b = nullptr) {
+        if (b_ == b)
+            return;
+        unlock();
+        b_ = b;
+        if (b_)
+            wlr_buffer_lock(b_);
+    }
+
+    void swap(WBufferGuard& o) noexcept {
+        std::swap(b_, o.b_);
+    }
+
+    void unlock() {
+        if (b_) {
+            wlr_buffer_unlock(b_);
+            b_ = nullptr;
+        }
+    }
+
+    wlr_buffer* get() const { return b_; }
+    wlr_buffer* release() {
+        wlr_buffer* b = b_;
+        b_ = nullptr;
+        return b;
+    }
+    operator bool() const { return b_ != nullptr; }
+    wlr_buffer* operator->() const { return b_; }
+
+private:
+    wlr_buffer* b_ = nullptr;
+};
+
 // Maps a wlr type to its destroy function. Specialize per type, either with
 // the W_DECLARE_WLR_TRAITS macro below or with a custom struct exposing a
 // static `destroy(T *)`.
