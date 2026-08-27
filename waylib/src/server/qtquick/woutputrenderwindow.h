@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QColor>
 #include <wglobal.h>
 #include <woutput.h>
 
@@ -25,14 +26,28 @@ class WAYLIB_SERVER_EXPORT WOutputRenderWindow : public QQuickWindow, public QQm
     Q_PROPERTY(qreal width READ width WRITE setWidth NOTIFY widthChanged)
     Q_PROPERTY(qreal height READ height WRITE setHeight NOTIFY heightChanged)
     Q_PROPERTY(bool disableLayers READ disableLayers WRITE setDisableLayers NOTIFY disableLayersChanged FINAL)
+    Q_PROPERTY(DamageVisual damageVisual READ damageVisual WRITE setDamageVisual NOTIFY damageVisualChanged FINAL)
     QML_NAMED_ELEMENT(OutputRenderWindow)
     Q_INTERFACES(QQmlParserStatus)
 
 public:
+    enum class DamageVisual {
+        Off,
+        Highlight,
+    };
+    Q_ENUM(DamageVisual)
+
     explicit WOutputRenderWindow(QObject *parent = nullptr);
     ~WOutputRenderWindow();
 
     QQuickRenderControl *renderControl() const;
+
+    // Process-wide damage-tracking switch (treeland's DConfig). Off restores
+    // the full-redraw behaviour the renderer had before damage tracking
+    // existed. Each renderer picks the value up on its next settle, i.e. the
+    // next rendered frame; no frame is scheduled from here.
+    static void setDamageTrackingEnabled(bool enabled);
+    static bool damageTrackingEnabled();
 
     void attach(WOutputViewport *output);
     void detach(WOutputViewport *output);
@@ -59,6 +74,18 @@ public:
 
     bool disableLayers() const;
     void setDisableLayers(bool newDisableLayers);
+    DamageVisual damageVisual() const;
+    void setDamageVisual(DamageVisual visual);
+
+    // Process-wide damage-highlight overlay appearance (treeland-debug sets
+    // it at runtime). The overlay reads these on its next sync, so a change
+    // applies to the next rendered frame without forcing one.
+    static QColor damageHighlightColor();
+    static void setDamageHighlightColor(const QColor &color);
+    static QColor damageHighlightOutlineColor();
+    static void setDamageHighlightOutlineColor(const QColor &color);
+    static int damageHighlightFadeMs();
+    static void setDamageHighlightFadeMs(int ms);
 
 public Q_SLOTS:
     void render();
@@ -75,6 +102,7 @@ Q_SIGNALS:
     void outputViewportInitialized(WAYLIB_SERVER_NAMESPACE::WOutputViewport *output);
     void initialized();
     void disableLayersChanged();
+    void damageVisualChanged();
     void renderEnd(QList<QPointer<WOutput>> committedOutputs);
     void effectiveDevicePixelRatioChanged(qreal scale);
 

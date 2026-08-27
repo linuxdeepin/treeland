@@ -1171,6 +1171,18 @@ bool TreelandRemoteSource::sendPointerButton(int button, bool pressed)
     auto *seat = WaylandServer::instance()->seat();
     if (!seat || !seat->handle())
         return false;
+
+    // wlr_seat_pointer_notify_button() goes to the seat's current pointer
+    // focus. A synthetic motion only reaches the compositor scene's hover
+    // path (WSurfaceItem::sendEvent), which is what updates that focus, so
+    // re-synthesize the motion at the current cursor position first: a click
+    // then lands on the surface under the injected position instead of
+    // whatever surface the last real input focused. Use the low-level WSeat
+    // overload (not WaylandServer::setCursorPosition) so an in-progress
+    // interactive move/resize is not cancelled.
+    if (auto *cursor = seat->cursor())
+        seat->setCursorPosition(cursor->position());
+
     wlr_seat_pointer_notify_button(seat->handle(), QDateTime::currentMSecsSinceEpoch(),
                                    static_cast<uint32_t>(button),
                                    pressed ? WL_POINTER_BUTTON_STATE_PRESSED
@@ -1337,7 +1349,7 @@ QList<DebugEvent> TreelandRemoteSource::getEvents(quint64 afterSeq)
     m_eventIdleTimer->start(EventCaptureIdleMs);
 
     QList<DebugEvent> result;
-    for (const auto &e : m_events) {
+    for (const auto &e : std::as_const(m_events)) {
         if (e.seq() > afterSeq)
             result.append(e);
     }

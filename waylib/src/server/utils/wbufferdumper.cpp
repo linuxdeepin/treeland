@@ -27,7 +27,7 @@ WBufferDumper::DumpResult WBufferDumper::dumpBufferToImage(wlr_buffer *buffer,
     }
 
     uint32_t format = wlr_texture_preferred_read_format(texture);
-    
+
     QImage::Format qImageFormat = WTools::toImageFormat(format);
     if (qImageFormat == QImage::Format_Invalid) {
         wlr_texture_destroy(texture);
@@ -59,7 +59,7 @@ WBufferDumper::DumpResult WBufferDumper::dumpBufferToFile(wlr_buffer *buffer,
 {
     QImage image;
     DumpResult result = dumpBufferToImage(buffer, renderer, image);
-    
+
     if (result != DumpResult::Success) {
         return result;
     }
