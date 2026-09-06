@@ -16,6 +16,7 @@
 #include <QQuickRenderControl>
 #include <private/qsgplaintexture_p.h>
 
+#include <memory>
 #include <utility>
 
 extern "C" {
@@ -141,14 +142,68 @@ public:
 
             void run() override
             {
-                WVulkanTrace::cleanupRunning(cleanupToken);
                 cleanup();
             }
 
         private:
             void cleanup()
             {
+                if (!rhiTexture && !(ownsTexture && texture))
+                    return;
+
                 if (rhiTexture) {
+#if defined(ENABLE_VULKAN_RENDER) && QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+                    QRhi *textureRhi = rhiTexture->rhi();
+                    if (deleteRhiTextureImmediately && textureRhi
+                        && textureRhi->backend() == QRhi::Vulkan) {
+                        // Delete the QRhi wrapper now: its destructor queues
+                        // the native image view release with lastActiveFrameSlot.
+                        // Keep the wlroots texture and buffer alive until the
+                        // slot that used that view has completed and QRhi's
+                        // executeDeferredReleases() has run.
+                        QRhiTexture *textureToDelete = rhiTexture;
+                        rhiTexture = nullptr;
+                        delete textureToDelete;
+
+                        struct VulkanTextureRetirement {
+                            VulkanTextureRetirement(wlr_texture *texture,
+                                                    bool ownsTexture,
+                                                    BufferRef buffer,
+                                                    WVulkanTrace::CleanupToken token)
+                                : texture(texture)
+                                , ownsTexture(ownsTexture)
+                                , buffer(std::move(buffer))
+                                , token(token)
+                            {
+                            }
+
+                            ~VulkanTextureRetirement()
+                            {
+                                WVulkanTrace::cleanupRunning(token);
+                                if (ownsTexture && texture)
+                                    wlr_texture_destroy(texture);
+                            }
+
+                            wlr_texture *texture = nullptr;
+                            bool ownsTexture = false;
+                            BufferRef buffer;
+                            WVulkanTrace::CleanupToken token;
+                        };
+
+                        auto retirement = std::make_shared<VulkanTextureRetirement>(
+                            texture, ownsTexture, std::move(buffer), cleanupToken);
+                        texture = nullptr;
+                        ownsTexture = false;
+                        tracePending = false;
+                        WRenderHelper::retireVulkanResourceAfterFrame(
+                            textureRhi, [retirement] () mutable { retirement.reset(); });
+                        return;
+                    }
+#endif
+                    if (tracePending) {
+                        WVulkanTrace::cleanupRunning(cleanupToken);
+                        tracePending = false;
+                    }
                     if (deleteRhiTextureImmediately)
                         delete rhiTexture;
                     else
@@ -156,6 +211,10 @@ public:
                     rhiTexture = nullptr;
                 }
                 if (ownsTexture && texture) {
+                    if (tracePending) {
+                        WVulkanTrace::cleanupRunning(cleanupToken);
+                        tracePending = false;
+                    }
                     wlr_texture_destroy(texture);
                     texture = nullptr;
                     ownsTexture = false;
@@ -168,6 +227,7 @@ public:
             BufferRef buffer;
             WVulkanTrace::CleanupToken cleanupToken;
             bool deleteRhiTextureImmediately = false;
+            bool tracePending = true;
         };
 
         if (window) {
@@ -485,6 +545,28 @@ void WSGTextureProvider::setBuffer(wlr_buffer *buffer)
         return;
     }
 
+    // Immediately prepare a texture created during updatePaintNode() when a render
+    // pass is already active. Otherwise it would miss the preparation performed
+    // before renderNextFrame().
+    const bool prepareOk = d->window->prepareTextureForCurrentRenderPass(candidateTexture,
+                                                                         candidateBuffer.get(),
+                                                                         "setbuffer-immediate");
+    if (!prepareOk) {
+        qCWarning(lcWlQtQuickTexture)
+            << "Immediate texture preparation failed; keeping the previous Vulkan texture"
+            << "provider" << this
+            << "texture" << candidateTexture;
+        WVulkanTrace::providerDiscard(this, d->window, candidateTexture,
+                                      "sampling-prepare-failed");
+        auto *candidateRhiTexture = candidateQtTexture.rhiTexture();
+        candidateQtTexture.setOwnsTexture(false);
+        d->scheduleCleanup(candidateRhiTexture,
+                           candidateTexture,
+                           candidateOwnsTexture,
+                           std::move(candidateBuffer));
+        return;
+    }
+
     // During an active pass publish the candidate only after wlroots
     // sampling ownership has been acquired. Outside a pass it will be
     // acquired by the normal prepass before the next draw. Until this point
@@ -576,6 +658,12 @@ QSGTexture *WSGTextureProvider::texture() const
 {
     W_DC(WSGTextureProvider);
     return d->texture ? const_cast<QSGPlainTexture*>(&d->qtTexture) : nullptr;
+}
+
+bool WSGTextureProvider::hasTexture() const
+{
+    W_DC(WSGTextureProvider);
+    return d->texture && d->rhiTexture;
 }
 
 wlr_texture *WSGTextureProvider::qwTexture() const

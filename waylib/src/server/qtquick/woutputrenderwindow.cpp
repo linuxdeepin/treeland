@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 
 #include "woutputrenderwindow.h"
-#include "wquickcursor.h"
-#include "wpresentation.h"
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -15,8 +13,12 @@
 #include "woutputviewport_p.h"
 #include "wqmlhelper_p.h"
 #include "woutputlayer.h"
+#include "wpresentation.h"
 #include "wbufferrenderer_p.h"
+#include "wquickcursor.h"
 #include "wquicktextureproxy.h"
+#include "wsgtextureprovider.h"
+#include "wsurface.h"
 #include "wpointer.h"
 #include "wscoplistener.h"
 #include "weventjunkman.h"
@@ -36,6 +38,7 @@
 #include <QAnimationDriver>
 #include <QOffscreenSurface>
 #include <QElapsedTimer>
+#include <QQuickGraphicsConfiguration>
 #include <QQuickRenderControl>
 #include <QOpenGLFunctions>
 #include <QRunnable>
@@ -260,7 +263,15 @@ public:
     bool tryToHardwareCursor(const LayerData *layer);
     bool moveHardwareCursorForPosition(WQuickCursor *cursorItem);
     void deferHardwareCursorCommit(wlr_buffer *buffer, const QPoint &hotSpot);
+    wlr_buffer *pendingHardwareCursorBuffer() const {
+        return m_pendingCursorBuffer;
+    }
     void flushPendingHardwareCursor();
+    void flushPendingHardwareCursor(wlr_buffer *expectedBuffer) {
+        if (m_pendingCursorBuffer != expectedBuffer)
+            return;
+        flushPendingHardwareCursor();
+    }
     void cancelPendingHardwareCursor();
 
 private:
@@ -400,6 +411,9 @@ public:
         auto *d = QQuickRenderControlPrivate::get(this);
         switch (d->frameStatus) {
         case QQuickRenderControlPrivate::RecordingFrame:
+#if defined(ENABLE_VULKAN_RENDER) && QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+            WRenderHelper::beginVulkanFrame(d->rhi);
+#endif
             return QRhi::FrameOpSuccess;
         case QQuickRenderControlPrivate::DeviceLostInBeginFrame:
             return QRhi::FrameOpDeviceLost;
@@ -426,6 +440,12 @@ public:
         }
 
         const auto result = d->rhi->endOffscreenFrame();
+#if defined(ENABLE_VULKAN_RENDER) && QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+        // Record the slot that was submitted. On 6.12 endOffscreenFrame()
+        // already advanced currentFrameSlot, so this must be captured from the
+        // queue's current slot, not read back from QRhi.
+        WRenderHelper::endVulkanFrame(d->rhi);
+#endif
         // Match QQuickRenderControl::endFrame(), while retaining the QRhi
         // submission result which the public void API discards.
         d->frameStatus = QQuickRenderControlPrivate::NotRecordingFrame;
@@ -525,6 +545,17 @@ public:
     bool releaseRenderBuffer(WBufferRenderer *renderer, const char *purpose);
     bool releaseRenderBuffers(QVector<std::pair<OutputHelper *, WBufferRenderer *>> &needsCommit);
     void cleanupRetiredRenderResources(bool force);
+    bool prepareTextureSamplingForRenderPass(wlr_buffer *currentBuffer,
+                                             const QVector<WSGTextureProvider *> &activeProviders,
+                                             const char *purpose,
+                                             int sourceIndex,
+                                             QVector<wlr_texture *> *preparedTextures);
+    bool prepareTextureForCurrentRenderPass(wlr_texture *texture,
+                                            wlr_buffer *sampledBuffer,
+                                            const char *purpose);
+    bool finishTextureSamplingForRenderPass(const QVector<wlr_texture *> &preparedTextures,
+                                            const char *purpose,
+                                            int sourceIndex);
     void setCurrentPresentationOutput(WOutput *output);
     void markSurfaceTexturedForPresentation(WSurface *surface);
     void submitPresentationFeedbackForOutput(WOutput *output);
@@ -571,10 +602,11 @@ public:
     // failures freeze resource retirement forever, so escalate to fatal.
     int consecutiveBeginFrameFailures = 0;
     static constexpr int FatalBeginFrameFailureThreshold = 3;
-    WPointer<wlr_renderer> m_renderer;
-    WPointer<wlr_allocator> m_allocator;
     bool textureSyncQueueValidated = false;
     bool textureSyncBatchDisabled = false;
+
+    WPointer<wlr_renderer> m_renderer;
+    WPointer<wlr_allocator> m_allocator;
     QPointer<WPresentation> m_presentation;
     QPointer<WOutput> m_currentPresentationOutput;
     QHash<WOutput *, QVector<QPointer<WSurface>>> m_pendingPresentationSurfaces;
@@ -589,6 +621,8 @@ public:
 #endif
 
     QStack<WBufferRenderer*> rendererList;
+    QVector<wlr_texture *> *m_currentPreparedTextures = nullptr;
+    QSet<wlr_texture *> m_currentPreparedTextureSet;
 
     QScopedPointer<QAnimationDriver> animationDriver;
 
@@ -2035,6 +2069,13 @@ bool WOutputRenderWindowPrivate::initRCWithRhi()
     Q_ASSERT(rcd->rhi == result.rhi);
     Q_ASSERT(!swapchain);
 
+    // Arm the per-QRhi leaked-resource safety sweep on every QRhi we adopt,
+    // including windows whose render control never produces any BufferData:
+    // client items holding Buffer/Texture/RenderBuffer objects that outlive
+    // this QRhi would otherwise trip the VMA "Some allocations were not
+    // freed" assertion at teardown (which was the Waydroid crash class).
+    WRenderHelper::addVulkanTeardownSweep(rcd->rhi, rcd->rhi);
+
     WVulkanTrace::activate(rhiSupport->rhiBackend() == QRhi::Vulkan);
 
     return true;
@@ -2123,7 +2164,7 @@ WOutputRenderWindowPrivate::doRenderOutputs(wlr_output *needsFrameOutput, const 
                 helper->outputViewport()->output()->size(),
                 format,
                 WBufferRenderer::RedirectOpenGLContextDefaultFrameBufferObject,
-                helper->outputViewport()->colorContentsMode());
+                helper->outputViewport()->colorLoadPolicy());
             Q_ASSERT(buffer == helper->bufferRenderer()->currentBuffer());
             if (buffer) {
                 helper->render(helper->bufferRenderer(),
@@ -2339,6 +2380,240 @@ void WOutputRenderWindowPrivate::cleanupRetiredRenderResources(bool force)
     }
 }
 
+bool WOutputRenderWindowPrivate::prepareTextureSamplingForRenderPass(wlr_buffer *currentBuffer,
+                                                                     const QVector<WSGTextureProvider *> &activeProviders,
+                                                                     const char *purpose,
+                                                                     int sourceIndex,
+                                                                     QVector<wlr_texture *> *preparedTextures)
+{
+    Q_ASSERT(preparedTextures);
+    preparedTextures->clear();
+    m_currentPreparedTextures = nullptr;
+    m_currentPreparedTextureSet.clear();
+
+    if (WRenderHelper::getGraphicsApi(rc()) != QSGRendererInterface::Vulkan)
+        return true;
+
+    m_currentPreparedTextures = preparedTextures;
+    W_Q(WOutputRenderWindow);
+    // Accumulate the per-texture foreign-acquire barriers and record them as a
+    // single vkCmdPipelineBarrier once every provider has been prepared, just
+    // before the Qt draw. Mirrors wlroots' own render-pass barrier batching.
+    WRenderHelper::beginTextureBarrierBatch(m_renderer, false);
+    QSet<wlr_texture *> seenTextures;
+    qsizetype skippedCurrentRenderTarget = 0;
+    qsizetype invalidProviderCount = 0;
+    for (auto provider : activeProviders) {
+        if (!provider) {
+            ++invalidProviderCount;
+            continue;
+        }
+
+        auto providerBuffer = provider->wlrBuffer();
+        if (currentBuffer && providerBuffer == currentBuffer) {
+            ++skippedCurrentRenderTarget;
+            WVulkanTrace::sampleDisposition(q, provider, provider->qwTexture(),
+                                            WVulkanTrace::SampleDisposition::CurrentRenderTarget);
+            continue;
+        }
+
+        auto sampleTexture = provider->texture();
+        if (sampleTexture && currentBuffer) {
+            if (auto rhiTexture = sampleTexture->rhiTexture()) {
+                auto renderTargetBuffer = WRenderHelper::lookupBuffer(rhiTexture);
+                if (renderTargetBuffer == currentBuffer) {
+                    ++skippedCurrentRenderTarget;
+                    WVulkanTrace::sampleDisposition(q, provider, provider->qwTexture(),
+                                                    WVulkanTrace::SampleDisposition::CurrentRenderTarget);
+                    continue;
+                }
+            }
+        }
+
+        auto texture = provider->qwTexture();
+        if (!texture || !provider->hasTexture()) {
+            ++invalidProviderCount;
+            WVulkanTrace::sampleDisposition(q, provider, texture,
+                                            WVulkanTrace::SampleDisposition::InvalidProvider);
+            continue;
+        }
+
+        if (seenTextures.contains(texture)) {
+            WVulkanTrace::sampleDisposition(q, provider, texture,
+                                            WVulkanTrace::SampleDisposition::DuplicateTexture);
+            continue;
+        }
+
+        seenTextures.insert(texture);
+        QElapsedTimer prepareTimer;
+        if (WVulkanTrace::enabled())
+            prepareTimer.start();
+        const bool prepareOk = WRenderHelper::prepareTextureForSampling(rc(), m_renderer,
+                                                                        texture, providerBuffer,
+                                                                        purpose);
+        const qint64 prepareUsec = prepareTimer.isValid() ? prepareTimer.nsecsElapsed() / 1000 : 0;
+        WVulkanTrace::sampleDisposition(q, provider, texture,
+                                        prepareOk ? WVulkanTrace::SampleDisposition::Prepared
+                                                  : WVulkanTrace::SampleDisposition::PrepareFailed,
+                                        prepareUsec);
+        if (!prepareOk) {
+            qCWarning(lcWlQtQuickTexture) << "Skipping wlroots texture for this Vulkan render pass because sampling prepare failed"
+                                          << "purpose" << purpose
+                                          << "sourceIndex" << sourceIndex
+                                          << "currentBuffer" << currentBuffer
+                                          << "provider" << provider
+                                          << "providerBuffer" << providerBuffer
+                                          << "wlrTexture" << texture
+                                          << "qtTextureSize" << (sampleTexture ? sampleTexture->textureSize() : QSize())
+                                          << "activeProviderCount" << activeProviders.size()
+                                          << "preparedTextureCount" << preparedTextures->size()
+                                          << "skippedCurrentRenderTarget" << skippedCurrentRenderTarget
+                                          << "invalidProviderCount" << invalidProviderCount;
+            failCurrentFrame();
+            // Record the acquire barriers deferred so far so they stay matched
+            // with the release barriers recorded by the rollback below, then
+            // return ownership of every texture acquired earlier in the prepass
+            // and keep all providers bound to their previously valid texture.
+            {
+                WVulkanTrace::ScopedWork flushWork(q, WVulkanTrace::Work::TexFlush);
+                (void)WRenderHelper::flushTextureBarrierBatch(rc(), m_renderer, purpose);
+            }
+            (void)finishTextureSamplingForRenderPass(*preparedTextures,
+                                                      purpose,
+                                                      sourceIndex);
+            return false;
+        }
+
+        preparedTextures->append(texture);
+        m_currentPreparedTextureSet.insert(texture);
+    }
+
+    bool acquireFlushOk;
+    {
+        WVulkanTrace::ScopedWork flushWork(q, WVulkanTrace::Work::TexFlush);
+        acquireFlushOk = WRenderHelper::flushTextureBarrierBatch(rc(), m_renderer, purpose);
+    }
+    if (!acquireFlushOk) {
+        qCWarning(lcWlQtQuickTexture) << "Failed to record batched Vulkan texture acquire barriers; rolling back the render pass"
+                                      << "purpose" << purpose
+                                      << "sourceIndex" << sourceIndex
+                                      << "preparedTextureCount" << preparedTextures->size();
+        failCurrentFrame();
+        (void)finishTextureSamplingForRenderPass(*preparedTextures,
+                                                  purpose,
+                                                  sourceIndex);
+        return false;
+    }
+
+    return true;
+}
+
+bool WOutputRenderWindowPrivate::prepareTextureForCurrentRenderPass(wlr_texture *texture,
+                                                                    wlr_buffer *sampledBuffer,
+                                                                    const char *purpose)
+{
+    if (WRenderHelper::getGraphicsApi(rc()) != QSGRendererInterface::Vulkan)
+        return true;
+
+    W_Q(WOutputRenderWindow);
+
+    if (!texture || !m_currentPreparedTextures) {
+        // Wrapped outside any render pass (scene-graph sync, or a render job
+        // that ran between passes). Nothing can be acquired here; the next
+        // static prepass collects this provider and acquires it. Recorded so a
+        // footprint that reports this texture is not mistaken for a hazard.
+        if (texture)
+            WVulkanTrace::dynamicPrepareSkipped(q, texture);
+        return true;
+    }
+
+    if (m_currentPreparedTextureSet.contains(texture))
+        return true;
+
+    QElapsedTimer prepareTimer;
+    if (WVulkanTrace::enabled())
+        prepareTimer.start();
+    const bool prepareOk = WRenderHelper::prepareTextureForSampling(rc(),
+                                                                    m_renderer,
+                                                                    texture,
+                                                                    sampledBuffer,
+                                                                    purpose);
+    WVulkanTrace::sampleDynamicDisposition(
+        q,
+        texture,
+        prepareOk ? WVulkanTrace::SampleDisposition::Prepared
+                  : WVulkanTrace::SampleDisposition::PrepareFailed,
+        prepareTimer.isValid() ? prepareTimer.nsecsElapsed() / 1000 : 0);
+    if (!prepareOk) {
+        failCurrentFrame();
+        return false;
+    }
+
+    m_currentPreparedTextureSet.insert(texture);
+    m_currentPreparedTextures->append(texture);
+    return true;
+}
+
+bool WOutputRenderWindowPrivate::finishTextureSamplingForRenderPass(const QVector<wlr_texture *> &preparedTextures,
+                                                                    const char *purpose,
+                                                                    int sourceIndex)
+{
+    if (WRenderHelper::getGraphicsApi(rc()) != QSGRendererInterface::Vulkan) {
+        m_currentPreparedTextures = nullptr;
+        m_currentPreparedTextureSet.clear();
+        return true;
+    }
+
+    W_Q(WOutputRenderWindow);
+    // Accumulate the per-texture foreign-release barriers and record them as a
+    // single vkCmdPipelineBarrier once every provider has been released, right
+    // after the Qt draw.
+    WRenderHelper::beginTextureBarrierBatch(m_renderer, true);
+    bool ok = true;
+    for (qsizetype i = preparedTextures.size() - 1; i >= 0; --i) {
+        auto texture = preparedTextures.at(i);
+        if (!texture)
+            continue;
+
+        QElapsedTimer finishTimer;
+        if (WVulkanTrace::enabled())
+            finishTimer.start();
+        const bool finishOk = WRenderHelper::finishTextureSampling(rc(), m_renderer,
+                                                                   texture, purpose);
+        WVulkanTrace::sampleFinished(q, texture, finishOk,
+                                     finishTimer.isValid() ? finishTimer.nsecsElapsed() / 1000 : 0);
+        if (!finishOk) {
+            qCWarning(lcWlQtQuickTexture) << "Vulkan texture sampling finish failed for render pass"
+                                          << "purpose" << purpose
+                                          << "sourceIndex" << sourceIndex
+                                          << "wlrTexture" << texture
+                                          << "preparedTextureCount" << preparedTextures.size()
+                                          << "releaseIndex" << i;
+            ok = false;
+        }
+    }
+
+    bool releaseFlushOk;
+    {
+        WVulkanTrace::ScopedWork flushWork(q, WVulkanTrace::Work::TexFlush);
+        releaseFlushOk = WRenderHelper::flushTextureBarrierBatch(rc(), m_renderer, purpose);
+    }
+    if (!releaseFlushOk) {
+        qCWarning(lcWlQtQuickTexture) << "Failed to record batched Vulkan texture release barriers"
+                                      << "purpose" << purpose
+                                      << "sourceIndex" << sourceIndex
+                                      << "preparedTextureCount" << preparedTextures.size();
+        ok = false;
+    }
+
+    m_currentPreparedTextures = nullptr;
+    m_currentPreparedTextureSet.clear();
+    if (!ok) {
+        failCurrentFrameFatally(QStringLiteral("Failed to return one or more sampled Vulkan textures to wlroots"));
+    }
+    return ok;
+}
+
 void WOutputRenderWindowPrivate::setCurrentPresentationOutput(WOutput *output)
 {
     m_currentPresentationOutput = output;
@@ -2537,7 +2812,14 @@ void WOutputRenderWindowPrivate::doRender(wlr_output *needsFrameOutput,
 
     const auto finishFrame = [this, q] (const QList<QPointer<WOutput>> &committedOutputs) {
         WRenderHelper::abortTextureSyncBatch(m_renderer);
+        // An abnormal frame exit can leave a texture barrier batch queued
+        // (it is normally flushed before the draw / after the release). Roll
+        // it back here so its texture bookkeeping matches the images' real
+        // ownership and the next frame starts from a clean batch.
+        WRenderHelper::abortTextureBarrierBatch(m_renderer);
         clearPresentationFeedback();
+        m_currentPreparedTextures = nullptr;
+        m_currentPreparedTextureSet.clear();
 
         // Drop cursor commits deferred for a frame that did not complete, so
         // they can never outlive the frame whose command buffer produced them.
@@ -2627,9 +2909,19 @@ void WOutputRenderWindowPrivate::doRender(wlr_output *needsFrameOutput,
             }
             consecutiveBeginFrameFailures = 0;
             if (!textureSyncBatchDisabled) {
-                const bool batchStarted = WRenderHelper::beginTextureSyncBatch(
-                    rc(), m_renderer, !textureSyncQueueValidated);
+                bool batchStarted;
+                {
+                    WVulkanTrace::ScopedWork syncBatchWork(q, WVulkanTrace::Work::SyncBatch);
+                    batchStarted = WRenderHelper::beginTextureSyncBatch(
+                        rc(), m_renderer, !textureSyncQueueValidated);
+                }
                 if (batchStarted) {
+                    if (!textureSyncQueueValidated) {
+                        // Qt and wlroots share the same VkQueue, so the GPU-side
+                        // asynchronous staging-upload path can be chained through
+                        // the texture-sync bridge before Qt submits the frame.
+                        WRenderHelper::setStageAsyncEnabled(m_renderer, true);
+                    }
                     textureSyncQueueValidated = true;
                 } else {
                     // The immediate CPU-wait path remains correct, and avoids
@@ -2707,12 +2999,25 @@ void WOutputRenderWindowPrivate::doRender(wlr_output *needsFrameOutput,
     }
 
     if (vulkanFrameCompleted) {
-        // The frame's command buffer has completed on the GPU. Commit any
-        // hardware cursor buffers rendered into it now, so the cursor plane
-        // can never scan out content the GPU has not rendered yet.
+        // On Qt 6.8/6.11 endOffscreenFrame() already waited for the GPU.
+        // On 6.12 it only submitted; defer set_cursor() to the retirement
+        // point for the slot that just ended, and only for the buffer that
+        // was pending now (a newer cursor frame installs its own callback).
         for (auto helper : std::as_const(outputs)) {
-            if (helper)
-                helper->flushPendingHardwareCursor();
+            if (!helper)
+                continue;
+#if defined(ENABLE_VULKAN_RENDER) && QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+            if (wlr_buffer *pendingBuffer = helper->pendingHardwareCursorBuffer()) {
+                WRenderHelper::retireVulkanResourceAfterFrame(
+                    rc()->rhi(),
+                    [helper = QPointer<OutputHelper>(helper), pendingBuffer] {
+                        if (helper)
+                            helper->flushPendingHardwareCursor(pendingBuffer);
+                    });
+            }
+#else
+            helper->flushPendingHardwareCursor();
+#endif
         }
     }
 
@@ -2781,15 +3086,16 @@ void WOutputRenderWindowPrivate::doRender(wlr_output *needsFrameOutput,
     }
 
     if (vulkanFrameCompleted) {
-        // endOffscreenFrame() has completed all GPU work for this frame. Run
-        // retirement only after output commit/reset has transferred or dropped
-        // every buffer reference, so imported QRhi wrappers are destroyed
-        // before their wlroots textures and buffer locks are released.
+        // Run retirement only after output commit/reset has transferred or
+        // dropped every buffer reference, so imported QRhi wrappers are
+        // destroyed before their wlroots textures and buffer locks are
+        // released. On Qt <6.12 this destroys immediately (endFrame waited);
+        // on 6.12 it detaches the QRhi wrappers and defers the wlroots-side
+        // release to the slot retirement queue.
         cleanupRetiredRenderResources(false);
-        // All submissions of this completed frame are queue-ordered ahead
-        // of the next frame's on the shared VkQueue, so the per-frame alias
-        // lists have served their purpose; drop them to keep the alias
-        // barriers exact and the scans bounded.
+        // The per-frame alias lists are CPU-only recording state. Their
+        // barriers are already in the submitted command buffers, so dropping
+        // them now is safe even when the GPU is still executing the frame.
         WRenderHelper::resetVulkanFrameAliasLists(m_renderer);
     }
     finishFrame(committedOutputs);
@@ -2821,6 +3127,20 @@ WOutputRenderWindow::WOutputRenderWindow(QObject *parent)
     contentItem()->setFlag(QQuickItem::ItemIsFocusScope);
     contentItem()->setFocus(true);
 
+#if defined(ENABLE_VULKAN_RENDER) && QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
+    // Keep the QRhi pipeline cache between compositor runs. Qt stores it in
+    // the application cache directory and validates the QRhi/backend/driver/
+    // device/UUID header before feeding it to the Vulkan driver, so a stale
+    // cache after a Qt or driver update is ignored. Set this before
+    // initRCWithRhi() creates the QRhi. The GLES2 backend and Qt 6.8 keep
+    // their previous configuration untouched.
+    if (QQuickWindow::graphicsApi() == QSGRendererInterface::Vulkan) {
+        QQuickGraphicsConfiguration graphicsConfig = graphicsConfiguration();
+        graphicsConfig.setAutomaticPipelineCache(true);
+        setGraphicsConfiguration(graphicsConfig);
+    }
+#endif
+
     qGuiApp->installEventFilter(this);
 }
 
@@ -2834,8 +3154,27 @@ WOutputRenderWindow::~WOutputRenderWindow()
     qGuiApp->removeEventFilter(this);
 
     renderControl()->disconnect(this);
+#if defined(ENABLE_VULKAN_RENDER) && QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    // Move every already-retired BufferData/swapchain into the slot queue
+    // before the scene graph starts tearing down its QRhi objects.
+    d->cleanupRetiredRenderResources(true);
+#endif
     renderControl()->invalidate();
+#if defined(ENABLE_VULKAN_RENDER) && QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    // invalidate() queued the scene graph's QRhi releases. Wait the device and
+    // let QRhi force-execute them before the render control destroys the QRhi,
+    // then release every wlroots image/buffer kept by the frame retirement
+    // queue.
+    if (auto *rhi = renderControl()->rhi())
+        WRenderHelper::finishVulkanRetirements(rhi);
+#endif
     delete renderControl();
+#if defined(ENABLE_VULKAN_RENDER) && QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    // finishVulkanRetirements() parks cleanups when QRhi is inside its own
+    // runCleanup(); once the render control released the QRhi, the native
+    // image views are gone and the wlroots-side releases are safe.
+    WRenderHelper::flushDeferredVulkanCleanups();
+#endif
 }
 
 QQuickRenderControl *WOutputRenderWindow::renderControl() const
@@ -3113,6 +3452,36 @@ bool WOutputRenderWindow::tryMoveHardwareCursor(WOutput *output, QQuickItem *cur
     }
 
     return false;
+}
+
+bool WOutputRenderWindow::prepareTextureSamplingForRenderPass(wlr_buffer *currentBuffer,
+                                                              const QVector<WSGTextureProvider *> &activeProviders,
+                                                              const char *purpose,
+                                                              int sourceIndex,
+                                                              QVector<wlr_texture *> *preparedTextures)
+{
+    Q_D(WOutputRenderWindow);
+    return d->prepareTextureSamplingForRenderPass(currentBuffer,
+                                                  activeProviders,
+                                                  purpose,
+                                                  sourceIndex,
+                                                  preparedTextures);
+}
+
+bool WOutputRenderWindow::prepareTextureForCurrentRenderPass(wlr_texture *texture,
+                                                             wlr_buffer *sampledBuffer,
+                                                             const char *purpose)
+{
+    Q_D(WOutputRenderWindow);
+    return d->prepareTextureForCurrentRenderPass(texture, sampledBuffer, purpose);
+}
+
+bool WOutputRenderWindow::finishTextureSamplingForRenderPass(const QVector<wlr_texture *> &preparedTextures,
+                                                             const char *purpose,
+                                                             int sourceIndex)
+{
+    Q_D(WOutputRenderWindow);
+    return d->finishTextureSamplingForRenderPass(preparedTextures, purpose, sourceIndex);
 }
 
 WBufferRenderer *WOutputRenderWindow::currentRenderer() const
