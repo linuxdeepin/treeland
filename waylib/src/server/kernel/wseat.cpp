@@ -395,6 +395,8 @@ public:
     void updateCapabilities();
     void attachInputDevice(WInputDevice *device);
     void detachInputDevice(WInputDevice *device);
+    void syncVirtualKeyboard(WInputDevice *device);
+    void syncVirtualKeyboards();
     // handle spontaneous & synthetic key event for focusWindow
     void handleKeyEvent(QKeyEvent &e);
     void applyXkbConfig();
@@ -705,6 +707,39 @@ void WSeatPrivate::updateCapabilities()
     wlr_seat_set_capabilities(handle(), caps);
 }
 
+// Virtual keyboards (normally the input method's) are not part of the keyboard
+// group, so it never propagates the group's keymap and repeat settings to them.
+// Called before the seat switches to a virtual keyboard: adopting the group
+// keymap pointer makes wlr_seat_set_keyboard() see an unchanged keymap and skip
+// the resend. The keymap event this may emit is not forwarded, because the seat
+// still listens to the previous keyboard at that point.
+void WSeatPrivate::syncVirtualKeyboard(WInputDevice *device)
+{
+    if (!group || !group->keyboard.keymap)
+        return;
+
+    auto keyboard = wlr_keyboard_from_input_device(device->handle());
+    if (!keyboard)
+        return;
+
+    if (keyboard->keymap != group->keyboard.keymap
+        && wlr_keyboard_keymaps_match(keyboard->keymap, group->keyboard.keymap)) {
+        wlr_keyboard_set_keymap(keyboard, group->keyboard.keymap);
+    }
+
+    wlr_keyboard_set_repeat_info(keyboard,
+                                 group->keyboard.repeat_info.rate,
+                                 group->keyboard.repeat_info.delay);
+}
+
+void WSeatPrivate::syncVirtualKeyboards()
+{
+    for (auto *device : std::as_const(deviceList)) {
+        if (device->isVirtual() && device->type() == WInputDevice::Type::Keyboard)
+            syncVirtualKeyboard(device);
+    }
+}
+
 void WSeatPrivate::attachInputDevice(WInputDevice *device)
 {
     W_Q(WSeat);
@@ -717,12 +752,16 @@ void WSeatPrivate::attachInputDevice(WInputDevice *device)
 
         if (device == groupkeyboardDevice || device->isVirtual()) {
             /* We need to prepare an XKB keymap and assign it to the keyboard. */
-            struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-            struct xkb_keymap *keymap = xkb_map_new_from_names(context, &xkbRules,
-                                                               XKB_KEYMAP_COMPILE_NO_FLAGS);
-            wlr_keyboard_set_keymap(keyboard, keymap);
-            xkb_keymap_unref(keymap);
-            xkb_context_unref(context);
+            if (device != groupkeyboardDevice && group && group->keyboard.keymap) {
+                wlr_keyboard_set_keymap(keyboard, group->keyboard.keymap);
+            } else {
+                struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+                struct xkb_keymap *keymap = xkb_map_new_from_names(context, &xkbRules,
+                                                                   XKB_KEYMAP_COMPILE_NO_FLAGS);
+                wlr_keyboard_set_keymap(keyboard, keymap);
+                xkb_keymap_unref(keymap);
+                xkb_context_unref(context);
+            }
 
             auto *listeners = device->listeners(q_ptr);
             listeners->add(&keyboard->events.key, this,
@@ -733,6 +772,13 @@ void WSeatPrivate::attachInputDevice(WInputDevice *device)
                            [this, device] (void *) {
                 on_keyboard_modifiers(device);
             });
+            if (device == groupkeyboardDevice) {
+                // Keep the listener on the group keyboard's own list: it must be
+                // detached before wlr_keyboard_finish() finishes the group.
+                Q_ASSERT(group);
+                listeners->add(&group->keyboard.events.repeat_info, this,
+                               &WSeatPrivate::syncVirtualKeyboards);
+            }
             q->setKeyboard(device);
         } else {
             // Reuse group keymap pointer so wlr_seat_set_keyboard() sees
@@ -1306,6 +1352,8 @@ void WSeat::setKeyboard(WInputDevice *newKeyboard)
     if (newKeyboard == keyboard())
         return;
     Q_ASSERT(newKeyboard->handle()->type == WLR_INPUT_DEVICE_KEYBOARD);
+    if (newKeyboard->isVirtual())
+        d->syncVirtualKeyboard(newKeyboard);
     wlr_seat_set_keyboard(d->handle(), wlr_keyboard_from_input_device(newKeyboard->handle()));
     // wlr_seat_set_keyboard() pushes the new keyboard's modifier state to the
     // focused client. A virtual keyboard carries the IME's state, not the
