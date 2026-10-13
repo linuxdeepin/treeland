@@ -8,6 +8,10 @@ extern "C" {
 #endif
 
 int protocol_test_run(const char *socket_name);
+void configure_keyboard_group(void *data);
+void select_keyboard_group(void *data);
+void check_virtual_keyboard(void *data);
+void check_virtual_keyboard_layout(void *data);
 
 #ifdef __cplusplus
 }
