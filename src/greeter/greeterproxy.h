@@ -274,6 +274,12 @@ public Q_SLOTS:
      */
     void unlock(const QString &user, const QString &password);
 
+    /** @brief Clear the compositor lock state without DDM/PAM authentication.
+     * This is an explicit privileged debug/testing bypass.
+     * @return true if a locked state was cleared
+     */
+    bool unlockWithoutAuthentication();
+
     /** @brief Logout the current active session.
      * This function will call DDM to perform the logout.
      *
