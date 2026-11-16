@@ -835,6 +835,10 @@ public:
 
     static DamageMode defaultDamageMode();
     void setDamageMode(DamageMode mode);
+
+    // Debug: the native scissor rects of the pass being recorded, in target
+    // pixels. Empty when the pass is not clipped to damage.
+    QVector<QRect> damageScissors() const;
     // A nested renderer draws into the enclosing pass' target, so it must
     // stay inside the enclosing pass' damage region instead of replacing it.
     void setNestedScissors(const QVector<QRect> &scissors);
