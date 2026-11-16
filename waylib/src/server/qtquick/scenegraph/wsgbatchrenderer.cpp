@@ -5381,6 +5381,13 @@ void Renderer::beginRenderPass(RenderPassContext *)
         m_renderPassRecordingCallbacks.start(m_renderPassRecordingCallbacks.userData);
 }
 
+QVector<QRect> Renderer::damageScissors() const
+{
+    if (!m_damageTree)
+        return { };
+    return m_damageTree->nativeScissors;
+}
+
 void Renderer::renderDamageClear(QRhiCommandBuffer *cb)
 {
     // The pass preserves color so undamaged pixels keep the last presented

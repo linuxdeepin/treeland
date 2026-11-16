@@ -23,6 +23,8 @@
 
 #include <algorithm>
 #include <csignal>
+#include <fcntl.h>
+#include <iterator>
 #include <pwd.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -35,29 +37,17 @@
 #include "debugsession.h"
 #include "debugswitch.h"
 #include "shellline.h"
+#include <QSaveFile>
 #ifdef TREELAND_DEBUG_LISTEN
 #include "debugserver.h"
 #endif
 
+#include "terminationsignals.h"
 #include "treelanddebugsocket.h"
 
 #include "rep_treeland_windowtree_replica.h"
 
 namespace {
-
-// Write-end of a self-pipe used by the SIGINT handler; the handler writes a
-// byte here so the Qt event loop (via QSocketNotifier) can react safely.
-int g_sigintWriteFd = -1;
-
-void sigintHandler(int)
-{
-    g_debugInterrupted = 1;
-    if (g_sigintWriteFd >= 0) {
-        char c = 0;
-        const ssize_t r = ::write(g_sigintWriteFd, &c, 1);
-        (void)r;
-    }
-}
 
 // Ctrl+C has to end the process even when SIGINT arrived ignored: an ignored
 // disposition survives execve, so a launcher that ignores it (the pkexec
@@ -80,72 +70,6 @@ void ownSigintDisposition()
     sa.sa_handler = &terminateOnSigint;
     sigemptyset(&sa.sa_mask);
     ::sigaction(SIGINT, &sa, nullptr);
-}
-
-// RAII guard that, while alive, routes SIGINT (Ctrl+C) to
-// QCoreApplication::quit() instead of terminating the process. Used in the
-// shell so live commands (top/events/watch) can be interrupted back to the
-// REPL. Uses the self-pipe trick so the signal handler stays async-signal-safe.
-class SigIntInterrupt
-{
-    SigIntInterrupt(const SigIntInterrupt &) = delete;
-    SigIntInterrupt &operator=(const SigIntInterrupt &) = delete;
-
-public:
-    SigIntInterrupt() = default;
-    ~SigIntInterrupt() { restore(); }
-
-    bool install();
-    void restore();
-
-private:
-    int m_pipe[2] = {-1, -1};
-    QSocketNotifier *m_notifier = nullptr;
-    struct sigaction m_oldAction {};
-    bool m_installed = false;
-    QObject m_context;
-};
-
-bool SigIntInterrupt::install()
-{
-    g_debugInterrupted = 0;
-    if (::pipe(m_pipe) != 0)
-        return false;
-    g_sigintWriteFd = m_pipe[1];
-
-    m_notifier = new QSocketNotifier(m_pipe[0], QSocketNotifier::Read, &m_context);
-    QObject::connect(m_notifier, &QSocketNotifier::activated, &m_context, [this]() {
-        char buf[16];
-        while (::read(m_pipe[0], buf, sizeof(buf)) > 0) { }
-        QCoreApplication::quit();
-    });
-
-    struct sigaction sa {};
-    sa.sa_handler = &sigintHandler;
-    sa.sa_flags = SA_RESTART;
-    sigemptyset(&sa.sa_mask);
-    m_installed = (::sigaction(SIGINT, &sa, &m_oldAction) == 0);
-    return m_installed;
-}
-
-void SigIntInterrupt::restore()
-{
-    g_debugInterrupted = 0;
-    if (m_installed) {
-        ::sigaction(SIGINT, &m_oldAction, nullptr);
-        m_installed = false;
-    }
-    g_sigintWriteFd = -1;
-    if (m_notifier)
-        m_notifier->setEnabled(false);
-    if (m_pipe[0] >= 0) {
-        ::close(m_pipe[0]);
-        m_pipe[0] = -1;
-    }
-    if (m_pipe[1] >= 0) {
-        ::close(m_pipe[1]);
-        m_pipe[1] = -1;
-    }
 }
 
 // Verbosity of this client's own stderr diagnostics; --log-level selects it.
@@ -616,6 +540,20 @@ QString helpText()
         "Image capture:\n"
         "  screenshot output [name] [file]   Grab an output (name optional, primary by default)\n"
         "  screenshot window <id> [file]     Grab a single window\n"
+        "Damage diagnostics:\n"
+        "  damage highlight on|off     Toggle the compositor's damage-region overlay\n"
+        "  damage highlight color <c>  Solid fill = content (flush) damage; default red\n"
+        "  damage highlight outline-color <c>  Hollow outline = GPU redraw (render) damage;\n"
+        "                                      default blue (#aarrggbb, #rrggbb or a name)\n"
+        "  damage highlight fade <ms>  How long a damage rectangle stays visible (default 500)\n"
+        "  damage tracking on|off      Enable/disable damage tracking for this session\n"
+        "  damage record <output> <dir> Save each committed output frame as PNG plus per-frame damage JSON\n"
+        "                             Stop with Ctrl+C; existing non-empty directories are refused\n"
+        "  damage stop                Stop an active recorder (also auto-stops if its client disappears)\n"
+        "  buffernodes <dir> [win] [item]  Dump each backdrop blitter's cached texture (PNG) plus\n"
+        "                             the framebuffer region it copied (nodes.jsonl), written after\n"
+        "                             the next rendered frame; [win] and [item] scope it to one\n"
+        "                             window and one scene item (as in `scene`)\n"
         "\n"
         "Compositor logging (the running process only, nothing is persisted):\n"
         "  log                        Show the rules treeland-debug applied to the\n"
@@ -639,8 +577,9 @@ QString helpText()
 #ifdef TREELAND_DEBUG_LISTEN
         "Server:\n"
         "  listen [--port <port>] [--host <addr>]   Start HTTP/WebSocket server (default 0.0.0.0:8080)\n"
-        "                             Every CLI capability is available as JSON over HTTP,\n"
+        "                             Most CLI capabilities are available as JSON over HTTP,\n"
         "                             WebSocket and MCP; screenshots return raw PNG bytes.\n"
+        "                             Damage frame recording is CLI-only.\n"
         "                             `debug` writes without escalating: a switch that needs\n"
         "                             root is reported as an error instead of prompting.\n"
         "\n"
@@ -651,6 +590,14 @@ QString helpText()
         "                             on, and in a release build that is root alone); every later\n"
         "                             call extends the window, an idle half hour closes it.\n"
         "                             Where that root prompt appears follows --tui/--gui.\n"
+        "\n"
+        "Session control (one-shot only):\n"
+        "  unlock                       Clear the Treeland lock state without authentication\n"
+        "  login <user> --password-stdin  Log in as a user with the selected session\n"
+        "  unlock is an explicit debug bypass; it does not contact DDM/PAM.\n"
+        "  Anyone with socket access can unlock; a `no-auth` window grants it to every local user.\n"
+        "  Login passwords come from one piped or redirected stdin line, never an argument.\n"
+        "  Login exit 0 means DDM accepted the asynchronous request, not that it succeeded.\n"
         "\n"
         "Switch (no connection needed):\n"
         "  debug [on|off|status]      Read or write treeland's `remoteDebug` switch\n"
@@ -811,12 +758,6 @@ QString remoteDebugOffHint()
 
 } // namespace
 
-// Definition of the extern declared in debugsession.h. Must live at global
-// namespace scope (NOT inside the anonymous namespace above) so it denotes the
-// same entity as the extern declaration — otherwise unqualified references
-// would be ambiguous between the anonymous-namespace and global symbols.
-volatile sig_atomic_t g_debugInterrupted = 0;
-
 // Executes a single one-shot command. Returns a process exit code.
 static int runCommand(Session &session, int timeoutMs, bool json, int previewOpt,
                       const QString &command, const QStringList &args);
@@ -829,6 +770,8 @@ static int runEvents(Session &session, int timeoutMs, int intervalMs);
 
 // `watch` monitors a single window's changes.
 static int runWatch(Session &session, int timeoutMs, qint64 id, int intervalMs);
+static int runDamageRecord(Session &session, int timeoutMs,
+                           const QString &outputName, const QString &directory);
 // `shell` reads commands from stdin.
 static int runShell(Session &session, int timeoutMs, bool json, int previewOpt,
                     const QString &connectedUrl, const QStringList &candidateUrls);
@@ -1381,6 +1324,35 @@ int main(int argc, char *argv[])
     return rc;
 }
 
+static bool readPasswordFromStdin(QString *password, QString *error)
+{
+    if (::isatty(STDIN_FILENO)) {
+        *error = QStringLiteral("password input must be piped or redirected, not read from a terminal");
+        return false;
+    }
+
+    QFile input;
+    if (!input.open(STDIN_FILENO, QIODevice::ReadOnly, QFileDevice::DontCloseHandle)) {
+        *error = QStringLiteral("could not read password from stdin");
+        return false;
+    }
+
+    QByteArray secret = input.readAll();
+    if (secret.endsWith('\n'))
+        secret.chop(1);
+    if (secret.endsWith('\r'))
+        secret.chop(1);
+    if (secret.contains('\n') || secret.contains('\r')) {
+        secret.fill('\0');
+        *error = QStringLiteral("password input must contain exactly one line");
+        return false;
+    }
+
+    *password = QString::fromUtf8(secret);
+    secret.fill('\0');
+    return true;
+}
+
 static int runCommand(Session &session, int timeoutMs, bool json, int previewOpt,
                       const QString &command, const QStringList &args)
 {
@@ -1463,6 +1435,49 @@ static int runCommand(Session &session, int timeoutMs, bool json, int previewOpt
             printJson(QJsonDocument(idleToJson(info)));
         else
             printIdle(info);
+        return EXIT_SUCCESS;
+    }
+    case DebugCommand::Login: {
+        QString password;
+        QString inputError;
+        if (!readPasswordFromStdin(&password, &inputError))
+            return fail(inputError);
+
+        bool accepted = false;
+        const bool responded =
+            waitSlot(replica->requestLogin(parsed.target, password), timeoutMs, &accepted);
+        password.fill(QChar{});
+        if (!responded)
+            return fail("login request failed or timed out");
+        if (!accepted)
+            return fail("Treeland rejected the login request; the greeter or session may be unavailable");
+
+        if (json) {
+            printJson(QJsonDocument(QJsonObject{
+                { "requestSubmitted", true },
+                { "user", parsed.target },
+                { "authenticationIsAsynchronous", true },
+            }));
+        } else {
+            QTextStream(stdout) << "login request submitted to DDM; success is asynchronous\n";
+        }
+        return EXIT_SUCCESS;
+    }
+    case DebugCommand::Unlock: {
+        bool unlocked = false;
+        if (!waitSlot(replica->requestUnlock(), timeoutMs, &unlocked))
+            return fail("unlock request failed or timed out");
+        if (!unlocked)
+            return fail("Treeland refused: not locked, authentication pending, or greeter unavailable");
+
+        if (json) {
+            printJson(QJsonDocument(QJsonObject{
+                { "unlocked", true },
+                { "authenticationBypassed", true },
+            }));
+        } else {
+            QTextStream(stdout) << "Treeland lock state cleared without DDM/PAM authentication\n";
+        }
         return EXIT_SUCCESS;
     }
     case DebugCommand::NoAuth: {
@@ -1693,6 +1708,68 @@ static int runCommand(Session &session, int timeoutMs, bool json, int previewOpt
             previewImage(data, previewOpt == 1);
         return EXIT_SUCCESS;
     }
+    case DebugCommand::DamageHighlight: {
+        const bool enabled = parsed.action == QLatin1String("on");
+        bool result = false;
+        if (!waitSlot(replica->setDamageHighlight(enabled), timeoutMs, &result))
+            return fail("setDamageHighlight() failed");
+        QTextStream(stdout) << (result ? "ok" : "failed") << Qt::endl;
+        return result ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    case DebugCommand::DamageHighlightColor: {
+        bool result = false;
+        if (!waitSlot(replica->setDamageHighlightColor(parsed.color), timeoutMs, &result))
+            return fail("setDamageHighlightColor() failed");
+        QTextStream(stdout) << (result ? "ok" : "failed") << Qt::endl;
+        return result ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    case DebugCommand::DamageHighlightOutlineColor: {
+        bool result = false;
+        if (!waitSlot(replica->setDamageHighlightOutlineColor(parsed.color), timeoutMs, &result))
+            return fail("setDamageHighlightOutlineColor() failed");
+        QTextStream(stdout) << (result ? "ok" : "failed") << Qt::endl;
+        return result ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    case DebugCommand::DamageHighlightFadeMs: {
+        bool result = false;
+        if (!waitSlot(replica->setDamageHighlightFadeMs(parsed.fadeMs), timeoutMs, &result))
+            return fail("setDamageHighlightFadeMs() failed");
+        QTextStream(stdout) << (result ? "ok" : "failed") << Qt::endl;
+        return result ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    case DebugCommand::DamageTracking: {
+        const bool enabled = parsed.action == QLatin1String("on");
+        bool result = false;
+        if (!waitSlot(replica->setDamageTrackingEnabled(enabled), timeoutMs, &result))
+            return fail("setDamageTrackingEnabled() failed");
+        QTextStream(stdout) << (result ? "ok" : "failed") << Qt::endl;
+        return result ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    case DebugCommand::BufferNodes: {
+        qint64 id = 0;
+        if (!parsed.target.isEmpty()) {
+            bool ok = false;
+            id = resolveTarget(session, timeoutMs, parsed.target, &ok);
+            if (!ok)
+                return fail(QStringLiteral("no window matches '%1'").arg(parsed.target));
+        }
+        bool result = false;
+        if (!waitSlot(replica->dumpBufferNodes(parsed.filePath, id, parsed.item),
+                      timeoutMs, &result))
+            return fail("dumpBufferNodes() failed");
+        if (!result)
+            return fail("dumpBufferNodes: request rejected (window or item not found)");
+        QTextStream(stdout) << "dumped into " << parsed.filePath
+                            << " after the next frame" << Qt::endl;
+        return EXIT_SUCCESS;
+    }
+    case DebugCommand::DamageStop: {
+        bool result = false;
+        if (!waitSlot(replica->stopDamageRecording(), timeoutMs, &result))
+            return fail("stopDamageRecording() failed");
+        QTextStream(stdout) << (result ? "damage recording stopped" : "failed") << Qt::endl;
+        return result ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     case DebugCommand::Scene: {
         qint64 id = 0;
         if (!parsed.target.isEmpty()) {
@@ -1823,6 +1900,84 @@ static int runTop(Session &session, int timeoutMs, int intervalMs)
     QCoreApplication::exec();
     return rc;
 }
+static int runDamageRecord(Session &session, int timeoutMs,
+                           const QString &outputName, const QString &directory)
+{
+    QDir outputDir(directory);
+    if (outputDir.exists()
+        && !outputDir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty()) {
+        return fail(QStringLiteral("damage record: refusing to overwrite non-empty directory '%1'")
+                        .arg(directory));
+    }
+    if (!QDir().mkpath(directory))
+        return fail(QStringLiteral("damage record: cannot create directory '%1'").arg(directory));
+
+    QObject context;
+    quint64 framesSaved = 0;
+    bool writeFailed = false;
+    QObject::connect(session.replica, &WindowTreeRemoteReplica::damageFrame, &context,
+                     [&](const QString &, quint64 sequence, const QByteArray &png,
+                         const QByteArray &metadata) {
+        const QString stem = QStringLiteral("frame-%1").arg(
+            QString::number(sequence).rightJustified(8, QLatin1Char('0')));
+        const auto save = [&](const QString &name, const QByteArray &bytes) {
+            QSaveFile file(outputDir.filePath(name));
+            if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()
+                || !file.commit()) {
+                writeFailed = true;
+                QTextStream(stderr) << "treeland-debug: damage record: failed to write "
+                                    << file.fileName() << Qt::endl;
+                QCoreApplication::quit();
+                return false;
+            }
+            return true;
+        };
+        if (!png.isEmpty() && !save(stem + QStringLiteral(".png"), png))
+            return;
+        if (!save(stem + QStringLiteral(".json"), metadata))
+            return;
+        ++framesSaved;
+    });
+
+    bool started = false;
+    if (!waitSlot(session.replica->startDamageRecording(outputName), timeoutMs, &started))
+        return fail("startDamageRecording() failed");
+    if (!started)
+        return fail(QStringLiteral("damage record: output '%1' not found").arg(outputName));
+
+    SigIntInterrupt interrupt;
+    if (!interrupt.install()) {
+        bool stopped = false;
+        waitSlot(session.replica->stopDamageRecording(), timeoutMs, &stopped);
+        return fail("damage record: cannot install Ctrl+C handler");
+    }
+    QTimer keepAlive;
+    QObject::connect(&keepAlive, &QTimer::timeout, &context,
+                     [replica = session.replica] { replica->keepDamageRecordingAlive(); });
+    keepAlive.start(1000);
+    // Another client may stop the recording (or the idle timeout may fire).
+    // Leave instead of waiting for frames that will never arrive; the final
+    // stop below is a no-op in that case.
+    QObject::connect(session.replica, &WindowTreeRemoteReplica::damageRecordingStopped,
+                     &context, [&keepAlive](const QString &) {
+                         keepAlive.stop();
+                         QCoreApplication::quit();
+                     });
+    QTextStream(stdout) << "Recording committed frames from " << outputName << " to "
+                        << outputDir.absolutePath() << " (Ctrl+C to stop)" << Qt::endl;
+    QCoreApplication::exec();
+    keepAlive.stop();
+    // The signal that stopped the loop must not abort the stop RPC below:
+    // waitSlot() treats g_debugInterrupted as "user wants out now".
+    g_debugInterrupted = 0;
+
+    bool stopped = false;
+    if (!waitSlot(session.replica->stopDamageRecording(), timeoutMs, &stopped) || !stopped)
+        return fail("stopDamageRecording() failed");
+    QTextStream(stdout) << "Saved " << framesSaved << " frames in "
+                        << outputDir.absolutePath() << Qt::endl;
+    return writeFailed ? EXIT_FAILURE : EXIT_SUCCESS;
+}
 
 static bool dispatchLiveCommand(Session &session, int timeoutMs,
                                 const QString &command, const QStringList &commandArgs,
@@ -1833,7 +1988,8 @@ static bool dispatchLiveCommand(Session &session, int timeoutMs,
     // Only the live commands (top/events/watch) are handled here; everything
     // else falls through to runCommand().
     if (parsed.command != DebugCommand::Top && parsed.command != DebugCommand::Events
-        && parsed.command != DebugCommand::Watch) {
+        && parsed.command != DebugCommand::Watch
+        && parsed.command != DebugCommand::DamageRecord) {
         return false;
     }
 
@@ -1859,6 +2015,9 @@ static bool dispatchLiveCommand(Session &session, int timeoutMs,
         *rc = runWatch(session, timeoutMs, id, parsed.intervalMs);
         return true;
     }
+    case DebugCommand::DamageRecord:
+        *rc = runDamageRecord(session, timeoutMs, parsed.outputName, parsed.filePath);
+        return true;
     default:
         return false;
     }
@@ -1923,6 +2082,10 @@ static int runShell(Session &session, int timeoutMs, bool json, int previewOpt,
                 out << "\n"; // newline after the interrupted live view
                 continue;
             }
+        }
+        if (command == QLatin1String("login") || command == QLatin1String("unlock")) {
+            out << command << ": password-stdin is supported only by one-shot commands\n";
+            continue;
         }
         if (command == QLatin1String("debug")) {
             // The switch is per user and may need polkit, which this REPL cannot
