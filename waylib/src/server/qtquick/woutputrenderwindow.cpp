@@ -2218,6 +2218,41 @@ WOutputHelper *WOutputRenderWindow::getOutputHelper(WOutputViewport *output) con
     return d->getOutputHelper(output);
 }
 
+namespace {
+class BufferNodeDumpJob : public QRunnable
+{
+public:
+    BufferNodeDumpJob(QQuickWindow *window, const QString &dir, QQuickItem *rootItem)
+        : m_window(window)
+        , m_dir(dir)
+        , m_rootItem(rootItem)
+    {
+    }
+
+    void run() override
+    {
+        if (m_window)
+            WRenderBufferNode::dumpTextures(m_window, m_dir, m_rootItem);
+    }
+
+private:
+    QPointer<QQuickWindow> m_window;
+    QString m_dir;
+    QQuickItem *m_rootItem = nullptr;
+};
+}
+
+void WOutputRenderWindow::requestBufferNodeDump(const QString &dir, QQuickItem *rootItem)
+{
+    if (dir.isEmpty())
+        return;
+    // The dump reads dmabuf textures, which needs the renderer's context, so it
+    // runs after a frame rather than on the caller's thread.
+    scheduleRenderJob(new BufferNodeDumpJob(this, dir, rootItem),
+                      QQuickWindow::AfterRenderingStage);
+    update();
+}
+
 void WOutputRenderWindow::init(wlr_renderer *renderer, wlr_allocator *allocator)
 {
     Q_D(WOutputRenderWindow);

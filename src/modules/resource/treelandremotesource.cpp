@@ -3,12 +3,17 @@
 
 #include "treelandremotesource.h"
 
+#include "imagecapturegrab.h"
+
 #include "core/rootsurfacecontainer.h"
 #include "core/shellhandler.h"
 #include "idle/idlemanager.h"
 #include "modules/shortcut/shortcutcontroller.h"
 #include "output/output.h"
 #include "core/waylandserver.h"
+#include "greeter/sessionmodel.h"
+#include "greeter/greeterproxy.h"
+#include "lockscreen/lockscreenmanager.h"
 #include "surface/surfacecontainer.h"
 #include "surface/surfacewrapper.h"
 #include "workspace/workspace.h"
@@ -19,6 +24,9 @@
 #include <woutput.h>
 #include <wsurface.h>
 #include <wsurfaceitem.h>
+#include <wbufferrenderer.h>
+#include <woutputviewport.h>
+#include <wbufferdumper.h>
 #include <woutputrenderwindow.h>
 #include <wseat.h>
 #include <wserver.h>
@@ -54,6 +62,9 @@
 #include <QStringList>
 #include <QTimer>
 #include <QUrl>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include "treelanddebugsocket.h"
 #include "common/treelandlogging.h"
@@ -154,6 +165,13 @@ QByteArray encodeImage(const QImage &image)
     if (!image.save(&buffer, "png"))
         return {};
     return bytes;
+}
+QJsonArray regionRects(const QRegion &region)
+{
+    QJsonArray result;
+    for (const QRect &rect : region)
+        result.append(QJsonArray{rect.x(), rect.y(), rect.width(), rect.height()});
+    return result;
 }
 
 // Recursively searches a QQuickItem subtree for the first surface content
@@ -379,6 +397,7 @@ TreelandRemoteSource::TreelandRemoteSource(QObject *parent)
 TreelandRemoteSource::~TreelandRemoteSource()
 {
     stopEventCapture();
+    clearDamageRecording();
     // The window may still be open (remoteDebug turned off, or shutdown): seal it
     // now instead of leaving it to the timer.  No rebinding here -- the host is
     // destroyed below, which drops every peer anyway.
@@ -1270,14 +1289,238 @@ void TreelandRemoteSource::captureOutput(QString outputName)
     auto *capturer = new WTextureCapturer(viewport);
     auto *watcher = new QFutureWatcher<QImage>(this);
     connect(watcher, &QFutureWatcher<QImage>::finished, this, [this, watcher, capturer]() {
-        const QByteArray bytes = encodeImage(watcher->result());
+        const QByteArray bytes = encodeImage(takeGrabImage(watcher));
         capturer->deleteLater();
         watcher->deleteLater();
         Q_EMIT captureResult(bytes);
     });
     watcher->setFuture(capturer->grabToImage());
 }
+bool TreelandRemoteSource::startDamageRecording(QString outputName)
+{
+    noteActivity();
+    auto *root = WaylandServer::instance()->rootSurfaceContainer();
+    if (!root || outputName.isEmpty())
+        return false;
 
+    Output *selected = nullptr;
+    for (auto *output : root->outputs()) {
+        if (output && output->screenViewport()
+            && (output->getOutputId() == outputName
+                || (output->output() && output->output()->name() == outputName))) {
+            selected = output;
+            break;
+        }
+    }
+    if (!selected)
+        return false;
+
+    clearDamageRecording();
+    m_damageRecording = true;
+    m_damageRecordingOutput = selected->output()->name();
+    m_damageRecordingCaptureClock.start();
+    m_damageRecordingLastImageCaptureMs = -1;
+    m_damageRecordingSequence = 0;
+    if (!m_damageRecordingIdleTimer) {
+        m_damageRecordingIdleTimer = new QTimer(this);
+        m_damageRecordingIdleTimer->setSingleShot(true);
+        connect(m_damageRecordingIdleTimer, &QTimer::timeout, this, [this] {
+            const bool wasRecording = m_damageRecording;
+            const QString output = m_damageRecordingOutput;
+            clearDamageRecording();
+            // Tell the recording client to leave: without this it keeps
+            // waiting for frames that will never arrive.
+            if (wasRecording)
+                Q_EMIT damageRecordingStopped(output);
+        });
+    }
+    m_damageRecordingIdleTimer->start(5000);
+
+    auto *window = WaylandServer::instance()->window();
+    m_damageRenderConnection = connect(
+        window, &WOutputRenderWindow::renderEnd, this,
+        [this, window](const QList<QPointer<WOutput>> &committedOutputs) {
+            if (!m_damageRecording)
+                return;
+            auto *root = WaylandServer::instance()->rootSurfaceContainer();
+            if (!root)
+                return;
+            for (auto *output : root->outputs()) {
+                if (!output || !output->output()
+                    || output->output()->name() != m_damageRecordingOutput)
+                    continue;
+                bool committed = false;
+                for (const auto &candidate : committedOutputs) {
+                    if (candidate == output->output()) {
+                        committed = true;
+                        break;
+                    }
+                }
+                if (!committed)
+                    return;
+
+                auto *viewport = output->screenViewport();
+                auto *bufferRenderer = viewport ? viewport->bufferRenderer() : nullptr;
+                if (!bufferRenderer)
+                    return;
+
+                const quint64 sequence = ++m_damageRecordingSequence;
+                const qint64 captureNowMs = m_damageRecordingCaptureClock.elapsed();
+                const bool captureImage = m_damageRecordingLastImageCaptureMs < 0
+                    || captureNowMs - m_damageRecordingLastImageCaptureMs >= 100;
+                if (captureImage)
+                    m_damageRecordingLastImageCaptureMs = captureNowMs;
+                QImage image;
+                const auto result = captureImage
+                    ? WBufferDumper::dumpBufferToImage(
+                        bufferRenderer->lastBuffer(), window->renderer(), image)
+                    : WBufferDumper::DumpResult::Success;
+                const QByteArray png = captureImage
+                        && result == WBufferDumper::DumpResult::Success
+                    ? encodeImage(image) : QByteArray();
+                const QSize bufferSize = bufferRenderer->lastBufferSize();
+                const QRect bufferRect(QPoint(), bufferSize);
+                const auto bufferDamageRects = [bufferRenderer, bufferRect](const WDamageRegion &damage) {
+                    WPixmanRegion bufferDamage = damage.isFull
+                        ? WPixmanRegion(bufferRect)
+                        : damage.region.mappedOuter(bufferRenderer->sceneToBufferTransform(bufferRect.size()));
+                    bufferDamage &= bufferRect;
+                    return regionRects(bufferDamage.toQRegion());
+                };
+                const auto &flush = bufferRenderer->lastFlushRegion();
+                const auto &render = bufferRenderer->lastRenderRegion();
+                const QJsonObject metadata {
+                    {QStringLiteral("output"), m_damageRecordingOutput},
+                    {QStringLiteral("sequence"), static_cast<qint64>(sequence)},
+                    {QStringLiteral("timestampMs"), QDateTime::currentMSecsSinceEpoch()},
+                    {QStringLiteral("bufferSize"), QJsonArray{bufferSize.width(), bufferSize.height()}},
+                    {QStringLiteral("damageCoordinateSpace"), QStringLiteral("bufferPixels")},
+                    {QStringLiteral("imageCaptureStatus"),
+                     !captureImage ? QStringLiteral("rateLimited")
+                         : result == WBufferDumper::DumpResult::Success
+                             ? QStringLiteral("captured") : QStringLiteral("failed")},
+                    {QStringLiteral("captureError"),
+                     captureImage && result != WBufferDumper::DumpResult::Success
+                         ? WBufferDumper::dumpResultToString(result) : QString()},
+                    {QStringLiteral("flushDamage"),
+                     QJsonObject{{QStringLiteral("full"), flush.isFull},
+                                 {QStringLiteral("rects"), bufferDamageRects(flush)}}},
+                    {QStringLiteral("renderDamage"),
+                     QJsonObject{{QStringLiteral("full"), render.isFull},
+                                 {QStringLiteral("rects"), bufferDamageRects(render)}}}
+                };
+                Q_EMIT damageFrame(m_damageRecordingOutput, sequence, png,
+                                   QJsonDocument(metadata).toJson(QJsonDocument::Compact));
+                return;
+            }
+        });
+    return true;
+}
+
+bool TreelandRemoteSource::stopDamageRecording()
+{
+    noteActivity();
+    const bool wasRecording = m_damageRecording;
+    const QString output = m_damageRecordingOutput;
+    clearDamageRecording();
+    // Tell the recording client to leave: without this it keeps waiting
+    // for frames that will never arrive.
+    if (wasRecording)
+        Q_EMIT damageRecordingStopped(output);
+    return true;
+}
+
+void TreelandRemoteSource::clearDamageRecording()
+{
+    if (m_damageRecordingIdleTimer)
+        m_damageRecordingIdleTimer->stop();
+    disconnect(m_damageRenderConnection);
+    m_damageRecording = false;
+    m_damageRecordingOutput.clear();
+    m_damageRecordingCaptureClock.invalidate();
+    m_damageRecordingLastImageCaptureMs = -1;
+}
+
+void TreelandRemoteSource::keepDamageRecordingAlive()
+{
+    noteActivity();
+    if (m_damageRecording && m_damageRecordingIdleTimer)
+        m_damageRecordingIdleTimer->start(5000);
+}
+
+bool TreelandRemoteSource::setDamageHighlight(bool enabled)
+{
+    noteActivity();
+    auto *window = WaylandServer::instance()->window();
+    if (!window)
+        return false;
+    window->setDamageVisual(enabled ? WOutputRenderWindow::DamageVisual::Highlight
+                                    : WOutputRenderWindow::DamageVisual::Off);
+    return true;
+}
+
+bool TreelandRemoteSource::setDamageHighlightColor(QColor color)
+{
+    noteActivity();
+    if (!color.isValid())
+        return false;
+    WOutputRenderWindow::setDamageHighlightColor(color);
+    return true;
+}
+
+bool TreelandRemoteSource::setDamageHighlightOutlineColor(QColor color)
+{
+    noteActivity();
+    if (!color.isValid())
+        return false;
+    WOutputRenderWindow::setDamageHighlightOutlineColor(color);
+    return true;
+}
+
+bool TreelandRemoteSource::setDamageHighlightFadeMs(int ms)
+{
+    noteActivity();
+    if (ms <= 0)
+        return false;
+    WOutputRenderWindow::setDamageHighlightFadeMs(ms);
+    return true;
+}
+
+bool TreelandRemoteSource::setDamageTrackingEnabled(bool enabled)
+{
+    noteActivity();
+    // Temporary: only the in-memory switch changes, the stored DConfig value
+    // stays untouched. The window schedules a frame so the next render uses it.
+    WOutputRenderWindow::setDamageTrackingEnabled(enabled);
+    return true;
+}
+
+bool TreelandRemoteSource::dumpBufferNodes(QString directory, qint64 windowId, QString item)
+{
+    noteActivity();
+    auto *window = WaylandServer::instance()->window();
+    if (!window || directory.isEmpty())
+        return false;
+
+    QQuickItem *root = nullptr;
+    if (windowId != 0) {
+        auto *surface = findSurfaceById(windowId);
+        if (!surface)
+            return false;
+        root = surface->surfaceItem();
+        if (!root)
+            return false;
+    }
+    if (root && !item.isEmpty()) {
+        auto *target = findSceneItem(root, item);
+        if (!target)
+            return false;
+        root = target;
+    }
+
+    window->requestBufferNodeDump(directory, root);
+    return true;
+}
 void TreelandRemoteSource::captureWindow(qint64 id)
 {
     noteActivity();
@@ -1299,7 +1542,7 @@ void TreelandRemoteSource::captureWindow(qint64 id)
         auto *capturer = new WTextureCapturer(content);
         auto *watcher = new QFutureWatcher<QImage>(this);
         connect(watcher, &QFutureWatcher<QImage>::finished, this, [this, watcher, capturer]() {
-            const QByteArray bytes = encodeImage(watcher->result());
+            const QByteArray bytes = encodeImage(takeGrabImage(watcher));
             capturer->deleteLater();
             watcher->deleteLater();
             Q_EMIT captureResult(bytes);
@@ -1408,6 +1651,38 @@ QString TreelandRemoteSource::getSceneTree(qint64 id, QString item)
     if (out.isEmpty())
         return QStringLiteral("(empty scene)\n");
     return out;
+}
+
+bool TreelandRemoteSource::requestLogin(QString user, QString password)
+{
+    noteActivity();
+    auto *server = WaylandServer::instance();
+    auto *lockScreen = server ? server->lockScreenManager() : nullptr;
+    auto *greeter = lockScreen ? lockScreen->greeterProxy() : nullptr;
+    auto *sessions = server ? server->sessionModel() : nullptr;
+    if (user.isEmpty() || !greeter || !sessions || !greeter->isConnected()
+        || greeter->authPending()) {
+        return false;
+    }
+
+    const int sessionIndex = sessions->currentIndex();
+    if (sessionIndex < 0 || sessionIndex >= sessions->rowCount())
+        return false;
+
+    greeter->login(user, password, sessionIndex);
+    return greeter->authPending();
+}
+
+bool TreelandRemoteSource::requestUnlock()
+{
+    noteActivity();
+    auto *server = WaylandServer::instance();
+    auto *lockScreen = server ? server->lockScreenManager() : nullptr;
+    auto *greeter = lockScreen ? lockScreen->greeterProxy() : nullptr;
+    if (!greeter || !greeter->isLocked())
+        return false;
+
+    return greeter->unlockWithoutAuthentication();
 }
 
 void TreelandRemoteSource::startEventCapture()

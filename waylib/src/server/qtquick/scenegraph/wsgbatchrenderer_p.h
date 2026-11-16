@@ -828,6 +828,10 @@ public:
 
     static DamageMode defaultDamageMode();
     void setDamageMode(DamageMode mode);
+
+    // Debug: the native scissor rects of the pass being recorded, in target
+    // pixels. Empty when the pass is not clipped to damage.
+    QVector<QRect> damageScissors() const;
     DamageMode damageMode() const
     {
         return m_damageMode;

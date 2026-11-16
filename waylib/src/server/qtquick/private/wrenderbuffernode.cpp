@@ -13,10 +13,19 @@
 #include "platformplugin/types.h"
 #include "private/wprivateaccessor_p.h"
 #include "wsgbatchrenderer_p.h"
+#include "wbufferdumper.h"
 
 #include <wlr_all.h>
 
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QRunnable>
 #include <QSGImageNode>
 #include <QQmlContext>
@@ -657,6 +666,37 @@ public:
         destroy();
     }
 
+    wlr_buffer *debugBuffer() const override {
+        auto t = texture.lock();
+        return (t && t->data) ? t->data->buffer : nullptr;
+    }
+
+    void updateCopyInfo(const QPoint &sourcePos, const QRect &copyRect,
+                        const QSize &targetSize, const QSize &textureSize)
+    {
+        m_copyInfo.sourcePos = sourcePos;
+        m_copyInfo.copyRect = copyRect;
+        m_copyInfo.targetSize = targetSize;
+        m_copyInfo.textureSize = textureSize;
+        m_copyInfo.scenePos = m_item ? m_item->mapToScene(QPointF(0, 0)) : QPointF();
+        m_copyInfo.itemSize = m_rect.size();
+        m_copyInfo.devicePixelRatio = effectiveDevicePixelRatio();
+        m_copyInfo.expansion = m_damageExpansion;
+        m_copyInfo.hasContent = contentNode != nullptr;
+        m_copyInfo.valid = true;
+        // The blur samples the item rect grown by the expansion, in target
+        // pixels: this is the region a backdrop change has to repaint whole.
+        const QRectF sampleLocal = m_rect.marginsAdded(m_damageExpansion);
+        const QPointF sampleTopLeft = renderMatrix.map(sampleLocal.topLeft()) * devicePixelRatio;
+        const QPointF sampleBottomRight = renderMatrix.map(sampleLocal.bottomRight()) * devicePixelRatio;
+        m_copyInfo.sampleRect = QRect(sampleTopLeft.toPoint(), sampleBottomRight.toPoint());
+        m_copyInfo.scissors = { };
+        if (auto *bufferRenderer = maybeBufferRenderer()) {
+            if (auto *batch = bufferRenderer->batchRenderer())
+                m_copyInfo.scissors = batch->damageScissors();
+        }
+    }
+
     StateFlags changedStates() const override {
         if (Q_UNLIKELY(renderData && !contentNode))
             return (RenderTargetState | ViewportState);
@@ -859,6 +899,7 @@ public:
             renderData->texture.setTextureSize(ct->pixelSize());
 
             const QPointF sourcePos = renderMatrix.map(m_rect.topLeft());
+            updateCopyInfo(sourcePos.toPoint(), {}, ct->pixelSize(), rhiTexture->pixelSize());
             renderData->imageNode->setRect(QRectF(-(devicePixelRatio - 1) * sourcePos, ct->pixelSize()));
 
             rhi->sync(rhiTexture->pixelSize(), &renderData->rootNode, renderMatrix.inverted(), {}, nullptr,
@@ -879,6 +920,7 @@ public:
                                           << sourceTextureRect << "rt" << renderTargetRect;
                 return;
             }
+            updateCopyInfo(sourcePos, copySourceRect, ct->pixelSize(), rhiTexture->pixelSize());
 
             auto rhi = this->rhi->rhi();
             auto rub = rhi->nextResourceUpdateBatch();
@@ -1354,11 +1396,107 @@ void WRenderBufferNode::destroyWindowDataManagers(QQuickWindow *window)
     }
 }
 
+static QMutex s_liveNodesMutex;
+static QList<WRenderBufferNode *> s_liveNodes;
+
+QList<WRenderBufferNode *> WRenderBufferNode::liveNodes()
+{
+    QMutexLocker locker(&s_liveNodesMutex);
+    return s_liveNodes;
+}
+
+static bool itemIsInside(QQuickItem *item, QQuickItem *root)
+{
+    for (auto *it = item; it; it = it->parentItem()) {
+        if (it == root)
+            return true;
+    }
+    return false;
+}
+
+static QJsonArray scissorsToJson(const QVector<QRect> &scissors)
+{
+    QJsonArray array;
+    for (const QRect &r : scissors)
+        array.append(QJsonArray{r.x(), r.y(), r.width(), r.height()});
+    return array;
+}
+
+int WRenderBufferNode::dumpTextures(QQuickWindow *window, const QString &dir,
+                                    QQuickItem *rootItem)
+{
+    auto *rw = qobject_cast<WOutputRenderWindow *>(window);
+    if (!rw || dir.isEmpty() || !QDir().mkpath(dir))
+        return 0;
+
+    // Render thread only: the nodes live on the scene-graph thread and their
+    // textures are backed by dmabuf buffers that need the renderer's context.
+    const auto nodes = liveNodes();
+    QFile json(QDir(dir).filePath(QStringLiteral("nodes.jsonl")));
+    if (!json.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        return 0;
+
+    int index = 0;
+    int dumped = 0;
+    for (auto *node : nodes) {
+        if (!node)
+            continue;
+        if (rootItem && !itemIsInside(node->debugItem(), rootItem))
+            continue;
+        const auto info = node->copyInfo();
+        const QString label = node->debugLabel();
+        QString file;
+        if (auto *buffer = node->debugBuffer()) {
+            QString name = label;
+            name.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_.-]+")),
+                         QStringLiteral("_"));
+            file = QStringLiteral("%1-%2.png").arg(index, 3, 10, QLatin1Char('0')).arg(name);
+            const auto result = WBufferDumper::dumpBufferToFile(buffer, rw->renderer(),
+                                                                QDir(dir).filePath(file));
+            if (result != WBufferDumper::DumpResult::Success)
+                file.clear();
+        }
+        const QJsonObject object {
+            {QStringLiteral("index"), index},
+            {QStringLiteral("label"), label},
+            {QStringLiteral("file"), file},
+            {QStringLiteral("rendered"), info.valid},
+            {QStringLiteral("hasEffectContent"), info.hasContent},
+            {QStringLiteral("scenePos"), QJsonArray{info.scenePos.x(), info.scenePos.y()}},
+            {QStringLiteral("itemSize"), QJsonArray{info.itemSize.width(), info.itemSize.height()}},
+            {QStringLiteral("devicePixelRatio"), info.devicePixelRatio},
+            {QStringLiteral("textureSize"), QJsonArray{info.textureSize.width(), info.textureSize.height()}},
+            {QStringLiteral("targetSize"), QJsonArray{info.targetSize.width(), info.targetSize.height()}},
+            {QStringLiteral("copyRect"), QJsonArray{info.copyRect.x(), info.copyRect.y(),
+                                                    info.copyRect.width(), info.copyRect.height()}},
+            {QStringLiteral("sourcePos"), QJsonArray{info.sourcePos.x(), info.sourcePos.y()}},
+            {QStringLiteral("damageExpansion"), QJsonArray{info.expansion.left(), info.expansion.top(),
+                                                           info.expansion.right(), info.expansion.bottom()}},
+            {QStringLiteral("sampleRect"), QJsonArray{info.sampleRect.x(), info.sampleRect.y(),
+                                                      info.sampleRect.width(), info.sampleRect.height()}},
+            {QStringLiteral("scissors"), scissorsToJson(info.scissors)},
+        };
+        json.write(QJsonDocument(object).toJson(QJsonDocument::Compact));
+        json.write("\n");
+        ++index;
+        if (!file.isEmpty())
+            ++dumped;
+    }
+    return dumped;
+}
+
 WRenderBufferNode::WRenderBufferNode(QQuickItem *item, QSGTexture *texture)
     : m_item(item)
     , m_texture(texture)
 {
+    QMutexLocker locker(&s_liveNodesMutex);
+    s_liveNodes.append(this);
+}
 
+WRenderBufferNode::~WRenderBufferNode()
+{
+    QMutexLocker locker(&s_liveNodesMutex);
+    s_liveNodes.removeOne(this);
 }
 
 WAYLIB_SERVER_END_NAMESPACE
