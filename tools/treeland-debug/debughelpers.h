@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QColor>
 #include <QByteArray>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -95,7 +96,16 @@ enum class DebugCommand {
     Events,
     Watch,
     Scene,
+    DamageHighlight,
+    DamageHighlightColor,
+    DamageHighlightOutlineColor,
+    DamageHighlightFadeMs,
+    DamageTracking,
+    DamageRecord,
+    DamageStop,
     NoAuth,
+    Login,
+    Unlock,
     Listen,
     Unknown,
 };
@@ -133,6 +143,10 @@ struct ParseResult
     // Screenshot: output name and file path.
     QString outputName;
     QString filePath;
+    // Damage tools: record output name, destination directory, or on/off.
+    // Highlight appearance: fill/outline color and fade-out time.
+    QColor color;
+    int fadeMs = 0;
 
     // Live commands: polling interval in milliseconds.
     int intervalMs = 0;

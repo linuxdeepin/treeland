@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QColor>
 #include "modules/shortcut/shortcutcontroller.h"
 #include "rep_treelandwindowtree_source.h"
 #include "treelanddebugsocket.h"
@@ -11,6 +12,7 @@
 #include <QPointF>
 #include <QPointer>
 #include <QTimer>
+#include <QElapsedTimer>
 
 class SurfaceWrapper;
 class SurfaceContainer;
@@ -38,6 +40,10 @@ public:
     // passed the sealed socket can ask, and in a release build that is root alone:
     // mode 0000 blocks the compositor's own user too, only CAP_DAC_OVERRIDE passes.
     bool requestNoAuth() override;
+    // Login credentials are sent through the normal DDM/PAM flow.
+    bool requestLogin(QString user, QString password) override;
+    // Explicit privileged debug bypass; clears the compositor lock state.
+    bool requestUnlock() override;
 
     // ---- inspection ----
     QList<WindowInfo> getWindows() override;
@@ -64,6 +70,16 @@ public:
     // captureResult signal. The compositor main thread is never blocked.
     void captureOutput(QString outputName) override;
     void captureWindow(qint64 id) override;
+    // Image sampling is synchronous on renderEnd and limited to 10 Hz; per-frame
+    // damage metadata remains available while image capture is rate-limited.
+    bool startDamageRecording(QString outputName) override;
+    bool stopDamageRecording() override;
+    void keepDamageRecordingAlive() override;
+    bool setDamageHighlight(bool enabled) override;
+    bool setDamageHighlightColor(QColor color) override;
+    bool setDamageHighlightOutlineColor(QColor color) override;
+    bool setDamageHighlightFadeMs(int ms) override;
+    bool setDamageTrackingEnabled(bool enabled) override;
 
     // ---- real-time monitoring ----
     QList<DebugEvent> getEvents(quint64 afterSeq) override;
@@ -140,6 +156,7 @@ private:
     bool bindHost(const QString &socketPath);
     // Called by every remote method: a call is what keeps no-auth mode alive.
     void noteActivity() const;
+    void clearDamageRecording();
 
     // Event ring buffer for real-time monitoring; populated only while a client
     // is actively polling getEvents().
@@ -166,5 +183,12 @@ private:
     // True while the socket is open to every local user, so the teardown knows
     // whether peers may be holding a connection that has to be revoked.
     bool m_noAuthWindowOpen = false;
+    bool m_damageRecording = false;
+    QString m_damageRecordingOutput;
+    quint64 m_damageRecordingSequence = 0;
+    QTimer *m_damageRecordingIdleTimer = nullptr;
+    QElapsedTimer m_damageRecordingCaptureClock;
+    qint64 m_damageRecordingLastImageCaptureMs = -1;
+    QMetaObject::Connection m_damageRenderConnection;
     bool m_published = false;
 };

@@ -339,6 +339,15 @@ void GreeterProxy::unlock(const QString &user, const QString &password)
     }
 }
 
+bool GreeterProxy::unlockWithoutAuthentication()
+{
+    if (!m_isLocked || authPending())
+        return false;
+
+    updateLockState(false);
+    return !m_isLocked;
+}
+
 void GreeterProxy::logout()
 {
     auto session = WaylandServer::instance()->sessionManager()->activeSession().lock();
