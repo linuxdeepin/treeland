@@ -38,7 +38,7 @@ set(treeland_debug_sources
     "${windowtree_replica_header}"
 )
 
-list(APPEND treeland_debug_sources debugserver.cpp)
+list(APPEND treeland_debug_sources debugserver.cpp terminationsignals.cpp)
 
 qt_add_executable(treeland-debug
     ${treeland_debug_sources}

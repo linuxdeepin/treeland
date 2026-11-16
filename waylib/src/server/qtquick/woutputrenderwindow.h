@@ -59,6 +59,14 @@ public:
 
     WOutputHelper *getOutputHelper(WOutputViewport *output) const;
 
+    // Debug: dump every backdrop blitter's cached texture and the framebuffer
+    // region it was copied from into `dir` (PNG plus nodes.jsonl). Runs as an
+    // AfterRenderingStage render job and schedules one frame, so the files only
+    // appear after the next render.
+    // When @p rootItem is set, only blitters whose item lies inside it are
+    // dumped.
+    void requestBufferNodeDump(const QString &dir, QQuickItem *rootItem = nullptr);
+
     void init(wlr_renderer *renderer, wlr_allocator *allocator);
     wlr_renderer *renderer() const;
     wlr_allocator *allocator() const;

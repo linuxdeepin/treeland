@@ -33,6 +33,7 @@ public:
     ~LockScreenManager() override;
 
     void setGreeterProxy(GreeterProxy *greeter);
+    GreeterProxy *greeterProxy() const { return m_greeterProxy; }
     void installSessionLock(WServer *server);
     void handleLockScreen(LockScreenInterface *lockScreen);
     void setLockScreenImpl(ILockScreen *impl);
