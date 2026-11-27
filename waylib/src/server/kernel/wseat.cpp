@@ -609,6 +609,7 @@ void WSeatPrivate::on_keyboard_key(wlr_keyboard_key_event *event, WInputDevice *
     auto code = event->keycode + 8; // map to wl_keyboard::keymap_format::keymap_format_xkb_v1
     auto et = event->state == WL_KEYBOARD_KEY_STATE_PRESSED ? QEvent::KeyPress : QEvent::KeyRelease;
     xkb_keysym_t sym = xkb_state_key_get_one_sym(keyboard->xkb_state, code);
+    const auto modifiers = QXkbCommon::modifiers(keyboard->xkb_state);
 
     // Qt doesn't support XF86Switch_VT_1 to XF86Switch_VT_12, so convert them to
     // Ctrl+Alt+F1 to Ctrl+Alt+F12
@@ -622,15 +623,15 @@ void WSeatPrivate::on_keyboard_key(wlr_keyboard_key_event *event, WInputDevice *
     );
     if (sym >= XKB_KEY_XF86Switch_VT_1 && sym <= XKB_KEY_XF86Switch_VT_12) {
         constexpr auto ctrlAlt = Qt::ControlModifier | Qt::AltModifier;
-        if ((keyModifiers & ctrlAlt) == ctrlAlt) {
+        if ((modifiers & ctrlAlt) == ctrlAlt) {
             sym = XKB_KEY_F1 + (sym - XKB_KEY_XF86Switch_VT_1);
         }
     }
 
-    int qtkey = QXkbCommon::keysymToQtKey(sym, keyModifiers, keyboard->xkb_state, code);
+    int qtkey = QXkbCommon::keysymToQtKey(sym, modifiers, keyboard->xkb_state, code);
     const QString &text = QXkbCommon::lookupString(keyboard->xkb_state, code);
 
-    QKeyEvent e(et, qtkey, keyModifiers, code, event->keycode, wlr_keyboard_get_modifiers(keyboard),
+    QKeyEvent e(et, qtkey, modifiers, code, event->keycode, wlr_keyboard_get_modifiers(keyboard),
                 text, false, 1, device->qtDevice());
     e.setTimestamp(event->time_msec);
 
@@ -645,7 +646,7 @@ void WSeatPrivate::on_keyboard_key(wlr_keyboard_key_event *event, WInputDevice *
             if (m_repeatKey) {
                 m_repeatTimer.stop();
             }
-            m_repeatKey = std::make_unique<QKeyEvent>(et, qtkey, keyModifiers, code, event->keycode, wlr_keyboard_get_modifiers(keyboard),
+            m_repeatKey = std::make_unique<QKeyEvent>(et, qtkey, modifiers, code, event->keycode, wlr_keyboard_get_modifiers(keyboard),
                 text, false, 1, device->qtDevice());
             m_repeatKey->setTimestamp(event->time_msec);
             m_repeatTimer.setInterval(keyboard->repeat_info.delay);
@@ -666,8 +667,10 @@ void WSeatPrivate::on_keyboard_key(wlr_keyboard_key_event *event, WInputDevice *
 
 void WSeatPrivate::on_keyboard_modifiers(WInputDevice *device)
 {
-    auto keyboard = wlr_keyboard_from_input_device(device->handle());
-    keyModifiers = QXkbCommon::modifiers(keyboard->xkb_state);
+    if (!device->isVirtual()) {
+        auto keyboard = wlr_keyboard_from_input_device(device->handle());
+        keyModifiers = QXkbCommon::modifiers(keyboard->xkb_state);
+    }
     doNotifyModifiers(device);
 }
 void WSeatPrivate::connect()
