@@ -37,7 +37,9 @@ constexpr uint32_t ExtDataControlManagerVersion = 1;
 template<auto Create, auto Destroy>
 class NativeSessionProtocol : public QObject, public WServerInterface
 {
+protected:
     using Native = std::remove_pointer_t<std::invoke_result_t<decltype(Create), wl_display *>>;
+
 public:
     explicit NativeSessionProtocol(QByteArrayView name) : m_name(name) {}
     QByteArrayView interfaceName() const override { return m_name; }
@@ -57,6 +59,37 @@ protected:
     }
 private:
     const QByteArrayView m_name;
+};
+
+template<auto Create, auto Destroy, auto SetPaused>
+class SessionCaptureProtocol final : public NativeSessionProtocol<Create, Destroy>
+{
+    using Protocol = NativeSessionProtocol<Create, Destroy>;
+    using Native = typename Protocol::Native;
+
+public:
+    SessionCaptureProtocol(Session *owner, QByteArrayView name)
+        : Protocol(name)
+        , m_owner(owner)
+    {
+        QObject::connect(owner, &Session::activeChanged, this, &SessionCaptureProtocol::setActive);
+    }
+
+protected:
+    void create(WServer *server) override
+    {
+        Protocol::create(server);
+        setActive(m_owner && m_owner->isActive());
+    }
+
+private:
+    void setActive(bool active)
+    {
+        if (auto *manager = this->template nativeInterface<Native>())
+            SetPaused(manager, !active);
+    }
+
+    const QPointer<Session> m_owner;
 };
 
 wlr_ext_data_control_manager_v1 *createExtDataControl(wl_display *display)
@@ -246,8 +279,12 @@ SessionProtocols::SessionProtocols(Session *session)
     auto foreignRegistry = std::make_shared<SessionForeignRegistry>();
     session->attachInterface(new SessionForeignInterface(foreignRegistry, SessionForeignInterface::Exporter));
     session->attachInterface(new SessionForeignInterface(foreignRegistry, SessionForeignInterface::Importer));
-    session->attachInterface(new NativeSessionProtocol<wlr_screencopy_manager_v1_create, wlr_screencopy_manager_v1_destroy>("zwlr_screencopy_manager_v1"));
-    session->attachInterface(new NativeSessionProtocol<createImageCopyCapture, wlr_ext_image_copy_capture_manager_v1_destroy>("ext_image_copy_capture_manager_v1"));
+    session->attachInterface(new SessionCaptureProtocol<wlr_screencopy_manager_v1_create,
+                                                        wlr_screencopy_manager_v1_destroy,
+                                                        wlr_screencopy_manager_v1_set_paused>(session, "zwlr_screencopy_manager_v1"));
+    session->attachInterface(new SessionCaptureProtocol<createImageCopyCapture,
+                                                        wlr_ext_image_copy_capture_manager_v1_destroy,
+                                                        wlr_ext_image_copy_capture_manager_v1_set_paused>(session, "ext_image_copy_capture_manager_v1"));
     session->attachInterface(new NativeSessionProtocol<createOutputCaptureSource, wlr_ext_output_image_capture_source_manager_v1_destroy>("ext_output_image_capture_source_manager_v1"));
     session->attachInterface(new SessionToplevelCapture(session));
 
