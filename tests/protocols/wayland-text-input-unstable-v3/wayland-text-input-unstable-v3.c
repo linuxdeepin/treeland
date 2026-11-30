@@ -9,6 +9,12 @@
  * reached the real compositor text-input pipeline, and asserts the
  * preedit/done/leave events the compositor sends back, covering both the
  * empty-commit clearing path and the clear-before-leave path.
+ *
+ * The input method availability stages cover: a text input enabled while no
+ * input method exists (fcitx5 starting after the first window at login), an
+ * input method restart while the text input keeps the keyboard focus, and a
+ * text input that lost keyboard focus to another client. The first two must
+ * receive an activate, the last one must not.
  */
 
 #include "wayland-text-input-unstable-v3.h"
@@ -226,11 +232,19 @@ static int read_server(struct text_input_v3_server_state *state) {
 		"text-input-v3: failed to read server state");
 }
 
+static int read_focus(struct text_input_v3_focus_state *state) {
+	return TEST_READ_SERVER(text_input_v3_read_focus_state, state,
+		"text-input-v3: failed to read focus state");
+}
+
 int protocol_test_run(const char *socket_name) {
 	struct client_connection app = { 0 };
 	struct client_connection im_connection = { 0 };
+	struct client_connection other = { 0 };
 	struct xdg_toplevel_client toplevel = { 0 };
+	struct xdg_toplevel_client other_toplevel = { 0 };
 	struct text_input_v3_events events = { 0 };
+	struct text_input_v3_focus_state focus = { 0 };
 	struct input_method_state im_state = { 0 };
 	struct wl_seat *seat = NULL;
 	struct zwp_text_input_manager_v3 *manager = NULL;
@@ -394,11 +408,117 @@ int protocol_test_run(const char *socket_name) {
 	}
 	stage = 7;
 
+	/*
+	 * A text input enabled while no input method is online (the first window
+	 * at login) never gets a second enable. Creating the input method
+	 * afterwards must still activate it.
+	 */
+	zwp_text_input_v3_destroy(ti);
+	ti = NULL;
+	im_state = (struct input_method_state){ 0 };
+	ti = zwp_text_input_manager_v3_get_text_input(manager, seat);
+	if (ti == NULL)
+		goto failed;
+	zwp_text_input_v3_add_listener(ti, &ti_listener, &events);
+	zwp_text_input_v3_enable(ti);
+	zwp_text_input_v3_commit(ti);
+	if (wl_display_roundtrip(app.display) < 0)
+		goto failed;
+	if (im_state.activate != 0) {
+		TEST_ERROR("text-input-v3: activate=%u without an input method\n",
+		           im_state.activate);
+		goto failed;
+	}
+	stage = 8;
+	im = zwp_input_method_manager_v2_get_input_method(im_manager, im_seat);
+	if (im == NULL)
+		goto failed;
+	zwp_input_method_v2_add_listener(im, &im_listener, &im_state);
+	if (wl_display_roundtrip(im_connection.display) < 0
+	    || wl_display_roundtrip(app.display) < 0)
+		goto failed;
+	if (im_state.activate != 1 || im_state.unavailable) {
+		TEST_ERROR("text-input-v3: activate=%u unavailable=%u after the input method came online\n",
+		           im_state.activate, im_state.unavailable);
+		goto failed;
+	}
+	stage = 9;
+
+	/*
+	 * An input method restarting while the text input keeps the keyboard focus
+	 * must activate it again: destroying the input method leaves the text
+	 * input, which clears its focused surface, so the re-activation has to
+	 * happen after resendKeyboardFocus() re-enters it.
+	 */
+	zwp_input_method_v2_destroy(im);
+	im = NULL;
+	if (wl_display_roundtrip(im_connection.display) < 0
+	    || wl_display_roundtrip(app.display) < 0)
+		goto failed;
+	stage = 10;
+	im_state = (struct input_method_state){ 0 };
+	im = zwp_input_method_manager_v2_get_input_method(im_manager, im_seat);
+	if (im == NULL)
+		goto failed;
+	zwp_input_method_v2_add_listener(im, &im_listener, &im_state);
+	if (wl_display_roundtrip(im_connection.display) < 0
+	    || wl_display_roundtrip(app.display) < 0)
+		goto failed;
+	if (im_state.activate != 1 || im_state.unavailable) {
+		TEST_ERROR("text-input-v3: activate=%u unavailable=%u after an input method restart\n",
+		           im_state.activate, im_state.unavailable);
+		goto failed;
+	}
+	stage = 11;
+
+	/*
+	 * A text input stays enabled after its client lost keyboard focus: the
+	 * client only disables after leave. Registering an input method then must
+	 * not activate it, otherwise the IME reports an active input session for a
+	 * surface that can no longer receive commits ("input method is on but
+	 * types nothing").
+	 */
+	zwp_input_method_v2_destroy(im);
+	im = NULL;
+	if (wl_display_roundtrip(im_connection.display) < 0
+	    || wl_display_roundtrip(app.display) < 0)
+		goto failed;
+	/* A window of another client takes the keyboard focus away. */
+	if (!client_connect(&other, socket_name)
+	    || !xdg_toplevel_client_create(&other, &other_toplevel))
+		goto failed;
+	if (wl_display_roundtrip(other.display) < 0
+	    || wl_display_roundtrip(app.display) < 0)
+		goto failed;
+	if (read_focus(&focus) || !focus.valid || focus.on_text_input_client) {
+		TEST_ERROR("text-input-v3: focus valid=%d on_text_input_client=%d, "
+		           "the second window did not take keyboard focus\n",
+		           focus.valid, focus.on_text_input_client);
+		goto failed;
+	}
+	stage = 12;
+	im_state = (struct input_method_state){ 0 };
+	im = zwp_input_method_manager_v2_get_input_method(im_manager, im_seat);
+	if (im == NULL)
+		goto failed;
+	zwp_input_method_v2_add_listener(im, &im_listener, &im_state);
+	if (wl_display_roundtrip(im_connection.display) < 0
+	    || wl_display_roundtrip(app.display) < 0)
+		goto failed;
+	if (im_state.activate != 0) {
+		TEST_ERROR("text-input-v3: activate=%u for an unfocused text input\n",
+		           im_state.activate);
+		goto failed;
+	}
+	stage = 13;
+
 	zwp_input_method_manager_v2_destroy(im_manager);
 	zwp_text_input_v3_destroy(ti);
 	zwp_text_input_manager_v3_destroy(manager);
 	wl_seat_destroy(im_seat);
 	wl_seat_destroy(seat);
+	xdg_toplevel_client_destroy(&other_toplevel);
+	client_disconnect(&other);
 	xdg_toplevel_client_destroy(&toplevel);
 	client_disconnect(&im_connection);
 	client_disconnect(&app);
@@ -421,6 +541,8 @@ failed:
 		wl_seat_destroy(im_seat);
 	if (seat)
 		wl_seat_destroy(seat);
+	xdg_toplevel_client_destroy(&other_toplevel);
+	client_disconnect(&other);
 	xdg_toplevel_client_destroy(&toplevel);
 	client_disconnect(&im_connection);
 	client_disconnect(&app);

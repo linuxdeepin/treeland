@@ -355,6 +355,13 @@ void WInputMethodHelper::handleNewIMV2(wlr_input_method_v2 *imv2)
     // Once input method is online, try to resend enter to textInput
     resendKeyboardFocus();
     // For text input v1, when after sendEnter, enabled signal will be emitted
+
+    // A text input enabled while no input method was online (the first window
+    // at login) never gets another enable, so activate it once it holds focus.
+    // After resendKeyboardFocus() a text input with a focused surface is the
+    // one that owns the keyboard focus.
+    if (auto *ti = enabledTextInput(); ti && ti->focusedSurface())
+        activateTextInput(ti);
 }
 
 void WInputMethodHelper::handleNewKGV2(wlr_input_method_keyboard_grab_v2 *kgv2)
@@ -540,6 +547,21 @@ void WInputMethodHelper::handleNewTI(WTextInput *ti)
     }
 }
 
+void WInputMethodHelper::activateTextInput(WTextInput *ti)
+{
+    auto im = inputMethod();
+    Q_ASSERT(im);
+    im->sendActivate();
+    if (ti->features().testFlag(IME::F_SurroundingText)) {
+        im->sendSurroundingText(ti->surroundingText(), ti->surroundingCursor(), ti->surroundingAnchor());
+    }
+    im->sendTextChangeCause(ti->textChangeCause());
+    if (ti->features().testFlag(IME::F_ContentType)) {
+        im->sendContentType(ti->contentHints().toInt(), ti->contentPurpose());
+    }
+    im->sendDone();
+}
+
 void WInputMethodHelper::handleTIEnabled()
 {
     WTextInput *ti = qobject_cast<WTextInput*>(sender());
@@ -559,17 +581,8 @@ void WInputMethodHelper::handleTIEnabled()
     }
     setEnabledTextInput(ti);
     // Try to activate input method.
-    if (im) {
-        im->sendActivate();
-        if (ti->features().testFlag(IME::F_SurroundingText)) {
-            im->sendSurroundingText(ti->surroundingText(), ti->surroundingCursor(), ti->surroundingAnchor());
-        }
-        im->sendTextChangeCause(ti->textChangeCause());
-        if (ti->features().testFlag(IME::F_ContentType)) {
-            im->sendContentType(ti->contentHints().toInt(), ti->contentPurpose());
-        }
-        im->sendDone();
-    }
+    if (im)
+        activateTextInput(ti);
 }
 
 void WInputMethodHelper::handleTIDisabled()

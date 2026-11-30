@@ -21,6 +21,9 @@
 | 清空 preedit | fake IM 不发送 `set_preedit_string` 直接 `commit`（fcitx5 清空 preedit 时的行为） | 客户端收到一次空的 `preedit_string` 且文本为空（此前只在非空时转发，导致应用永远保留旧 preedit） | E |
 | 丢焦点时清 preedit | fake IM 被销毁，focused text-input 因此收到 `leave`（与切窗口时走同一条 `sendLeave()` 路径） | 客户端在 `leave` 之前依次收到空的 `preedit_string` 和 `done`（断言校验完整事件顺序 `epdpdpdl`），组合文本被清除而不是留给客户端自行处理 | E |
 | 已 disable 时不发状态更新 | 客户端 `disable` + `commit`，再销毁 fake IM 触发丢焦点 | 只收到 `leave`，不补发 `preedit_string`/`done`：已经 disable 的客户端不应收到活动输入会话之外的状态更新 | E |
+| **输入法晚于文本框上线** | 没有任何 fake IM 时 `enable` + `commit`，之后才创建 fake IM（登录时首个窗口先 enable、fcitx5 后注册） | fake IM 收到一次 `activate`：该文本框不会再次 enable，合成器必须在输入法上线时补发激活 | E |
+| **输入法重启** | 文本框仍持有键盘焦点时销毁 fake IM（触发 `leave`），随后重建 fake IM | 新 fake IM 收到一次 `activate`：补发激活必须发生在 `resendKeyboardFocus()` 重新 `enter` 之后，否则重启后输入法失效 | E |
+| **失焦后不激活** | 另一个客户端的窗口接管键盘焦点（回读 `WSeat::keyboardFocusSurface()` 确认），再创建 fake IM | 文本框仍 enabled 但已失焦，fake IM 收到 `activate` == 0：否则输入法会处于“激活但收不到 commit”的状态 | E |
 
 ## 生产结果
 
@@ -33,6 +36,15 @@
 `notifyLeave()` 真正跑到 `WTextInputV3`：客户端按顺序记录 `enter` / `preedit_string` /
 `commit_string` / `done` / `leave`，断言「空 preedit + done 必须早于 leave」。
 去掉 `WTextInputV3::sendLeave()` 中的清空逻辑，或让它只转发非空 preedit，用例都会失败。
+
+最后三个用例覆盖输入法上下线的时序，`WInputMethodHelper::handleNewIMV2()` 必须在
+`resendKeyboardFocus()` 之后、且仅当文本框确实持有键盘焦点时补发激活：
+
+1. 没有任何 fake IM 时先 `enable` + `commit`，再创建 fake IM（登录时 fcitx5 晚于首个窗口注册）；
+2. 文本框仍聚焦时重建 fake IM（fcitx5 重启）——补发必须晚于重新 `enter`，否则重启后失效；
+3. 另一个客户端的窗口接管焦点后再创建 fake IM——已失焦的文本框不得被激活。
+
+把补发放进 `setInputMethod()`（无判空或无聚焦判断）会让第 2 或第 3 个用例失败。
 
 ## 已知边界 / 下一项结果
 

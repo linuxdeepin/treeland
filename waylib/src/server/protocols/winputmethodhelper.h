@@ -67,6 +67,7 @@ private:
     void handleKeyboardGrabBegin();
     void connectToTI(WTextInput *ti);
     void disableTI(WTextInput *ti);
+    void activateTextInput(WTextInput *ti);
     void handleTIEnabled();
     void handleTIDisabled();
     void handleFocusedTICommitted();
