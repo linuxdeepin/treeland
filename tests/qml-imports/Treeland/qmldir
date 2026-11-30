@@ -1,0 +1,2 @@
+module Treeland
+singleton WaylandServer 1.0 WaylandServer.qml
