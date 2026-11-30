@@ -62,6 +62,10 @@ public:
     ~OutputManager() override = default;
 
     Mode mode() const;
+    // The cursor placement belongs to the startup: before the initial output scan
+    // finishes the primary output is only the first one reported, not the
+    // configured one.
+    bool initialOutputScanFinished() const { return m_initialOutputScanFinished; }
     void setBackend(WAYLIB_SERVER_NAMESPACE::WBackend *backend);
     void setOutputGroupInterface(OutputGroupManagerInterfaceV1 *interface);
     void setGammaControlManager(wlr_gamma_control_manager_v1 *manager);

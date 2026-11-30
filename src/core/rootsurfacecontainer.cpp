@@ -6,6 +6,7 @@
 
 #include "common/treelandlogging.h"
 #include "output/output.h"
+#include "output/outputmanager.h"
 #include "core/waylandserver.h"
 #include "seat/seatmanager.h"
 #include "surface/surfacewrapper.h"
@@ -190,6 +191,11 @@ void RootSurfaceContainer::onOutputEnabledChanged()
     if (!woutput || !woutput->isEnabled())
         return;
 
+    // The initial output scan disables outputs, so the first valid geometry of
+    // the primary output shows up here. The placement itself happens once: a
+    // later enable does not move the pointer.
+    placeCursorOnPrimaryOutput();
+
     // Layer surfaces keep the outputs their OutputLayerSurfaceContainer gave
     // them: updateSurfaceOutputs() intersects their geometry without filtering
     // disabled outputs, so calling it here would put a layer surface back on an
@@ -223,20 +229,28 @@ void RootSurfaceContainer::removeOutput(Output *output)
         }
     }
 
+    // The pointer only moves after startup when the output it sits on goes
+    // away: dropping it from the layout snaps the pointer to the nearest edge of
+    // the remaining outputs, which is why it has to be centered again.
+    const QPointF cursorPosition = m_cursor->position();
+    const bool cursorWasOnOutput = output->geometry().contains(cursorPosition);
+
     m_outputLayout->remove(output->output());
     SurfaceContainer::removeOutput(output);
 
-    // ensure cursor within output
-    const auto outputPos = output->outputItem()->position();
-    if (output->geometry().contains(m_cursor->position()) && m_primaryOutput) {
-        const auto posInOutput = m_cursor->position() - outputPos;
-        const auto newCursorPos = m_primaryOutput->outputItem()->position() + posInOutput;
+    if (!cursorWasOnOutput)
+        return;
 
-        if (m_primaryOutput->geometry().contains(newCursorPos))
-            WaylandServer::instance()->setCursorPosition(newCursorPos);
-        else
-            WaylandServer::instance()->setCursorPosition(m_primaryOutput->geometry().center());
-    }
+    auto *seat = WaylandServer::instance()->seat();
+    Output *target = m_primaryOutput.data();
+    if (!target)
+        target = m_outputModel->objects().value(0);
+    if (!seat || !target || target->geometry().isEmpty())
+        return;
+
+    // The checker variant leaves an active move/resize alone and is rejected
+    // while a client holds a pointer constraint.
+    seat->setCursorPositionWithChecker(target->geometry().center());
 }
 
 void RootSurfaceContainer::beginMoveResize(SurfaceWrapper *surface, Qt::Edges edges)
@@ -460,13 +474,17 @@ Output *RootSurfaceContainer::primaryOutput() const
 
 void RootSurfaceContainer::setPrimaryOutput(Output *newPrimaryOutput, bool updateDconfig)
 {
-    if (m_primaryOutput == newPrimaryOutput)
-        return;
+    if (m_primaryOutput != newPrimaryOutput) {
+        m_primaryOutput = newPrimaryOutput;
+        Q_EMIT primaryOutputChanged();
+        if (updateDconfig)
+            setPrimaryOutputConfig(newPrimaryOutput);
+    }
 
-    m_primaryOutput = newPrimaryOutput;
-    Q_EMIT primaryOutputChanged();
-    if (updateDconfig)
-        setPrimaryOutputConfig(newPrimaryOutput);
+    // The configured primary output is only resolved at the end of the initial
+    // output scan, after the first output already became primary, and the call
+    // that resolves it may not change the primary at all.
+    placeCursorOnPrimaryOutput();
 }
 
 void RootSurfaceContainer::movePrimaryOutputAwayFrom(const Output *output)
@@ -499,6 +517,10 @@ const QList<Output *> &RootSurfaceContainer::outputs() const
 
 void RootSurfaceContainer::ensureCursorVisible()
 {
+    // Also covers the first output placement, where the cursor already sits on
+    // an output at (100,100).
+    placeCursorOnPrimaryOutput();
+
     const auto cursorPos = m_cursor->position();
     if (wlr_output_layout_output_at(m_outputLayout->handle(), cursorPos.x(), cursorPos.y()))
         return;
@@ -506,6 +528,38 @@ void RootSurfaceContainer::ensureCursorVisible()
     if (m_primaryOutput) {
         WaylandServer::instance()->setCursorPosition(m_primaryOutput->geometry().center());
     }
+}
+
+void RootSurfaceContainer::placeCursorOnPrimaryOutput()
+{
+    // Only the startup placement moves the pointer. Once it sits in the middle of
+    // the primary output it stays where the user left it: a primary switch, a
+    // geometry change or a newly plugged output does not recenter it afterwards.
+    if (m_cursorPlaced || !m_primaryOutput)
+        return;
+
+    // Before the initial output scan finishes the primary output is only the
+    // first output that reported its config, not the configured one.
+    auto *outputManager = WaylandServer::instance()->outputHardware();
+    if (!outputManager || !outputManager->initialOutputScanFinished())
+        return;
+
+    // The geometry is empty until the output has a mode, so retry on the next
+    // layout change or enable instead of marking the cursor as placed.
+    const auto geometry = m_primaryOutput->geometry();
+    if (geometry.isEmpty())
+        return;
+
+    auto *seat = WaylandServer::instance()->seat();
+    if (!seat)
+        return;
+
+    // The checker variant leaves an active move/resize alone and is rejected
+    // while a client holds a pointer constraint.
+    if (!seat->setCursorPositionWithChecker(geometry.center()))
+        return;
+
+    m_cursorPlaced = true;
 }
 
 void RootSurfaceContainer::updateSurfaceOutputs(SurfaceWrapper *surface,

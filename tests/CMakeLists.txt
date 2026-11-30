@@ -5,6 +5,7 @@ add_subdirectory(protocols)
 add_subdirectory(test_effect_glass)
 add_subdirectory(test_treeland_debug)
 add_subdirectory(test_frame_geometry)
+add_subdirectory(test_cursor_center)
 
 add_subdirectory(test_animation_switches)
 

@@ -143,6 +143,9 @@ private:
                                   [[maybe_unused]] SurfaceWrapper::State oldState) override;
 
     void ensureCursorVisible();
+    // wlr_cursor starts at (100,100), so the initial cursor is not centered.
+    // Center it on the primary output once; later output changes do not move it.
+    void placeCursorOnPrimaryOutput();
     void updateCursorOutput();
     // `reason` names the trigger and is reported by treeland-debug: GeometryChanged
     // and AddOutput are the shapes that empty the list, EnabledChanged is the one
@@ -164,6 +167,7 @@ private:
     QPointer<Output> m_primaryOutput;
     QPointer<Output> m_cursorOutput;
     WCursor *m_cursor = nullptr;
+    bool m_cursorPlaced = false;
     WSurfaceItem *m_dragSurfaceItem = nullptr;
     QPointer<QQuickItem> m_edgeTilePreview;
 
