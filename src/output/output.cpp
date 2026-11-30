@@ -791,9 +791,12 @@ void Output::arrangeNonLayerSurface(SurfaceWrapper *surface, ArrangeReason reaso
                     moveSurfaceWithTitlebarClamp(surface, constrained);
             } else {
                 auto outputValidGeometry = surface->ownsOutput()->validGeometryForSurface(surface);
-                if (normalGeo.width() > outputValidGeometry.width()
-                    || normalGeo.height() > outputValidGeometry.height())
-                    surface->resize(outputValidGeometry.size());
+                // Clamp each dimension on its own: a surface that only overflows
+                // vertically (e.g. a half-screen tiled terminal whose height still
+                // asks for the full output) must keep its requested width.
+                const QSizeF clampedSize = normalGeo.size().boundedTo(outputValidGeometry.size());
+                if (clampedSize != normalGeo.size())
+                    surface->resize(clampedSize);
                 if (surface->type() == SurfaceWrapper::Type::XdgToplevel
                     || surface->type() == SurfaceWrapper::Type::SplashScreen) {
                     placeSmartCascaded(surface);
