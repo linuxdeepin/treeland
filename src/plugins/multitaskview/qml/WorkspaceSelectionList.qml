@@ -43,7 +43,7 @@ Item {
             width: workspaceThumbHeight * root.whRatio + 2 * highlightBorderWidth
             height: workspaceDelegateHeight + 2 * highlightBorderWidth - 2 * workspaceThumbMargin
             border.width: highlightBorderWidth
-            border.color: "blue"
+            border.color: WaylandServer.config.activeColor
             color: "transparent"
             radius: workspaceThumbCornerRadius + highlightBorderWidth
             x: root.multitaskview.desktop.workspace.animationController.viewportPos * animationMask.localAnimationFactor
@@ -121,7 +121,7 @@ Item {
                     margins: workspaceThumbMargin - highlightBorderWidth
                 }
                 border.width: (!root.multitaskview.desktop.workspace.animationController.running && workspace.visible) ? highlightBorderWidth : 0
-                border.color: "blue"
+                border.color: WaylandServer.config.activeColor
                 color: "transparent"
                 radius: workspaceThumbCornerRadius + highlightBorderWidth
                 states: [

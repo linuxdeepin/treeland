@@ -11,6 +11,7 @@ target_include_directories(test_frame_geometry PRIVATE "${PROJECT_SOURCE_DIR}/sr
 target_link_libraries(test_frame_geometry PRIVATE Qt::Test Qt::Qml Qt::Quick Waylib::WaylibServer)
 add_test(NAME test_frame_geometry COMMAND test_frame_geometry)
 set_tests_properties(test_frame_geometry PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software"
+    # WindowHighlight.qml imports Treeland; the stub module provides the config it reads.
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QML2_IMPORT_PATH=${CMAKE_CURRENT_SOURCE_DIR}/../qml-imports"
     TIMEOUT 30
 )
