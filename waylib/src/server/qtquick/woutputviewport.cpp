@@ -268,19 +268,19 @@ void WOutputViewport::setCacheBuffer(bool newCacheBuffer)
     d->bufferRenderer->setCacheBuffer(newCacheBuffer);
 }
 
-WGlobal::ColorContentsMode WOutputViewport::colorContentsMode() const
+WGlobal::ColorLoadPolicy WOutputViewport::colorLoadPolicy() const
 {
     W_DC(WOutputViewport);
-    return d->colorContentsMode;
+    return d->colorLoadPolicy;
 }
 
-void WOutputViewport::setColorContentsMode(WGlobal::ColorContentsMode mode)
+void WOutputViewport::setColorLoadPolicy(WGlobal::ColorLoadPolicy mode)
 {
     W_D(WOutputViewport);
-    if (d->colorContentsMode == mode)
+    if (d->colorLoadPolicy == mode)
         return;
-    d->colorContentsMode = mode;
-    Q_EMIT colorContentsModeChanged();
+    d->colorLoadPolicy = mode;
+    Q_EMIT colorLoadPolicyChanged();
 }
 
 bool WOutputViewport::live() const

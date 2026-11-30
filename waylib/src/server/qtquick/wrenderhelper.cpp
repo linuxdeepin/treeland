@@ -136,20 +136,20 @@ bool WRenderHelper::RenderTarget::colorPreserved() const
     return data ? data->colorPreserved : false;
 }
 
-static constexpr WGlobal::ColorContentsMode resolveColorContentsMode(
-    WGlobal::ColorContentsMode requested, bool softwareRenderer) noexcept
+static constexpr WGlobal::ColorLoadPolicy resolveColorLoadPolicy(
+    WGlobal::ColorLoadPolicy requested, bool softwareRenderer) noexcept
 {
-    if (requested != WGlobal::ColorContentsMode::DontCare)
+    if (requested != WGlobal::ColorLoadPolicy::DontCare)
         return requested;
     // Software clear is expensive; default to preserve.
-    return softwareRenderer ? WGlobal::ColorContentsMode::Preserve
-                            : WGlobal::ColorContentsMode::Clear;
+    return softwareRenderer ? WGlobal::ColorLoadPolicy::Preserve
+                            : WGlobal::ColorLoadPolicy::Clear;
 }
 
-static QRhiTextureRenderTarget::Flags rhiRenderTargetFlags(WGlobal::ColorContentsMode mode)
+static QRhiTextureRenderTarget::Flags rhiRenderTargetFlags(WGlobal::ColorLoadPolicy mode)
 {
-    Q_ASSERT(mode != WGlobal::ColorContentsMode::DontCare);
-    return mode == WGlobal::ColorContentsMode::Preserve
+    Q_ASSERT(mode != WGlobal::ColorLoadPolicy::DontCare);
+    return mode == WGlobal::ColorLoadPolicy::Preserve
         ? QRhiTextureRenderTarget::PreserveColorContents
         : QRhiTextureRenderTarget::Flags{};
 }
@@ -661,7 +661,7 @@ wlr_buffer *WRenderHelper::toBuffer(wlr_renderer *renderer, QSGTexture *texture,
 }
 
 WRenderHelper::RenderTarget WRenderHelper::acquireRenderTarget(QQuickRenderControl *rc, wlr_buffer *buffer,
-                                                               WGlobal::ColorContentsMode mode)
+                                                               WGlobal::ColorLoadPolicy mode)
 {
     W_D(WRenderHelper);
     Q_ASSERT(buffer);
@@ -670,8 +670,8 @@ WRenderHelper::RenderTarget WRenderHelper::acquireRenderTarget(QQuickRenderContr
         return {};
 
     const bool isSoftware = wlr_renderer_is_pixman(d->renderer);
-    const auto resolvedMode = resolveColorContentsMode(mode, isSoftware);
-    const bool needPreserve = resolvedMode == WGlobal::ColorContentsMode::Preserve;
+    const auto resolvedMode = resolveColorLoadPolicy(mode, isSoftware);
+    const bool needPreserve = resolvedMode == WGlobal::ColorLoadPolicy::Preserve;
     const auto flags = rhiRenderTargetFlags(resolvedMode);
 
     for (int i = 0; i < d->buffers.count(); ++i) {

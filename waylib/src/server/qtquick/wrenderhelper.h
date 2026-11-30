@@ -59,7 +59,7 @@ public:
     };
 
     RenderTarget acquireRenderTarget(QQuickRenderControl *rc, wlr_buffer *buffer,
-                                     WGlobal::ColorContentsMode mode = WGlobal::ColorContentsMode::DontCare);
+                                     WGlobal::ColorLoadPolicy mode = WGlobal::ColorLoadPolicy::DontCare);
     RenderTarget lastRenderTarget() const;
 
 #ifdef ENABLE_VULKAN_RENDER

@@ -229,7 +229,7 @@ public:
     inline wlr_buffer *beginRender(WBufferRenderer *renderer,
                                  const QSize &pixelSize, uint32_t format,
                                  WBufferRenderer::RenderFlags flags,
-                                 WGlobal::ColorContentsMode mode = WGlobal::ColorContentsMode::DontCare);
+                                 WGlobal::ColorLoadPolicy mode = WGlobal::ColorLoadPolicy::DontCare);
     inline void render(WBufferRenderer *renderer, int sourceIndex, const QMatrix4x4 &renderMatrix,
                        const QRectF &sourceRect, const QRectF &viewportRect);
 
@@ -606,7 +606,7 @@ void OutputHelper::cleanCursorRender()
 wlr_buffer *OutputHelper::beginRender(WBufferRenderer *renderer,
                                     const QSize &pixelSize, uint32_t format,
                                     WBufferRenderer::RenderFlags flags,
-                                    WGlobal::ColorContentsMode mode)
+                                    WGlobal::ColorLoadPolicy mode)
 {
     return renderer->beginRender(pixelSize, devicePixelRatio(), format, flags, mode);
 }
@@ -769,13 +769,13 @@ wlr_buffer *OutputHelper::renderLayer(LayerData *layer, bool *dontEndRenderAndRe
         layer->renderer->setSize(layer->pixelSize / dpr);
 
         const bool alpha = !layer->layer->layer->flags().testFlag(WOutputLayer::NoAlpha);
-        auto mode = layer->layer->layer->colorContentsMode();
+        auto mode = layer->layer->layer->colorLoadPolicy();
         if (visualizeLayers()) {
-            if (mode == WGlobal::ColorContentsMode::Clear) {
+            if (mode == WGlobal::ColorLoadPolicy::Clear) {
                 qCWarning(lcWlRenderer) << "Layer" << layer->layer->layer
                     << "requires Clear but visualizeLayers forces Preserve";
             }
-            mode = WGlobal::ColorContentsMode::Preserve;
+            mode = WGlobal::ColorLoadPolicy::Preserve;
         }
         // Don't use OutputHelper::beginRender, because the dpr maybe is from LayerData::mapFrom
         buffer = layer->renderer->beginRender(layer->pixelSize, dpr,
@@ -1074,7 +1074,7 @@ WBufferRenderer *OutputHelper::compositeLayers(const QList<LayerData*> layers, b
         const bool ok = beginRender(bufferRenderer2(), m_output->output()->size(),
                                     this->output()->render_format,
                                     WBufferRenderer::RedirectOpenGLContextDefaultFrameBufferObject,
-                                    WGlobal::ColorContentsMode::Preserve);
+                                    WGlobal::ColorLoadPolicy::Preserve);
 
         if (ok) {
             // stop primary render
@@ -1523,7 +1523,7 @@ WOutputRenderWindowPrivate::doRenderOutputs(wlr_output *needsFrameOutput, const 
 
         wlr_buffer *buffer = helper->beginRender(helper->bufferRenderer(), helper->outputViewport()->output()->size(), format,
                                                 WBufferRenderer::RedirectOpenGLContextDefaultFrameBufferObject,
-                                                helper->outputViewport()->colorContentsMode());
+                                                helper->outputViewport()->colorLoadPolicy());
         Q_ASSERT(buffer == helper->bufferRenderer()->currentBuffer());
         if (buffer) {
             helper->render(helper->bufferRenderer(), 0, renderMatrix,
@@ -1816,7 +1816,7 @@ void WOutputRenderWindow::attach(WOutputLayer *layer, WOutputViewport *output)
 
     connect(layer, &WOutputLayer::flagsChanged,
             outputHelper, &WOutputHelper::scheduleFrame);
-    connect(layer, &WOutputLayer::colorContentsModeChanged,
+    connect(layer, &WOutputLayer::colorLoadPolicyChanged,
             outputHelper, &WOutputHelper::scheduleFrame);
     connect(layer, &WOutputLayer::zChanged,
             outputHelper, &WOutputHelper::scheduleFrame);

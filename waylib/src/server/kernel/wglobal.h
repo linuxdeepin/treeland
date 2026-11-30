@@ -180,12 +180,12 @@ class WAYLIB_SERVER_EXPORT WGlobal {
     QML_UNCREATABLE("Use for enums")
 
 public:
-    enum class ColorContentsMode {
+    enum class ColorLoadPolicy {
         DontCare,
         Clear,
         Preserve,
     };
-    Q_ENUM(ColorContentsMode)
+    Q_ENUM(ColorLoadPolicy)
 
     enum class CursorShape {
         Default = Qt::CustomCursor + 1,

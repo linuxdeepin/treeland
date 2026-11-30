@@ -331,7 +331,7 @@ QTransform WBufferRenderer::inputMapToOutput(const QRectF &sourceRect, const QRe
 
 wlr_buffer *WBufferRenderer::beginRender(const QSize &pixelSize, qreal devicePixelRatio,
                                         uint32_t format, RenderFlags flags,
-                                        WGlobal::ColorContentsMode mode)
+                                        WGlobal::ColorLoadPolicy mode)
 {
     Q_ASSERT(!state.buffer);
     Q_ASSERT(m_output);
@@ -429,7 +429,7 @@ wlr_buffer *WBufferRenderer::beginRender(const QSize &pixelSize, qreal devicePix
     }
 
     state.flags = flags;
-    state.colorContentsMode = mode;
+    state.colorLoadPolicy = mode;
     state.context = wd->context;
     state.pixelSize = pixelSize;
     state.devicePixelRatio = devicePixelRatio;
