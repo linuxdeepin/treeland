@@ -80,6 +80,13 @@ public:
     QSGTextureProvider *textureProvider() const override;
     WSGTextureProvider *wTextureProvider() const;
 
+    void beginRender(wlr_buffer *renderTarget,
+                     qreal devicePixelRatio,
+                     RenderFlags flags = { },
+                     WGlobal::ColorLoadPolicy mode = WGlobal::ColorLoadPolicy::DontCare);
+    void render(int sourceIndex, const QMatrix4x4 &renderMatrix,
+                const QRectF &sourceRect = {}, const QRectF &targetRect = {});
+    void endRender();
     static QTransform inputMapToOutput(const QRectF &sourceRect, const QRectF &targetRect,
                                        const QSize &pixelSize, const qreal devicePixelRatio);
 
@@ -94,9 +101,6 @@ protected:
     wlr_buffer *beginRender(const QSize &pixelSize, qreal devicePixelRatio,
                             uint32_t format, RenderFlags flags = {},
                             WGlobal::ColorLoadPolicy mode = WGlobal::ColorLoadPolicy::DontCare);
-    void render(int sourceIndex, const QMatrix4x4 &renderMatrix,
-                const QRectF &sourceRect = {}, const QRectF &targetRect = {});
-    void endRender();
     void componentComplete() override;
 
 private:
@@ -107,6 +111,10 @@ private:
     inline bool shouldCacheBuffer() const {
         return m_cacheBuffer || !m_cacheBufferLocker.isEmpty();
     }
+
+    // Takes ownership of one reference to buffer.
+    bool beginRenderImpl(wlr_buffer *buffer, const QSize &pixelSize, qreal devicePixelRatio,
+                         RenderFlags flags, WGlobal::ColorLoadPolicy mode);
 
     void updateTextureProvider();
     QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *data) override;
