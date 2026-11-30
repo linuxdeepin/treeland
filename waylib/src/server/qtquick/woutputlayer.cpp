@@ -40,7 +40,7 @@ public:
     uint actualEnabled:1;
     uint refItem:1;
     WOutputLayer::Flags flags = {0};
-    WGlobal::ColorContentsMode colorContentsMode = WGlobal::ColorContentsMode::DontCare;
+    WGlobal::ColorLoadPolicy colorLoadPolicy = WGlobal::ColorLoadPolicy::DontCare;
     int z = 0;
     QPointF cursorHotSpot;
     QList<WOutputViewport*> outputs;
@@ -177,19 +177,19 @@ void WOutputLayer::setFlags(const Flags &newFlags)
     Q_EMIT flagsChanged();
 }
 
-WGlobal::ColorContentsMode WOutputLayer::colorContentsMode() const
+WGlobal::ColorLoadPolicy WOutputLayer::colorLoadPolicy() const
 {
     W_DC(WOutputLayer);
-    return d->colorContentsMode;
+    return d->colorLoadPolicy;
 }
 
-void WOutputLayer::setColorContentsMode(WGlobal::ColorContentsMode mode)
+void WOutputLayer::setColorLoadPolicy(WGlobal::ColorLoadPolicy mode)
 {
     W_D(WOutputLayer);
-    if (d->colorContentsMode == mode)
+    if (d->colorLoadPolicy == mode)
         return;
-    d->colorContentsMode = mode;
-    Q_EMIT colorContentsModeChanged();
+    d->colorLoadPolicy = mode;
+    Q_EMIT colorLoadPolicyChanged();
 }
 
 const QList<WOutputViewport *> &WOutputLayer::outputs() const

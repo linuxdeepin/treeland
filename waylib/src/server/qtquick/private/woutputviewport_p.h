@@ -21,7 +21,7 @@ public:
     WOutputViewportPrivate()
         : attached(false)
         , offscreen(false)
-        , colorContentsMode(WGlobal::ColorContentsMode::DontCare)
+        , colorLoadPolicy(WGlobal::ColorLoadPolicy::DontCare)
         , live(true)
         , forceRender(false)
         , ignoreViewport(false)
@@ -82,7 +82,7 @@ public:
 
     uint attached:1;
     uint offscreen:1;
-    WGlobal::ColorContentsMode colorContentsMode;
+    WGlobal::ColorLoadPolicy colorLoadPolicy;
     uint live:1;
     uint forceRender:1;
     uint ignoreViewport:1;

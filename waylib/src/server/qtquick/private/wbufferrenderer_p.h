@@ -93,7 +93,7 @@ Q_SIGNALS:
 protected:
     wlr_buffer *beginRender(const QSize &pixelSize, qreal devicePixelRatio,
                             uint32_t format, RenderFlags flags = {},
-                            WGlobal::ColorContentsMode mode = WGlobal::ColorContentsMode::DontCare);
+                            WGlobal::ColorLoadPolicy mode = WGlobal::ColorLoadPolicy::DontCare);
     void render(int sourceIndex, const QMatrix4x4 &renderMatrix,
                 const QRectF &sourceRect = {}, const QRectF &targetRect = {});
     void endRender();
@@ -130,7 +130,7 @@ private:
 
     struct RenderState {
         RenderFlags flags;
-        WGlobal::ColorContentsMode colorContentsMode = WGlobal::ColorContentsMode::DontCare;
+        WGlobal::ColorLoadPolicy colorLoadPolicy = WGlobal::ColorLoadPolicy::DontCare;
         QSGRenderContext *context;
         QSGRenderer *renderer;
         WSGBatchRenderer::Renderer *batchRenderer;
