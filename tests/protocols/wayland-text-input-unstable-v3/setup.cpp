@@ -4,6 +4,8 @@
 #include "server-bridge.h"
 #include "core/waylandserver.h"
 #include <wbackend.h>
+#include <wseat.h>
+#include <wsurface.h>
 #include <protocols/private/wtextinputv3_p.h>
 
 #include <wlr/types/wlr_text_input_v3.h>
@@ -39,4 +41,21 @@ void text_input_v3_read_server_state(void *data)
 
     state->valid = 1;
     state->enabled = g_ti->handle()->current_enabled ? 1 : 0;
+}
+
+void text_input_v3_read_focus_state(void *data)
+{
+    auto *state = static_cast<struct text_input_v3_focus_state *>(data);
+    state->valid = 0;
+    state->on_text_input_client = 0;
+
+    if (!g_ti || !g_ti->seat())
+        return;
+
+    auto *focus = g_ti->seat()->keyboardFocusSurface();
+    if (!focus)
+        return;
+
+    state->valid = 1;
+    state->on_text_input_client = focus->waylandClient() == g_ti->waylandClient() ? 1 : 0;
 }

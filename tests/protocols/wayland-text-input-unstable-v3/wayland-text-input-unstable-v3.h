@@ -25,6 +25,19 @@ struct text_input_v3_server_state {
 
 void text_input_v3_read_server_state(void *data);
 
+/*
+ * E-level readback: whether the production seat's keyboard focus is still on
+ * the text input's client.  A text input stays enabled after its client loses
+ * keyboard focus (the client only disables after leave); an input method must
+ * not be activated for that state.
+ */
+struct text_input_v3_focus_state {
+	int valid; /* the seat has a keyboard focus surface */
+	int on_text_input_client; /* that surface belongs to the text input client */
+};
+
+void text_input_v3_read_focus_state(void *data);
+
 #ifdef __cplusplus
 }
 #endif
