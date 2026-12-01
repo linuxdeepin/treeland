@@ -112,7 +112,7 @@ DConfig 描述文件是 JSON 元数据文件。treeland 中它们位于 `misc/dc
 
 - `value`：默认值。使用常规 JSON 类型。该类型决定生成的 C++ 访问器类型。
 - `serial`：单调递增整数，新键通常为 `0`。
-- `flags`：数组。用户偏好（含 `effectLevel`、`effectLevelsEnabled` 与 32 个独立动效/特效布尔键）、seat、应用配置使用 `["user-public"]`，允许 `dde` 跨 UID 访问；该标记不改变数据所属 UID，目标用户由 `acquireManagerV2` 指定。合成器全局配置（`org.deepin.dde.treeland.json`）与物理输出配置使用 `[]`（仅合成器属主如 `dde` 可写）；只有确实需要所有用户共享存储且开放写入的项才使用 `global`；禁止 override 时加 `nooverride`。
+- `flags`：数组。用户级键（含动效档位和独立动效开关）使用 `["user-public"]`，允许 `dde` 跨 UID 访问；目标用户由 `acquireManagerV2` 指定。合成器全局配置、物理输出等共享键使用 `global`，仍按资源名和 subpath 区分。`global` 控制缓存归属，跨 UID 权限由后端单独检查：`dde-dconfig-daemon` 的 `hasPermissionByUid()` 对仅标为 `global` 的键仍检查调用方 UID 是否为连接 UID 或 root。混合资源中，用户键继续使用目标 Session UID；共享键可通过调用方自身 UID 的连接访问，或由明确的服务接口提供。禁止 override 时加 `nooverride`。
 - `name` 与 `name[zh_CN]`：简短的用户可见名称。
 - `description` 与 `description[zh_CN]`：运维含义、有效范围、枚举值、单位与副作用。
 - `permissions`：`readonly` 或 `readwrite`。
