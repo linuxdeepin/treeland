@@ -148,12 +148,6 @@ void SessionToplevelCapture::capture(wlr_ext_foreign_toplevel_image_capture_sour
         return;
     }
 
-    if (!surfaceWrapper->surfaceItem()) {
-        qCWarning(lcTlCapture) << "Could not get WSurfaceItem from SurfaceWrapper";
-        wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, nullptr);
-        return;
-    }
-
     auto *output = surfaceWrapper->ownsOutput() ? surfaceWrapper->ownsOutput()->output() : nullptr;
     if (!output) {
         qCWarning(lcTlCapture) << "Could not get WOutput from SurfaceWrapper";
