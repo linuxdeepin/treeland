@@ -123,29 +123,22 @@ WaylandServer::WaylandServer(QObject *parent)
     m_instance = this;
 
     auto *configManager = DConfigManager::instance();
-    m_config = configManager->initialUserConfig();
     m_globalConfig = configManager->globalConfig();
-
-    Q_ASSERT(m_config);
     Q_ASSERT(m_globalConfig);
 
     m_renderWindow->setColor(Qt::black);
     m_rootSurfaceContainer->setFlag(QQuickItem::ItemIsFocusScope, true);
     m_rootSurfaceContainer->setFocusPolicy(Qt::StrongFocus);
 
-    m_shellHandler = new ShellHandler(m_rootSurfaceContainer, server());
     m_focusController = new FocusController(this);
     connect(m_sessionManager, &SessionManager::sessionChanged, this, &WaylandServer::activeSessionChanged);
     connect(m_sessionManager, &SessionManager::sessionChanged, this, &WaylandServer::desktopChanged);
-    connect(m_sessionManager, &SessionManager::sessionChanged, this, &WaylandServer::applyActiveSessionConfig);
-    connect(DConfigManager::instance(), &DConfigManager::configReady,
-            this, &WaylandServer::applyCurrentUserConfig);
+
     m_lockScreenManager = new LockScreenManager(this);
     connect(m_lockScreenManager, &LockScreenManager::lockScreenAvailableChanged,
             this, &WaylandServer::lockScreenAvailableChanged);
     m_surfaceProtocols = new SurfaceProtocolController(this);
-    connect(m_shellHandler, &ShellHandler::workspaceChanged, this, &WaylandServer::onWorkspaceChanged);
-    connect(m_shellHandler, &ShellHandler::workspaceAdded, this, &WaylandServer::workspaceAdded);
+
     // Follow the remoteDebug master switch (off by default in release builds,
     // always on in debug builds -- see misc/dconfig/org.deepin.dde.treeland.json),
     // so the debug socket appears and disappears with it instead of only at
@@ -157,10 +150,10 @@ WaylandServer::WaylandServer(QObject *parent)
             &TreelandConfig::remoteDebugChanged,
             this,
             &WaylandServer::tryInitRemoteSource);
-    if (DConfigManager::instance()->isInitializeSucceeded())
+    if (configManager->isInitializeSucceeded())
         tryInitRemoteSource();
     else
-        connect(DConfigManager::instance(),
+        connect(configManager,
                 &DConfigManager::initializeSucceed,
                 this,
                 &WaylandServer::tryInitRemoteSource);
@@ -177,20 +170,6 @@ WaylandServer::WaylandServer(QObject *parent)
         new SessionInputContext(nullptr, this, this), this, m_idleManager, m_captureManager, m_outputManager);
     connect(m_bootstrapInputFilter, &CompositorInputFilter::modifierKeyReleased,
             this, &WaylandServer::modifierKeyReleased);
-
-    m_workspaceScaleAnimation = new QPropertyAnimation(m_shellHandler->workspace(), "scale", this);
-    m_workspaceOpacityAnimation =
-        new QPropertyAnimation(m_shellHandler->workspace(), "opacity", this);
-
-    m_workspaceScaleAnimation->setDuration(1000);
-    m_workspaceOpacityAnimation->setDuration(1000);
-    m_workspaceScaleAnimation->setEasingCurve(QEasingCurve::OutExpo);
-    m_workspaceOpacityAnimation->setEasingCurve(QEasingCurve::OutExpo);
-
-    connect(m_renderWindow,
-            &QQuickWindow::activeFocusItemChanged,
-            this,
-            &WaylandServer::onRenderWindowActiveFocusItemChanged);
 }
 
 WaylandServer::~WaylandServer()
@@ -219,7 +198,7 @@ WaylandServer::~WaylandServer()
         delete m_rootSurfaceContainer;
         m_rootSurfaceContainer = nullptr;
     }
-    DConfigManager::instance()->stopActiveUserConfig();
+    DConfigManager::instance()->stopWatchingActiveUserConfig();
     delete std::exchange(m_lockScreenManager, nullptr);
     delete m_surfaceProtocols;
     delete m_dragController;
@@ -712,8 +691,34 @@ void WaylandServer::startBackend()
     wlr_backend_start(m_backend->handle());
 }
 
-void WaylandServer::init(Treeland::Treeland *treeland)
+void WaylandServer::init(Treeland::Treeland *treeland, uint initialUid)
 {
+    auto *configManager = DConfigManager::instance();
+    m_config = configManager->userConfig(initialUid);
+
+    Q_ASSERT(m_config);
+
+    m_shellHandler = new ShellHandler(m_rootSurfaceContainer, server());
+    connect(m_sessionManager, &SessionManager::sessionChanged, this, &WaylandServer::applyActiveSessionConfig);
+    connect(configManager, &DConfigManager::configReady,
+            this, &WaylandServer::applyCurrentUserConfig);
+    connect(m_shellHandler, &ShellHandler::workspaceChanged, this, &WaylandServer::onWorkspaceChanged);
+    connect(m_shellHandler, &ShellHandler::workspaceAdded, this, &WaylandServer::workspaceAdded);
+
+    m_workspaceScaleAnimation = new QPropertyAnimation(m_shellHandler->workspace(), "scale", this);
+    m_workspaceOpacityAnimation =
+        new QPropertyAnimation(m_shellHandler->workspace(), "opacity", this);
+
+    m_workspaceScaleAnimation->setDuration(1000);
+    m_workspaceOpacityAnimation->setDuration(1000);
+    m_workspaceScaleAnimation->setEasingCurve(QEasingCurve::OutExpo);
+    m_workspaceOpacityAnimation->setEasingCurve(QEasingCurve::OutExpo);
+
+    connect(m_renderWindow,
+            &QQuickWindow::activeFocusItemChanged,
+            this,
+            &WaylandServer::onRenderWindowActiveFocusItemChanged);
+
     m_treeland = treeland;
     connect(m_sessionManager, &SessionManager::sessionChanged, treeland, &Treeland::Treeland::SessionChanged);
     connect(m_sessionManager,
@@ -1299,7 +1304,7 @@ WXdgOutputManager *WaylandServer::installDesktopProtocols(QmlEngine *engine)
 
     // New protocols (treeland-protocols 0.6.0)
 
-    DConfigManager::instance()->initializeActiveUserConfig(this);
+    DConfigManager::instance()->startWatchingActiveUserConfig(this);
 
     qmlRegisterUncreatableType<Personalization>("Treeland.Protocols",
                                                 1,
