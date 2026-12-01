@@ -94,6 +94,7 @@ private Q_SLOTS:
 void EffectLevelTest::schemaDefaultsAndFlags()
 {
     QVERIFY(!QFile::exists(QStringLiteral(TREELAND_DCONFIG_DIR "/org.deepin.dde.treeland.effect.json")));
+    QVERIFY(!QFile::exists(QStringLiteral(TREELAND_DCONFIG_DIR "/org.deepin.dde.treeland.animation.json")));
 
     const QJsonObject globalMeta = loadMeta(QStringLiteral("org.deepin.dde.treeland.json"));
     const QJsonObject userMeta = loadMeta(QStringLiteral("org.deepin.dde.treeland.user.json"));

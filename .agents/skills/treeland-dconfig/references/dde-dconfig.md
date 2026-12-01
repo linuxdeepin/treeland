@@ -15,7 +15,7 @@ treeland 的参数映射：
 - `-s <subpath>`：seat、output 或应用作用域配置的 subpath。
 - `-k <key>`：配置键。
 - `-v <value>`：`set` 使用的值。
-- `-u <uid>`：用户偏好、动画、seat 和应用配置必须指定其所属用户 UID。
+- `-u <uid>`：用户偏好（含 `effectLevel` 与各独立动效/特效布尔开关）、seat 和应用配置必须指定其所属用户 UID。
 
 常用命令：
 
@@ -30,8 +30,11 @@ dde-dconfig get -a org.deepin.dde.treeland -r org.deepin.dde.treeland
 dde-dconfig get -a org.deepin.dde.treeland -r org.deepin.dde.treeland -k showOtherUserOption
 dde-dconfig set -a org.deepin.dde.treeland -r org.deepin.dde.treeland -k showOtherUserOption -v true
 
-# 读取当前用户 TreelandUserConfig 的键
+# 读写指定用户 TreelandUserConfig 的键（含 effectLevel、effectLevelsEnabled 及 32 个独立动效/特效布尔开关）
 dde-dconfig get -a org.deepin.dde.treeland -u 1000 -r org.deepin.dde.treeland.user -k cursorSize
+dde-dconfig set -a org.deepin.dde.treeland -u 1000 -r org.deepin.dde.treeland.user -k effectLevel -v medium
+dde-dconfig set -a org.deepin.dde.treeland -u 1000 -r org.deepin.dde.treeland.user -k effectLevelsEnabled -v '["low", "medium"]'
+dde-dconfig set -a org.deepin.dde.treeland -u 1000 -r org.deepin.dde.treeland.user -k animationTaskSwitcher -v true
 
 # 读取按应用 AppConfig 的键
 dde-dconfig get -a org.deepin.dde.treeland -u 1000 -r org.deepin.dde.treeland.user.app -s /deepin-screen-recorder -k enablePrelaunchSplash
@@ -56,7 +59,7 @@ dde-dconfig get -a org.deepin.dde.treeland -r org.deepin.dde.treeland -k showOth
 
 - 值由 `dde-dconfig` 解析；使用 JSON 风格取值（`true`、`false`、数字，必要时用带引号的字符串）。不要写 `ture` 这类拼写错误，即使某个本地工具版本看起来会强制接受。
 - `-r org.deepin.dde.treeland` 对应 `TreelandConfig`。
-- `-u <uid> -r org.deepin.dde.treeland.user` 对应指定用户的 `TreelandUserConfig`；动画配置同样使用 UID，subpath 为空。
+- `-u <uid> -r org.deepin.dde.treeland.user` 对应指定用户的 `TreelandUserConfig`（含 `effectLevel` 与 32 个独立动效/特效布尔开关，subpath 为空）。
 - `-u <uid> -r org.deepin.dde.treeland.user.seat -s /<seatName>` 对应 `SeatUserDConfig`。
 - `-r org.deepin.dde.treeland.output -s /<outputName>` 对应 `OutputConfig`。
 - `-u <uid> -r org.deepin.dde.treeland.user.app -s /<appId>` 对应 `WindowConfigStore` / `AppConfig`。
