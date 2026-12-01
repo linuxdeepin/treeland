@@ -6,17 +6,26 @@
 #include "core/rootsurfacecontainer.h"
 #include "output.h"
 
+#include <QPointer>
+#include <woutput.h>
 #include <wserver.h>
 #include <wlr_all.h>
 
 WAYLIB_SERVER_USE_NAMESPACE
 
+static QPointer<WOutput> testOutput;
+
 void protocol_test_setup(WaylandServer *server)
 {
     // v2 addresses outputs by uuid; the client needs a real wl_output to ask
     // treeland-output-uuid-v1 for that uuid.
-    add_headless_output(server->backend(), false);
+    testOutput = add_headless_output(server->backend(), false);
     Q_ASSERT(find_server_interface<OutputManagerV2>(server));
+}
+
+extern "C" bool protocol_test_ready(WaylandServer *server)
+{
+    return testOutput && server->getOutput(testOutput.data());
 }
 
 // Disables the first output so a client holding its wl_output can exercise the

@@ -14,6 +14,7 @@
 #include "session/sessionscene.h"
 #include "modules/prelaunch-splash/prelaunchsplash.h"
 #include "dconfig/dconfigmanager.h"
+#include "appconfig.hpp"
 #include "appuserconfig.hpp"
 #include "session/sessionseatmanager.h"
 #include "session/sessioninputchannel.h"
@@ -99,8 +100,11 @@ void protocol_test_setup(WaylandServer *server)
         QStringLiteral("protocol-session-isolation"), QString::fromLocal8Bit(account->pw_name));
     if (!sessionB || sessionA == sessionB)
         return;
+    auto *manager = DConfigManager::instance();
+    const auto appId = QStringLiteral("org.deepin.session-launch-test");
+    manager->appConfig(appId);
     for (auto *owner : {sessionA.get(), sessionB.get()})
-        DConfigManager::instance()->appUserConfig(owner->uid(), QStringLiteral("org.deepin.session-launch-test"));
+        manager->appUserConfig(owner->uid(), appId);
     // Keep the background test connection dispatchable. Visibility/authorization
     // still use the real Session identity, independently of socket suspension.
     sessionB->socket()->setEnabled(true);
@@ -122,21 +126,22 @@ extern "C" bool protocol_test_ready(WaylandServer *server)
         return true; // The C client reports the missing-account skip.
     if (server->rootSurfaceContainer()->outputs().size() != 3)
         return false;
+    auto *manager = DConfigManager::instance();
+    const auto appId = QStringLiteral("org.deepin.session-launch-test");
+    if (!configurationReady(manager->appConfig(appId)))
+        return false;
     for (auto *owner : {sessionA.get(), sessionB.get()}) {
-        auto *launchConfig = DConfigManager::instance()->appUserConfig(
-            owner->uid(), QStringLiteral("org.deepin.session-launch-test"));
+        auto *launchConfig = manager->appUserConfig(owner->uid(), appId);
         if (!configurationReady(launchConfig))
             return false;
     }
     static bool sizesSaved = false;
     if (!sizesSaved) {
-        sessionA->windowConfigStore()->saveLastSize(QStringLiteral("org.deepin.session-launch-test"), QSize(720, 520));
-        sessionB->windowConfigStore()->saveLastSize(QStringLiteral("org.deepin.session-launch-test"), QSize(940, 640));
+        sessionA->windowConfigStore()->saveLastSize(appId, QSize(720, 520));
+        sessionB->windowConfigStore()->saveLastSize(appId, QSize(940, 640));
         sizesSaved = true;
         return false;
     }
-    auto *manager = DConfigManager::instance();
-    const auto appId = QStringLiteral("org.deepin.session-launch-test");
     auto *aConfig = manager->appUserConfig(sessionA->uid(), appId);
     auto *bConfig = manager->appUserConfig(sessionB->uid(), appId);
     static bool sizesStored = false;
