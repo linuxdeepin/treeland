@@ -1,24 +1,13 @@
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 set(CMAKE_AUTOMOC ON)
-if(BUILD_TREELAND_PROTOCOL_TESTS)
-    add_subdirectory(protocols)
-endif()
+add_subdirectory(protocols)
 
-add_subdirectory(test_protocol_appearance)
-add_subdirectory(test_protocol_compositor-action)
-add_subdirectory(test_protocol_decoration)
-add_subdirectory(test_protocol_primary-output)
-add_subdirectory(test_protocol_shortcut)
-add_subdirectory(test_protocol_wallpaper-color)
-if (NOT DISABLE_XWAYLAND)
-    add_subdirectory(test_protocol_xwindow-control)
-endif()
-add_subdirectory(test_protocol_prelaunch-splash)
-add_subdirectory(test_protocol_pointerconstraints)
 add_subdirectory(test_effect_glass)
 add_subdirectory(test_treeland_debug)
 add_subdirectory(test_frame_geometry)
 
 add_subdirectory(test_animation_switches)
+
+add_subdirectory(test_shortcut_normalization)
 
 add_subdirectory(test_user_config_backend)

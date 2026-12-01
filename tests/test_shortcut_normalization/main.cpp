@@ -3,42 +3,15 @@
 
 #include "modules/shortcut/shortcutmanager.h"
 
-#include <wserver.h>
-
 #include <QKeyCombination>
 #include <QObject>
 #include <QTest>
 
-class ShortcutTest : public QObject
+class ShortcutNormalizationTest : public QObject
 {
     Q_OBJECT
 
-    WAYLIB_SERVER_NAMESPACE::WServer *m_server = nullptr;
-
-public:
-    ShortcutTest(QObject *parent = nullptr)
-        : QObject(parent)
-    {
-    }
-
 private Q_SLOTS:
-
-    void initTestCase()
-    {
-        m_server = new WAYLIB_SERVER_NAMESPACE::WServer();
-    }
-
-    void testCreate()
-    {
-        QVERIFY(m_server->attach<ShortcutManagerV3>(m_server) != nullptr);
-    }
-
-    void verifyShortcut()
-    {
-        auto protocol = m_server->findChild<ShortcutManagerV3*>();
-        QVERIFY(protocol != nullptr);
-    }
-
     // Shift+Tab's keysym is ISO_Left_Tab; Qt's QXkbCommon::keysymToQtKey() turns
     // it into Key_Backtab, while bindings spell the combination "Shift+Tab".
     // Both sides must normalize to one identity or the shortcut never matches.
@@ -71,13 +44,7 @@ private Q_SLOTS:
         QCOMPARE(eventSide, bindSide);
         QCOMPARE(QKeyCombination::fromCombined(bindSide).key(), Qt::Key_Tab);
     }
-
-    void cleanupTestCase()
-    {
-        m_server->deleteLater();
-        m_server = nullptr;
-    }
 };
 
-QTEST_MAIN(ShortcutTest)
+QTEST_MAIN(ShortcutNormalizationTest)
 #include "main.moc"

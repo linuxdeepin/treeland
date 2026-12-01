@@ -1,6 +1,6 @@
 ---
 name: treeland-build
-description: "配置、编译与安装 treeland：CMake preset 与构建选项、依赖、安装前缀与安装去向、常见构建失败。在 configure/build/install treeland、调整 CMake 选项（`WITH_SUBMODULE_WAYLIB`、`BUILD_TREELAND_PROTOCOL_TESTS`、`BUILD_TREELAND_DEBUG`、`ADDRESS_SANITIZER`、`DISABLE_XWAYLAND`、`TREELAND_INSTALL_DEV`）、排查 `TreelandProtocols` 找不到、产物装到 `/usr/local` 与 unit 混装、`-Werror` 编译失败时使用。"
+description: "配置、编译与安装 treeland：CMake preset 与构建选项、依赖、安装前缀与安装去向、常见构建失败。在 configure/build/install treeland、调整 CMake 选项（`WITH_SUBMODULE_WAYLIB`、`BUILD_TESTING`、`BUILD_TREELAND_DEBUG`、`ADDRESS_SANITIZER`、`DISABLE_XWAYLAND`、`TREELAND_INSTALL_DEV`）、排查 `TreelandProtocols` 找不到、产物装到 `/usr/local` 与 unit 混装、`-Werror` 编译失败时使用。"
 ---
 
 # 构建与安装
@@ -48,7 +48,7 @@ cmake --preset default -DCMAKE_BUILD_TYPE=Debug
 | 选项 | 默认 | 说明 |
 |------|------|------|
 | `WITH_SUBMODULE_WAYLIB` | `ON` | `ON` 用仓库内的 `waylib/` 源码；`OFF` 用系统已安装的 waylib |
-| `BUILD_TREELAND_PROTOCOL_TESTS` | `ON` | `tests/protocols/` 整棵树的开关 |
+| `BUILD_TESTING` | `ON` | 整个 `tests/` 树的开关（CMake/CTest 标准选项）；`OFF` 时不配置任何测试（包括仓内 waylib 的测试）。`debian/rules` 不传这个选项，默认打包会编译并运行全部测试；只有 `DEB_BUILD_OPTIONS` 含 `nocheck` 时 debhelper 才传 `-DBUILD_TESTING=OFF` |
 | `BUILD_TREELAND_DEBUG` | `ON` | `treeland-debug` 客户端（定义在 `tools/treeland-debug/CMakeLists.txt`） |
 | `ADDRESS_SANITIZER` | `OFF` | 加 `-fsanitize=address`；报告去向由 `ASAN_OPTIONS` 决定，本地直跑在 stderr，通过 `treeland.service` 启动才写到 `/tmp/treeland-asan*` |
 | `BUILD_TREELAND_EXAMPLES` | `OFF` | 示例客户端 |
