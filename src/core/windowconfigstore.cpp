@@ -5,6 +5,7 @@
 
 #include "dconfig/dconfigmanager.h"
 #include "appconfig.hpp"
+#include "appuserconfig.hpp"
 #include "treelandconfig.hpp"
 #include "common/treelandlogging.h"
 
@@ -16,15 +17,6 @@ WindowConfigStore::WindowConfigStore(uint uid, QObject *parent)
 {
 }
 
-AppConfig *WindowConfigStore::configForApp(const QString &appId) const
-{
-    if (appId.isEmpty()) {
-        return nullptr;
-    }
-
-    return DConfigManager::instance()->appConfig(m_uid, appId);
-}
-
 void WindowConfigStore::saveLastSize(const QString &appId, const QSize &size)
 {
     if (appId.isEmpty() || !size.isValid()) {
@@ -33,7 +25,7 @@ void WindowConfigStore::saveLastSize(const QString &appId, const QSize &size)
         return;
     }
 
-    auto *config = configForApp(appId);
+    auto *config = DConfigManager::instance()->appUserConfig(m_uid, appId);
     if (!config) {
         qCWarning(lcTlCore) << "WindowConfigStore: saveLastSize no config for" << appId;
         return;
@@ -54,79 +46,80 @@ void WindowConfigStore::withSplashConfigFor(const QString &appId,
 {
     Q_ASSERT_X(callback, Q_FUNC_INFO, "callback must be provided");
     Q_ASSERT_X(skipCallback, Q_FUNC_INFO, "skipCallback must be provided");
-    qCDebug(lcTlCore) << "WindowConfigStore: withSplashConfigFor requested for" << appId;
-    auto *config = configForApp(appId);
-    if (!config) {
+
+    if (appId.isEmpty()) {
         skipCallback();
         return;
     }
-#if APPCONFIG_DCONFIG_FILE_VERSION_MINOR > 0
-    if (config->isInitializeSucceeded()) {
-#else
-    if (config->isInitializeSucceed()) {
-#endif
+
+    auto *config = DConfigManager::instance()->appConfig(appId);
+    auto *ctx = context ? context : const_cast<WindowConfigStore *>(this);
+    const QPointer<WindowConfigStore> store(const_cast<WindowConfigStore *>(this));
+    const auto applyConfig = [store, config, appId, ctx, callback, skipCallback] {
+        if (!store)
+            return;
+        if (config->isInitializeFailed()) {
+            qCWarning(lcTlConfig) << "AppConfig initialization failed for app" << appId
+                                  << "- using in-memory values for prelaunch splash";
+        }
         if (!config->enablePrelaunchSplash()) {
             skipCallback();
             return;
         }
-        qCDebug(lcTlCore) << "WindowConfigStore: configInitializeSucceeded for" << appId
-                              << config->lastWindowWidth() << config->lastWindowHeight();
+        store->withSplashUserConfigFor(appId, ctx, callback);
+    };
+    if (configurationReady(config)) {
+        applyConfig();
+        return;
+    }
+
+    const QPointer<QObject> waitContext(new QObject(ctx));
+    const auto applyAndDisconnect = [config, waitContext, applyConfig] {
+        applyConfig();
+        if (waitContext) {
+            QObject::disconnect(config, nullptr, waitContext.data(), nullptr);
+            waitContext->deleteLater();
+        }
+    };
+    connect(config, &AppConfig::configInitializeSucceed, waitContext.data(),
+            applyAndDisconnect, Qt::SingleShotConnection);
+    connect(config, &AppConfig::configInitializeFailed, waitContext.data(),
+            applyAndDisconnect, Qt::SingleShotConnection);
+}
+
+void WindowConfigStore::withSplashUserConfigFor(
+    const QString &appId, QObject *context,
+    std::function<void(const QSize &, const QString &, const QString &, qlonglong)> callback) const
+{
+    auto *config = DConfigManager::instance()->appUserConfig(m_uid, appId);
+    const auto applyConfig = [config, appId, uid = m_uid, callback] {
+        if (config->isInitializeFailed()) {
+            qCWarning(lcTlConfig) << "AppUserConfig initialization failed for app" << appId
+                                  << "and UID" << uid
+                                  << "- using in-memory values for prelaunch splash";
+        }
         const QSize size(static_cast<int>(config->lastWindowWidth()),
                          static_cast<int>(config->lastWindowHeight()));
-        const QSize validatedSize = size.isValid() ? size : QSize();
-        callback(validatedSize,
-                 config->splashDarkPalette(),
-                 config->splashLightPalette(),
-                 config->splashThemeType());
+        callback(size.isValid() ? size : QSize(), config->splashDarkPalette(),
+                 config->splashLightPalette(), config->splashThemeType());
+    };
+    if (configurationReady(config)) {
+        applyConfig();
         return;
     }
 
-    if (config->isInitializeFailed()) {
-        qCWarning(lcTlCore) << "WindowConfigStore: configInitializeFailed for" << appId;
-        skipCallback();
-        return;
-    }
-
-    auto *ctx = context ? context : const_cast<WindowConfigStore *>(this);
-    const QPointer<AppConfig> configGuard(config);
-    connect(
-        config,
-        &AppConfig::configInitializeSucceed,
-        ctx,
-        [appId, callback, skipCallback, configGuard](DTK_CORE_NAMESPACE::DConfig *) {
-            if (!configGuard) {
-                qCWarning(lcTlCore)
-                    << "WindowConfigStore: configInitializeSucceed but config deleted for" << appId;
-                skipCallback();
-                return;
-            }
-
-            if (!configGuard->enablePrelaunchSplash()) {
-                skipCallback();
-                return;
-            }
-
-            qCDebug(lcTlCore) << "WindowConfigStore: configInitializeSucceed for" << appId
-                                  << configGuard->lastWindowWidth()
-                                  << configGuard->lastWindowHeight();
-            const QSize size(static_cast<int>(configGuard->lastWindowWidth()),
-                             static_cast<int>(configGuard->lastWindowHeight()));
-            const QSize validatedSize = size.isValid() ? size : QSize();
-            callback(validatedSize,
-                     configGuard->splashDarkPalette(),
-                     configGuard->splashLightPalette(),
-                     configGuard->splashThemeType());
-        },
-        Qt::SingleShotConnection);
-    connect(
-        config,
-        &AppConfig::configInitializeFailed,
-        ctx,
-        [skipCallback]() {
-            qCCritical(lcTlCore) << "WindowConfigStore: configInitializeFailed callback";
-            skipCallback();
-        },
-        Qt::SingleShotConnection);
+    const QPointer<QObject> waitContext(new QObject(context));
+    const auto applyAndDisconnect = [config, waitContext, applyConfig] {
+        applyConfig();
+        if (waitContext) {
+            QObject::disconnect(config, nullptr, waitContext.data(), nullptr);
+            waitContext->deleteLater();
+        }
+    };
+    connect(config, &AppUserConfig::configInitializeSucceed, waitContext.data(),
+            applyAndDisconnect, Qt::SingleShotConnection);
+    connect(config, &AppUserConfig::configInitializeFailed, waitContext.data(),
+            applyAndDisconnect, Qt::SingleShotConnection);
 }
 
 void WindowConfigStore::recordSplashMismatch(const QString &appId)
@@ -142,8 +135,8 @@ void WindowConfigStore::recordSplashMismatch(const QString &appId)
         return;
     }
 
-    auto *config = configForApp(appId);
-    if (!config || !config->isInitializeSucceeded()) {
+    auto *config = DConfigManager::instance()->appConfig(appId);
+    if (!configurationReady(config)) {
         qCWarning(lcTlCore) << "WindowConfigStore: recordSplashMismatch skipped, config "
                                "unavailable or not initialized for"
                             << appId;
@@ -168,8 +161,8 @@ void WindowConfigStore::resetSplashMismatchCount(const QString &appId)
         return;
     }
 
-    auto *config = configForApp(appId);
-    if (!config || !config->isInitializeSucceeded()) {
+    auto *config = DConfigManager::instance()->appConfig(appId);
+    if (!configurationReady(config)) {
         qCWarning(lcTlCore) << "WindowConfigStore: resetSplashMismatchCount skipped, config "
                                "unavailable or not initialized for"
                             << appId;

@@ -8,6 +8,7 @@
 #include "greeter/usermodel.h"
 
 #include "appconfig.hpp"
+#include "appuserconfig.hpp"
 #include "outputconfig.hpp"
 #include "seatuserconfig.hpp"
 #include "treelandconfig.hpp"
@@ -198,20 +199,33 @@ OutputConfig *DConfigManager::outputConfig(const QString &outputName)
     return config;
 }
 
-AppConfig *DConfigManager::appConfig(uint uid, const QString &appId)
+AppUserConfig *DConfigManager::appUserConfig(uint uid, const QString &appId)
 {
     if (appId.isEmpty()) {
         return nullptr;
     }
 
-    auto &configs = m_appConfigs[uid];
+    auto &configs = m_appUserConfigs[uid];
     if (auto *config = configs.value(appId)) {
         return config;
     }
 
-    auto *config = createUserConfig<AppConfig>(
+    auto *config = createUserConfig<AppUserConfig>(
         uid, QStringLiteral("org.deepin.dde.treeland.user.app"), configSubpath(appId), this);
     configs.insert(appId, config);
+    return config;
+}
+
+AppConfig *DConfigManager::appConfig(const QString &appId)
+{
+    if (appId.isEmpty())
+        return nullptr;
+    if (auto *config = m_appConfigs.value(appId))
+        return config;
+
+    auto *config = AppConfig::create(QStringLiteral("org.deepin.dde.treeland"),
+                                     configSubpath(appId), this);
+    m_appConfigs.insert(appId, config);
     return config;
 }
 

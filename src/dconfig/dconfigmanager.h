@@ -11,6 +11,7 @@
 
 class WaylandServer;
 class AppConfig;
+class AppUserConfig;
 class OutputConfig;
 class SeatUserDConfig;
 class TreelandConfig;
@@ -41,7 +42,8 @@ public:
     TreelandUserConfig *userConfig(uint uid);
     SeatUserDConfig *userSeatConfig(uint uid, const QString &seatName);
     OutputConfig *outputConfig(const QString &outputName);
-    AppConfig *appConfig(uint uid, const QString &appId);
+    AppConfig *appConfig(const QString &appId);
+    AppUserConfig *appUserConfig(uint uid, const QString &appId);
 
     // Creates and caches the initial user's configs. Returns true only when both
     // configs have already finished successfully; callers should listen for
@@ -74,7 +76,8 @@ private:
     QHash<TreelandUserConfig *, QString> m_lastEffectLevels;
     QHash<uint, QHash<QString, SeatUserDConfig *>> m_seatUserConfigs;
     QHash<QString, OutputConfig *> m_outputConfigs;
-    QHash<uint, QHash<QString, AppConfig *>> m_appConfigs;
+    QHash<QString, AppConfig *> m_appConfigs;
+    QHash<uint, QHash<QString, AppUserConfig *>> m_appUserConfigs;
     TreelandUserConfig *m_initialUserConfig = nullptr;
 
     WaylandServer *m_server = nullptr;

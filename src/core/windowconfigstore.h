@@ -8,8 +8,6 @@
 
 #include <functional>
 
-class AppConfig;
-
 // Window configuration persistence backed by dconfig
 class WindowConfigStore : public QObject
 {
@@ -32,7 +30,9 @@ public:
     void resetSplashMismatchCount(const QString &appId);
 
 private:
-    AppConfig *configForApp(const QString &appId) const;
+    void withSplashUserConfigFor(
+        const QString &appId, QObject *context,
+        std::function<void(const QSize &, const QString &, const QString &, qlonglong)> callback) const;
 
     const uint m_uid;
 };

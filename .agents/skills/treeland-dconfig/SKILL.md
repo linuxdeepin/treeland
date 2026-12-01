@@ -1,6 +1,6 @@
 ---
 name: treeland-dconfig
-description: "新增、修改、评审与调试 treeland 的 DConfig 配置：描述文件字段、配置作用域与 subpath、生成的配置封装类、异步初始化、override 与序列号演进、运行时 dde-dconfig 检查。在改动 `misc/dconfig/*.json`、`dtk_add_config_to_cpp` 生成的类（`TreelandConfig`、`TreelandUserConfig`、`OutputConfig`、`SeatUserDConfig`、`AppConfig`）、把设置迁入 DConfig、排查配置读不到或不生效时使用。"
+description: "新增、修改、评审与调试 treeland 的 DConfig 配置：描述文件字段、配置作用域与 subpath、生成的配置封装类、异步初始化、override 与序列号演进、运行时 dde-dconfig 检查。在改动 `misc/dconfig/*.json`、`dtk_add_config_to_cpp` 生成的类（`TreelandConfig`、`TreelandUserConfig`、`OutputConfig`、`SeatUserDConfig`、`AppConfig`、`AppUserConfig`）、把设置迁入 DConfig、排查配置读不到或不生效时使用。"
 ---
 
 # Treeland DConfig 配置
@@ -94,7 +94,8 @@ DConfig 描述文件是 JSON 元数据文件。treeland 中它们位于 `misc/dc
 - `org.deepin.dde.treeland.user.json` → 当前用户会话、个性化、工作区、光标、主题、动效与特效预设档位（`effectLevel`：`low` / `medium` / `high`，默认 `high`）、允许激活的档位列表（`effectLevelsEnabled`，默认 `["low", "medium", "high"]`；只有位于该列表中的档位在切换 `effectLevel` 时才能激活，未列出的档位会回滚到上一次生效档位）、各档位预设清单（`effectLevelLow` 默认 `[]`、`effectLevelMedium` 默认 5 项 `effect*`、`effectLevelHigh` 默认全部 32 项）以及 32 个独立的动效与特效布尔开关（5 项窗口/背景特效 `effectWindowCornerRadius` / `effectWindowShadow` / `effectWindowBorder` / `effectWindowTransparency` / `effectBackground` + 27 项 `animation*` 动画开关，默认均为 `true`）；生成 `TreelandUserConfig` / `treelanduserconfig.hpp`；通过 `DesktopEnvironment::config()`（或活动兼容入口 `WaylandServer::config()`）访问，用户切换时从 DConfigManager 缓存中选取。`DConfigManager` 在用户配置初始化完成后监听 `effectLevelChanged`，仅当新 `effectLevel` 位于 `effectLevelsEnabled` 中时，按对应 `effectLevelLow` / `effectLevelMedium` / `effectLevelHigh` 预设清单同步覆写全部 32 个布尔键，覆盖之前的单项调整；若写入未启用档位则回滚 `effectLevel` 且保留原有单项微调；之后用户仍可直接修改任一独立布尔键。内部由 `WaylandServer` 与 `SurfaceWrapper` 监听单个 `valueChanged(key, value)` 信号增量更新 `uint64_t` 位掩码（`src/dconfig/effectlevel.h`）供 C++ $O(1)$ 查询，QML 侧直接绑定 `TreelandUserConfig` 公开布尔属性；`glassEnabled` 与 `lockscreenWallpaperDimEnabled` 暂不纳入档位，继续作为独立布尔键直读 `TreelandUserConfig`。
 - `org.deepin.dde.treeland.output.json` → 按 output 的设置；生成 `OutputConfig` / `outputconfig.hpp`；当前代码使用 `OutputConfig::createByName(...)` 和 `/<outputName>`，保存系统级物理身份、分辨率、刷新率、缩放、位置、旋转、颜色等参数。所有 Session 注入同一个 output 配置对象，不增加用户名 subpath。
 - `org.deepin.dde.treeland.user.seat.json` → 当前用户的输入/seat 设置；生成 `SeatUserDConfig` / `seatuserconfig.hpp`；每个 Session 持有独立 InputManager，固定读取所属用户名的 seat 配置；活动 manager 才连接硬件应用路径。`keyboardNumLock` 也位于该用户 seat 配置；旧全局键保留兼容，但新输入管理路径不再读写它。
-- `org.deepin.dde.treeland.user.app.json` → 按应用的设置；生成 `AppConfig` / `appconfig.hpp`；Session 持有组装层创建的 `WindowConfigStore`，后者在构造时固定绑定所属 UID，并显式注入 SessionPrelaunch，通过 `acquireManagerV2(uid, ...)` 选择用户 cache，subpath 仅为 `"/" + appId`。
+- `org.deepin.dde.treeland.user.app.json` → 用户的应用窗口尺寸、主题和配色；生成 `AppUserConfig`，由 `appUserConfig(sessionUid, appId)` 访问。
+- `org.deepin.dde.treeland.app.json` → 跨用户共享的 `enablePrelaunchSplash` 和 `prelaunchSplashMismatchCount`；生成 `AppConfig`，由 `appConfig(appId)` 使用默认 DConfig 后端访问。复用旧资源名，保留应用包提供的闪屏 override 路径。
 
 新增描述文件前，先确认上述某个作用域已经合适。确实需要新文件时，按下面“新增描述文件”一节执行。
 
@@ -104,7 +105,7 @@ DConfig 描述文件是 JSON 元数据文件。treeland 中它们位于 `misc/dc
 - 用户期望设置跟随其账户跨登录/切换 → 用 `TreelandUserConfig` 或 `SeatUserDConfig`。
 - 系统显示模式（主屏、单屏、复制组）→ 用 `TreelandConfig`；每块物理输出参数 → 用共享 `OutputConfig`。
 - SessionOutput 只隔离窗口、LayerSurface 和专属区域，不能为用户切换恢复一套显示参数。
-- 设置绑定应用 id → 用 `AppConfig`。
+- 设置绑定应用 id → 共享项用 `AppConfig`，用户项用 `AppUserConfig`。
 - 不要因为全局模式以 `dde` 运行就把用户偏好塞进 `TreelandConfig`。
 
 ## 配置项字段
@@ -178,6 +179,8 @@ treeland 在 `src/CMakeLists.txt` 中用 `dtk_add_config_to_cpp(...)` 生成类�
     }
 ```
 
+同一线程内，反复从缓存取配置的路径先用 `configurationReady()` 检查状态。已就绪就直接执行回调，仍在初始化才用 `Qt::SingleShotConnection` 连接两个信号。`WindowConfigStore` 的闪屏请求为每次等待创建独立的连接上下文，回调返回后断开该配置到此上下文的连接，及时释放回调捕获的资源。
+
 既有代码可能仍保留为兼容旧 DTK 而写的 `#if *_DCONFIG_FILE_VERSION_MINOR > 0` 分支（调用已废弃的 `isInitializeSucceed()`）。不要把该模式复制到新代码。除非任务本身就要改动那段代码，也不要仅为删除它而产生无关改动。
 
 除非周边代码已有明确回退且行为是有意为之，否则不要从未初始化的配置对象读取、写入或发出协议状态。
@@ -239,7 +242,7 @@ Desktop Spec 支持 `subpath` 查找。treeland 中保持既有构造方式：
 - 用户选定前的初始/默认用户配置：使用初始用户名解析的 UID，subpath 为空
 - seat 用户配置：`"/" + seatName`，V2 指定所属 UID（`DConfigManager::userSeatConfig(...)`，由固定 Session 的 `InputManager::seatUserConfig(...)` 进入）
 - 系统 output 配置：`"/" + outputName`，保存硬件 UUID 和显示参数；旧 `/<username>/outputs/<outputName>` 路径不再读取或写入
-- 用户应用配置：`"/" + appId`，V2 指定所属 UID；DConfigManager 的对象缓存键使用 UID，WindowConfigStore 固定保存所属 UID。旧 `dde` UID 下的用户名 subpath 数据不自动迁移
+- 应用配置：两份资源都用 `"/" + appId`。用户资源通过 V2 指定所属 Session UID，配置对象按 UID 和 appId 缓存；共享资源使用默认后端，配置对象按 appId 缓存。旧资源和旧 UID 下的运行时值不自动迁移。
 
 QML 与 C++ 的实时监听要注意 `WaylandServer` 上的实际属性：
 
