@@ -14,8 +14,6 @@
 #include "interfaces/multitaskviewinterface.h"
 #include "interfaces/plugininterface.h"
 #include "core/waylandserver.h"
-#include "seatuserconfig.hpp"
-#include "seat/seatmanager.h"
 #include "session/session.h"
 #include "treelanduserconfig.hpp"
 #include "utils/cmdline.h"
@@ -97,7 +95,7 @@ public:
 #else
         const uint initialUid = static_cast<uint>(getuid());
 #endif
-        auto initializeTreeland = [this, q, onInitialized = std::move(onInitialized)] {
+        auto initializeTreeland = [this, q, initialUid, onInitialized = std::move(onInitialized)] {
             server = qmlEngine->singletonInstance<WaylandServer *>("Treeland", "WaylandServer");
             connect(server, &WaylandServer::requestQuit, q, &Treeland::quit, Qt::QueuedConnection);
 
@@ -105,7 +103,7 @@ public:
             if (qEnvironmentVariableIsEmpty("WLR_XWAYLAND"))
                 qputenv("WLR_XWAYLAND", QByteArray(LIBEXEC_DIR) + "/treeland-xwayland");
 #endif
-            server->init(q);
+            server->init(q, initialUid);
 
 #ifndef DISABLE_DDM
             connect(userModelForTranslations(),
@@ -118,39 +116,20 @@ public:
         };
 
         auto *configManager = DConfigManager::instance();
-        if (configManager->initializeUserConfigs(initialUid)) {
-            qCInfo(lcTlConfig) << "Initial user DConfig is ready for UID" << initialUid;
-            initializeTreeland();
-            return;
-        }
+        auto *userConfig = configManager->userConfig(initialUid);
 
         qCInfo(lcTlConfig) << "Waiting for initial user DConfig initialization for UID"
                            << initialUid;
 
-        auto *userConfig = configManager->initialUserConfig();
-        auto *seatConfig = configManager->userSeatConfig(initialUid, QStringLiteral(DEFAULT_SEAT_NAME));
-        auto initialized = std::make_shared<bool>(false);
-        auto initializeWhenReady = [initializeTreeland,
-                                    userConfig,
-                                    seatConfig,
-                                    initialized,
-                                    initialUid] {
-            if (*initialized) {
+        auto initializeWhenReady = [initializeTreeland, userConfig, initialUid] {
+            if (!configurationReady(userConfig)) {
                 return;
             }
 
-            const bool userSucceeded = userConfig && userConfig->isInitializeSucceeded();
-            const bool seatSucceeded = seatConfig && seatConfig->isInitializeSucceeded();
-            const bool userFinished = !userConfig || configurationReady(userConfig);
-            const bool seatFinished = !seatConfig || configurationReady(seatConfig);
-            if (!userFinished || !seatFinished) {
-                return;
-            }
-
-            *initialized = true;
-            if (!userSucceeded || !seatSucceeded) {
+            if (userConfig->isInitializeFailed()) {
                 qCWarning(lcTlConfig)
-                    << "Initial user DConfig initialization failed; Treeland will continue with generated defaults.";
+                    << "Initial user DConfig initialization failed for UID" << initialUid
+                    << "Continuing with generated defaults.";
             } else {
                 qCInfo(lcTlConfig) << "Initial user DConfig initialization completed for UID"
                                    << initialUid;
@@ -158,30 +137,16 @@ public:
             initializeTreeland();
         };
 
-        if (userConfig) {
-            connect(userConfig,
-                    &TreelandUserConfig::configInitializeSucceed,
-                    this,
-                    initializeWhenReady,
-                    Qt::SingleShotConnection);
-            connect(userConfig,
-                    &TreelandUserConfig::configInitializeFailed,
-                    this,
-                    initializeWhenReady,
-                    Qt::SingleShotConnection);
-        }
-        if (seatConfig) {
-            connect(seatConfig,
-                    &SeatUserDConfig::configInitializeSucceed,
-                    this,
-                    initializeWhenReady,
-                    Qt::SingleShotConnection);
-            connect(seatConfig,
-                    &SeatUserDConfig::configInitializeFailed,
-                    this,
-                    initializeWhenReady,
-                    Qt::SingleShotConnection);
-        }
+        connect(userConfig,
+                &TreelandUserConfig::configInitializeSucceed,
+                this,
+                initializeWhenReady,
+                Qt::SingleShotConnection);
+        connect(userConfig,
+                &TreelandUserConfig::configInitializeFailed,
+                this,
+                initializeWhenReady,
+                Qt::SingleShotConnection);
         initializeWhenReady();
     }
 

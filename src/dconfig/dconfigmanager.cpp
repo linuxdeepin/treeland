@@ -229,28 +229,7 @@ AppConfig *DConfigManager::appConfig(const QString &appId)
     return config;
 }
 
-bool DConfigManager::initializeUserConfigs(uint uid)
-{
-    m_initialUserConfig = userConfig(uid);
-    if (!m_initialUserConfig || !m_initialUserConfig->isInitializeSucceeded())
-        return false;
-
-    const auto seats = WaylandServer::instance()->seatManager()->seats();
-    for (WSeat *seat : seats) {
-        const auto *seatConfig = userSeatConfig(uid, seat->name());
-        if (!seatConfig || !seatConfig->isInitializeSucceeded())
-            return false;
-    }
-
-    return true;
-}
-
-TreelandUserConfig *DConfigManager::initialUserConfig() const
-{
-    return m_initialUserConfig;
-}
-
-void DConfigManager::initializeActiveUserConfig(WaylandServer *server)
+void DConfigManager::startWatchingActiveUserConfig(WaylandServer *server)
 {
     m_server = server;
     m_currentUserChangedConnection = connect(m_server->userModel(), &UserModel::currentUserNameChanged,
@@ -258,7 +237,7 @@ void DConfigManager::initializeActiveUserConfig(WaylandServer *server)
     updateCurrentUser();
 }
 
-void DConfigManager::stopActiveUserConfig()
+void DConfigManager::stopWatchingActiveUserConfig()
 {
     QObject::disconnect(m_currentUserChangedConnection);
     if (m_pendingUserConfig) {

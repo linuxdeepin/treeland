@@ -237,7 +237,7 @@ public:
     Workspace *workspace() const;
     WXdgOutputManager *xwaylandOutputManager() const;
 
-    void init(Treeland::Treeland *treeland);
+    void init(Treeland::Treeland *treeland, uint initialUid);
 
     RootSurfaceContainer *rootSurfaceContainer() const;
     WServer *server() const;

@@ -45,16 +45,10 @@ public:
     AppConfig *appConfig(const QString &appId);
     AppUserConfig *appUserConfig(uint uid, const QString &appId);
 
-    // Creates and caches the initial user's configs. Returns true only when both
-    // configs have already finished successfully; callers should listen for
-    // their initialization signals when this returns false.
-    bool initializeUserConfigs(uint uid);
-    TreelandUserConfig *initialUserConfig() const;
-
     // Observes active-user changes; the desktop remains responsible for applying
     // the ready configuration to input, wallpaper, cursor and workspace services.
-    void initializeActiveUserConfig(WaylandServer *server);
-    void stopActiveUserConfig();
+    void startWatchingActiveUserConfig(WaylandServer *server);
+    void stopWatchingActiveUserConfig();
 
 Q_SIGNALS:
     void configReady(const QString &username, TreelandUserConfig *config, SeatUserDConfig *seatConfig);
@@ -78,7 +72,6 @@ private:
     QHash<QString, OutputConfig *> m_outputConfigs;
     QHash<QString, AppConfig *> m_appConfigs;
     QHash<uint, QHash<QString, AppUserConfig *>> m_appUserConfigs;
-    TreelandUserConfig *m_initialUserConfig = nullptr;
 
     WaylandServer *m_server = nullptr;
     QMetaObject::Connection m_currentUserChangedConnection;

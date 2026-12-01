@@ -43,9 +43,9 @@ treeland 有两种运行模式，DConfig 归属必须同时考虑两者：
 - 全局配置：与当前登录用户无关的进程/合成器策略。通过 `WaylandServer::globalConfig()` 与 `TreelandConfig` 访问。
 - 用户配置：跟随当前选中/登录用户的设置。通过 `WaylandServer::config()` 与 `TreelandUserConfig` 访问；`DConfigManager` 在 `UserModel::currentUserNameChanged` 触发时解析缓存对象；`WaylandServer` 替换当前配置指针并发出 `configChanged()`。
 
-`DConfigManager` 持有生成的配置对象。在 `WaylandServer::WaylandServer` 中，桌面侧观察 `DConfigManager::initialUserConfig()` 与 `DConfigManager::globalConfig()`。
+`DConfigManager` 持有生成的配置对象。启动流程等待初始用户的主配置初始化结束，再将 `initialUid` 传给 `WaylandServer::init()`，后者通过 `userConfig(initialUid)` 获取缓存配置。各 seat 的用户配置由 Session 的输入管理器在激活时按实际 seat 名称加载。共享配置通过 `globalConfig()` 获取，不另存初始用户配置指针。
 
-`DConfigManager` 解析用户与 seat 配置对象，并等待两者都初始化完成；用户切换后丢弃过期的完成通知。`initializeActiveUserConfig()` 观察用户变化；`stopActiveUserConfig()` 在桌面销毁时解绑桌面侧监听。其 `configReady` 信号驱动 `WaylandServer::applyCurrentUserConfig`，后者在当前指针变化时发出 `configChanged()`，更新个性化用户 id，并同步光标、输入、壁纸与工作区设置。`WaylandServer::config()` 与 `WaylandServer::globalConfig()` 直接暴露这些配置对象。DesktopEnvironment 所属的 Workspace、WallpaperManager、InputManager 和 SessionOutputManager 使用构造时注入的固定配置或配置 provider；`WaylandServer::config()` 仅作当前桌面的兼容入口，而不是后台用户对象的配置来源。用户级设置不使用 `m_globalConfig`；配置对象由 `DConfigManager` 复用，不由 `WaylandServer` 自己重建。
+`DConfigManager` 解析用户与 seat 配置对象，并等待两者都初始化完成；用户切换后丢弃过期的完成通知。`startWatchingActiveUserConfig()` 观察用户变化；`stopWatchingActiveUserConfig()` 在桌面销毁时解绑桌面侧监听。其 `configReady` 信号驱动 `WaylandServer::applyCurrentUserConfig`，后者在当前指针变化时发出 `configChanged()`，更新个性化用户 id，并同步光标、输入、壁纸与工作区设置。`WaylandServer::config()` 与 `WaylandServer::globalConfig()` 直接暴露这些配置对象。DesktopEnvironment 所属的 Workspace、WallpaperManager、InputManager 和 SessionOutputManager 使用构造时注入的固定配置或配置 provider；`WaylandServer::config()` 仅作当前桌面的兼容入口，而不是后台用户对象的配置来源。用户级设置不使用 `m_globalConfig`；配置对象由 `DConfigManager` 复用，不由 `WaylandServer` 自己重建。
 
 ## 指定 UID 的 D-Bus 后端
 
