@@ -247,10 +247,14 @@ xcb_atom_t WXWayland::atom(XcbAtom type) const
 
 xcb_atom_t WXWayland::atom(const QByteArray &name) const
 {
-    auto cookie = xcb_intern_atom(xcbConnection(), 0, name.size(), name.constData());
+    auto *connection = xcbConnection();
+    if (!connection || xcb_connection_has_error(connection))
+        return XCB_ATOM_NONE;
+
+    auto cookie = xcb_intern_atom(connection, 0, name.size(), name.constData());
     xcb_generic_error_t *error;
     xcb_intern_atom_reply_t *reply =
-        xcb_intern_atom_reply(xcbConnection(), cookie, &error);
+        xcb_intern_atom_reply(connection, cookie, &error);
     xcb_atom_t a = XCB_ATOM_NONE;
     if (reply && !error)
         a = reply->atom;
@@ -276,7 +280,10 @@ WXWayland::XcbAtom WXWayland::atomType(xcb_atom_t atom) const
 QVarLengthArray<xcb_atom_t> WXWayland::supportedAtoms() const
 {
     auto xcb_conn = xcbConnection();
-    auto root = xcbScreen()->root;
+    auto *screen = xcbScreen();
+    if (!xcb_conn || !screen)
+        return {};
+    auto root = screen->root;
 
     auto cookie = xcb_get_property(xcb_conn, 0, root, atom(_NET_SUPPORTED), XCB_ATOM_ATOM, 0, 4096);
     auto reply = xcb_get_property_reply(xcb_conn, cookie, nullptr);
@@ -297,7 +304,10 @@ QVarLengthArray<xcb_atom_t> WXWayland::supportedAtoms() const
 void WXWayland::setSupportedAtoms(const QVarLengthArray<xcb_atom_t> &atoms)
 {
     auto xcb_conn = xcbConnection();
-    auto root = xcbScreen()->root;
+    auto *screen = xcbScreen();
+    if (!xcb_conn || !screen)
+        return;
+    auto root = screen->root;
 
     xcb_change_property(xcb_conn, XCB_PROP_MODE_REPLACE, root, atom(_NET_SUPPORTED),
                         XCB_ATOM_ATOM, 32, atoms.size(), atoms.constData());
@@ -307,7 +317,10 @@ void WXWayland::setSupportedAtoms(const QVarLengthArray<xcb_atom_t> &atoms)
 void WXWayland::setAtomSupported(xcb_atom_t atom, bool supported)
 {
     auto xcb_conn = xcbConnection();
-    auto root = xcbScreen()->root;
+    auto *screen = xcbScreen();
+    if (!xcb_conn || !screen)
+        return;
+    auto root = screen->root;
 
     if (supported) {
         xcb_change_property(xcb_conn, XCB_PROP_MODE_APPEND, root,
@@ -441,12 +454,17 @@ WSeat *WXWayland::seat() const
 
 xcb_connection_t *WXWayland::xcbConnection() const
 {
+    if (!handle())
+        return nullptr;
     return wlr_xwayland_get_xwm_connection(handle());
 }
 
 xcb_screen_t *WXWayland::xcbScreen() const
 {
     W_DC(WXWayland);
+    auto *connection = xcbConnection();
+    if (!connection || xcb_connection_has_error(connection))
+        return nullptr;
     return d->screen;
 }
 
@@ -594,7 +612,7 @@ QByteArray WXWayland::windowProperty(xcb_window_t window,
                                      xcb_atom_t type) const
 {
     auto *connection = xcbConnection();
-    if (!connection || atom == XCB_ATOM_NONE)
+    if (!connection || xcb_connection_has_error(connection) || atom == XCB_ATOM_NONE)
         return {};
 
     QByteArray data;
@@ -631,7 +649,7 @@ void WXWayland::readAsyncProperties(
     W_D(WXWayland);
 
     xcb_connection_t *conn = xcbConnection();
-    if (!conn || requests.isEmpty()) {
+    if (!conn || xcb_connection_has_error(conn) || requests.isEmpty()) {
         callback(windowId, QMap<xcb_atom_t, QByteArray>{});
         return;
     }
