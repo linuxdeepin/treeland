@@ -15,6 +15,15 @@ include(GNUInstallDirs)
 # Macros
 include(FeatureSummary)
 
+# Defines the BUILD_TESTING option (ON by default) and enables CTest only when it
+# is ON, so an explicit -DBUILD_TESTING=OFF builds nothing under tests/.
+include(CTest)
+# waylib is vendored and has its own BUILD_TESTS switch; keep it in sync so
+# BUILD_TESTING=OFF also stops its tests from building.
+if (NOT BUILD_TESTING)
+    set(BUILD_TESTS OFF)
+endif()
+
 include(cmake/DefineTarget.cmake)
 
 option(WITH_SUBMODULE_WAYLIB "Use the waylib from git submodule" ON)
@@ -28,8 +37,6 @@ add_feature_info(ASanSupport ADDRESS_SANITIZER "https://github.com/google/saniti
 
 option(BUILD_TREELAND_EXAMPLES "Build clients demo to test treeland" OFF)
 add_feature_info(DemoClents BUILD_TEST_CLIENTS "clients demo for testing")
-
-option(BUILD_TREELAND_PROTOCOL_TESTS "Build Treeland Wayland protocol tests" ON)
 
 option(USE_BUILD_TREE_WALLPAPER_FACTORY
        "Use the wallpaper factory executable from the build tree"
@@ -224,12 +231,12 @@ add_compile_definitions("TREELAND_COMPONENTS_TRANSLATION_DIR=\"${TREELAND_FULL_C
 
 set(PROJECT_RESOURCES_DIR "${CMAKE_SOURCE_DIR}/misc")
 
-enable_testing(true)
-
 add_subdirectory(src)
 add_subdirectory(tools)
 add_subdirectory(misc)
-add_subdirectory(tests)
+if (BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
 add_subdirectory(wallpaper-factory)
 
 if (BUILD_TREELAND_EXAMPLES)

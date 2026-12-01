@@ -39,7 +39,7 @@ ctest --preset ci
 
 - 日常开发优先用 `ci` preset：它对齐 CI 的 `-Wall -Wextra -Werror` 编译选项，能在本地提前发现会导致 CI 失败的告警。`CMakePresets.json` 里其他 preset：`default`、`clang`、`ci-clang`。
 - `WITH_SUBMODULE_WAYLIB=ON|OFF` 选择使用子模块 waylib 还是系统 waylib，默认偏好 `ON`。
-- 协议测试在 `BUILD_TREELAND_PROTOCOL_TESTS=ON`（默认值）时构建，用 `ctest --test-dir build -L protocols` 运行。`TREELAND_ENABLE_GPU_PROTOCOL_TESTS`（DMA-BUF 渲染器）默认 `OFF`；需要 `/dev/uinput` 或 `dde-seatd` 的用例始终会构建，运行时自动 skip。
+- 协议测试在 `BUILD_TESTING=ON`（默认值）时构建，用 `ctest --test-dir build -L protocols` 运行。`BUILD_TESTING=OFF` 时 `tests/` 整棵树都不配置；`debian/rules` 不传这个选项，所以默认打包会编译并（`dh_auto_test`）运行全部测试，只有 `DEB_BUILD_OPTIONS` 含 `nocheck` 时 debhelper 才传 `-DBUILD_TESTING=OFF` 跳过。`TREELAND_ENABLE_GPU_PROTOCOL_TESTS`（DMA-BUF 渲染器）默认 `OFF`；需要 `/dev/uinput` 或 `dde-seatd` 的用例始终会构建，运行时自动 skip。
 
 Debug 构建（`-DCMAKE_BUILD_TYPE=Debug`）、安装到 `/usr`、全部配置选项与常见问题见 `.agents/skills/treeland-build/SKILL.md`。
 
