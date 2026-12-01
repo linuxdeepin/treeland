@@ -100,8 +100,15 @@ dtk_add_config_to_cpp(
 )
 
 dtk_add_config_to_cpp(
-    APP_CONFIG
+    APP_USER_CONFIG
     "${PROJECT_SOURCE_DIR}/misc/dconfig/org.deepin.dde.treeland.user.app.json"
+    OUTPUT_FILE_NAME "appuserconfig.hpp"
+    CLASS_NAME "AppUserConfig"
+)
+
+dtk_add_config_to_cpp(
+    APP_CONFIG
+    "${PROJECT_SOURCE_DIR}/misc/dconfig/org.deepin.dde.treeland.app.json"
     OUTPUT_FILE_NAME "appconfig.hpp"
     CLASS_NAME "AppConfig"
 )
@@ -134,6 +141,7 @@ qt_add_qml_module(libtreeland
         ${TREELAND_USER_CONFIG}
         ${OUTPUT_CONFIG}
         ${APP_CONFIG}
+        ${APP_USER_CONFIG}
         ${SEAT_USER_CONFIG}
         capture/capturemanager.cpp
         capture/capturemanager.h
