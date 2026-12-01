@@ -319,8 +319,9 @@ SurfaceFilterProxyModel *Workspace::currentFilter()
     m_currentFilter->invalidate();
     m_currentFilter->sort(0);
 
-    auto *activeSurface = wmodel->latestActiveSurface();
-    m_currentFilter->setActiveIndex(wmodel->activeHistoryIndex(activeSurface));
+    // The switcher indexes its list, not the activation history: the output and app-id
+    // filters remove rows, so the history index would highlight the wrong window.
+    m_currentFilter->setActiveIndex(m_currentFilter->indexOf(wmodel->latestActiveSurface()));
 
     return m_currentFilter;
 }
