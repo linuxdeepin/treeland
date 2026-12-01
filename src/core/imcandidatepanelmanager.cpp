@@ -137,9 +137,6 @@ void IMCandidatePanelManager::applyIMCandidatePanel(SurfaceWrapper *wrapper)
     wrapper->setPositionAutomatic(false);
     wrapper->setXwaylandPositionFromSurface(false);
 
-    if (wrapper->surfaceItem())
-        wrapper->surfaceItem()->setFocusPolicy(Qt::NoFocus);
-
     wrapper->setAcceptKeyboardFocus(false);
 
     if (!wrapper->noDecoration())

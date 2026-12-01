@@ -45,8 +45,6 @@ void FocusController::activateSurface(SurfaceWrapper *wrapper,
         && wrapper->session()->workspace() != m_server->workspace()
         && wrapper->workspaceId() != -1)
         return;
-    if (wrapper && wrapper->isIMCandidatePanel())
-        return;
 
     if (wrapper && !wrapper->acceptKeyboardFocus()) {
         if (raise) {
