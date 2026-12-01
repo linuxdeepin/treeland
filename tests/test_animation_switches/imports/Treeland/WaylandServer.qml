@@ -5,8 +5,5 @@ pragma Singleton
 import QtQuick
 
 QtObject {
-    readonly property QtObject config: QtObject {
-        readonly property color activeColor: "blue"
-    }
-    property QtObject animationConfig
+    property QtObject config
 }

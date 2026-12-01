@@ -13,9 +13,12 @@ TestCase {
     width: 800
     height: 600
     Component {
-        id: animationConfigComponent
+        id: userConfigComponent
         QtObject {
-            property bool edgeTilePreview: true
+            readonly property color activeColor: "blue"
+            property string effectLevel: "high"
+            property bool animationEdgeTilePreview: true
+            onEffectLevelChanged: animationEdgeTilePreview = (effectLevel === "high")
         }
     }
     Component {
@@ -26,7 +29,7 @@ TestCase {
 
     function init() {
         failOnWarning(/.*/)
-        WaylandServer.animationConfig = createTemporaryObject(animationConfigComponent, testCase)
+        WaylandServer.config = createTemporaryObject(userConfigComponent, testCase)
         preview = previewComponent.createObject(testCase)
         verify(preview !== null)
         preview.sourceGeometry = Qt.rect(0, 0, 100, 100)
@@ -39,11 +42,11 @@ TestCase {
             preview = null
             wait(0)
         }
-        WaylandServer.animationConfig = null
+        WaylandServer.config = null
     }
 
     function disable() {
-        WaylandServer.animationConfig.edgeTilePreview = false
+        WaylandServer.config.animationEdgeTilePreview = false
     }
 
     function verifyDestination() {
@@ -70,8 +73,8 @@ TestCase {
     function test_configurationReplacement() {
         preview.visible = true
         tryCompare(preview, "x", 300, 1000)
-        WaylandServer.animationConfig = createTemporaryObject(
-            animationConfigComponent, testCase, {edgeTilePreview: false})
+        WaylandServer.config = createTemporaryObject(
+            userConfigComponent, testCase, {animationEdgeTilePreview: false})
         tryCompare(preview, "animationAllowed", false)
         preview.targetGeometry = Qt.rect(400, 300, 500, 400)
         compare(preview.x, 400)
@@ -85,7 +88,33 @@ TestCase {
         preview.visible = true
         verifyDestination()
         preview.visible = false
-        WaylandServer.animationConfig.edgeTilePreview = true
+        WaylandServer.config.animationEdgeTilePreview = true
+        tryCompare(preview, "animationAllowed", true)
+        preview.visible = true
+        verify(preview.x < 300)
+        tryCompare(preview, "x", 300, 1000)
+        verifyDestination()
+    }
+
+    function test_effectLevelSwitchAndIndividualToggle() {
+        WaylandServer.config.effectLevel = "medium"
+        tryCompare(preview, "animationAllowed", false)
+        preview.visible = true
+        verifyDestination()
+        preview.visible = false
+        WaylandServer.config.animationEdgeTilePreview = true
+        tryCompare(preview, "animationAllowed", true)
+        preview.visible = true
+        verify(preview.x < 300)
+        tryCompare(preview, "x", 300, 1000)
+        verifyDestination()
+        preview.visible = false
+        WaylandServer.config.effectLevel = "low"
+        tryCompare(preview, "animationAllowed", false)
+        compare(WaylandServer.config.animationEdgeTilePreview, false)
+        WaylandServer.config.effectLevel = "medium"
+        tryCompare(preview, "animationAllowed", false)
+        WaylandServer.config.effectLevel = "high"
         tryCompare(preview, "animationAllowed", true)
         preview.visible = true
         verify(preview.x < 300)

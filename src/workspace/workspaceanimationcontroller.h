@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QObject>
+#include <QPointer>
 #include <QPropertyAnimation>
 #include <QQmlEngine>
 #include <QSequentialAnimationGroup>
@@ -89,6 +90,7 @@ private:
     uint m_initialIndex = 0;
     uint m_destinationIndex = 0;
     Direction m_currentDirection = Left;
+    QPointer<TreelandUserConfig> m_config;
     QSequentialAnimationGroup *m_slideAnimation;
     QSequentialAnimationGroup *m_bounceAnimation;
     QPropertyAnimation *m_posAnimation;

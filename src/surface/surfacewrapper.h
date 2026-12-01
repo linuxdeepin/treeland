@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 #pragma once
 
+#include "dconfig/effectlevel.h"
 #include "framegeometry.h"
 
 #include <wlr_fwd.h>
@@ -603,8 +604,7 @@ private:
     void startShowDesktopAnimation(bool show);
     Q_SLOT void onShowDesktopAnimationFinished();
 
-    // Per-effect animation switches. Each animated effect reads its own
-    // AnimationConfig key so products can combine them freely.
+    bool isEffectEnabled(EffectLevel::Feature feature) const;
     bool windowAnimationEnabled(uint direction) const;
     bool geometryAnimationEnabled(State state) const;
     void updateHasActiveCapability(ActiveControlState state, bool value);

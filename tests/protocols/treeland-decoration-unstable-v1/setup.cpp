@@ -8,7 +8,7 @@
 #include "core/waylandserver.h"
 #include "surface/surfacewrapper.h"
 
-#include "animationconfig.hpp"
+#include "treelanduserconfig.hpp"
 
 #include <wbackend.h>
 
@@ -20,10 +20,10 @@ void protocol_test_setup(WaylandServer *server)
 {
     Q_ASSERT(find_server_interface<DecorationManagerInterfaceV1>(server));
     // Apply state geometry immediately: these cases assert configure sizes, not animation.
-    if (auto *animation = server->animationConfig()) {
-        animation->setMaximize(false);
-        animation->setFullscreen(false);
-        animation->setRestoreWindow(false);
+    if (auto *userConfig = server->config()) {
+        userConfig->setAnimationMaximize(false);
+        userConfig->setAnimationFullscreen(false);
+        userConfig->setAnimationRestoreWindow(false);
     }
     add_headless_output(server->backend(), false);
     QObject::connect(server->shellHandler(), &ShellHandler::surfaceWrapperAdded, server,
