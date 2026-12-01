@@ -179,6 +179,18 @@ Output::Output(WOutput *output, QObject *parent)
     // deleteLater() while the backend tears the native output down. The primary
     // point is ~Output(), so this covers only the window before that.
     connect(output, &WOutput::beforeDestroy, this, &Output::invalidate, Qt::DirectConnection);
+    // Backend-driven mode changes (hotplug renegotiation, external tools)
+    // bypass the request paths that call applyPendingGeometry explicitly.
+    // Resync the QML item/viewport from the committed state so consumers
+    // sizing from the viewport (e.g. the damage highlight) don't keep the
+    // pre-change size. The rotation animation owns the viewport rotation,
+    // so leave it alone here.
+    connect(output, &WOutput::modeChanged, this, [this] {
+        if (!m_item)
+            return;
+        applyPendingGeometry(false);
+    });
+
 }
 
 void Output::setOutputItem(WOutputItem *item)
