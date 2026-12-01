@@ -30,6 +30,24 @@ struct dde_shell_surface_v2_state {
     int duplicate_errors;
 };
 
+// Placement of the mapped toplevel wrapped by the shell surface, in the same
+// coordinate space as the output's valid area (origin-anchored in tests).
+struct dde_shell_placement_v2_state {
+    int wrapper_found;
+    int placed_x;
+    int placed_y;
+    int placed_w;
+    int placed_h;
+    /* Height the compositor reserves above the client area for the titlebar. */
+    int titlebar_h;
+    int valid_x;
+    int valid_y;
+    int valid_w;
+    int valid_h;
+};
+
+void dde_shell_v2_query_placement(void *data);
+
 struct test_result {
     const char *name;
     int         failed;

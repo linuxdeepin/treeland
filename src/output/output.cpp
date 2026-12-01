@@ -30,6 +30,7 @@
 #include <wsurfaceitem.h>
 #include <wxdgpopupsurface.h>
 #include <wxdgpopupsurfaceitem.h>
+#include <wxwaylandsurface.h>
 
 #include <QQmlEngine>
 
@@ -37,8 +38,6 @@
 #include <cmath>
 #include <optional>
 
-#define SAME_APP_OFFSET_FACTOR 1.0
-#define DIFF_APP_OFFSET_FACTOR 2.0
 #define POPUP_EDGE_MARGIN 10
 
 QString Output::getOutputId(wlr_output *output)
@@ -295,12 +294,47 @@ void Output::placeUnderCursor(SurfaceWrapper *surface)
     moveSurfaceWithTitlebarClamp(surface, normalGeo.topLeft());
 }
 
+qreal Output::reservedTitlebarHeight(SurfaceWrapper *surface) const
+{
+    const QRectF titlebar = surface->titlebarGeometry();
+    if (titlebar.isValid())
+        return titlebar.height();
+    // An X11 override-redirect window (menu, tooltip) is never decorated, while
+    // every other window may get its titlebar only after it was placed.
+    bool reserve = true;
+#ifndef DISABLE_XWAYLAND
+    if (auto *x11 = qobject_cast<WXWaylandSurface *>(surface->shellSurface()))
+        reserve = !x11->isBypassManager();
+#endif
+    return reserve ? WaylandServer::instance()->config()->windowTitlebarHeight() : 0.0;
+}
+
 void Output::placeClientRequstPos(SurfaceWrapper *surface, QPoint clientRequstPos)
 {
-    QRectF normalGeo = surface->normalGeometry();
-    normalGeo.moveLeft(clientRequstPos.x());
-    normalGeo.moveTop(clientRequstPos.y());
-    moveSurfaceWithTitlebarClamp(surface, normalGeo.topLeft());
+    const auto validGeo = validGeometryForSurface(surface);
+    const QRectF titlebar = surface->titlebarGeometry();
+    // The request positions the client area, while the compositor draws the
+    // titlebar above it and may create it only after the request arrived. Reserve
+    // its height so the whole window, titlebar included, ends up inside.
+    const qreal titlebarHeight = reservedTitlebarHeight(surface);
+    // Clamp the size per dimension first: the requested position can only be
+    // constrained once the window is known to fit. resize() is asynchronous for
+    // Wayland and Xwayland clients, so keep using the clamped size here instead
+    // of reading normalGeometry() back.
+    const QSizeF requestedSize =
+            surface->normalGeometry().size() - QSizeF(0, titlebar.isValid() ? titlebarHeight : 0);
+    const QSizeF availableSize(validGeo.width(), qMax(validGeo.height() - titlebarHeight, 0.0));
+    const QSizeF clampedSize = requestedSize.boundedTo(availableSize);
+    if (clampedSize != requestedSize)
+        surface->resize(clampedSize);
+    const QSizeF windowSize(clampedSize.width(), clampedSize.height() + titlebarHeight);
+    const QPointF windowPos = QPointF(clientRequstPos) - QPointF(0, titlebarHeight);
+    // A fixed position that leaves part of the window off-screen (only the
+    // titlebar visible is not enough) is moved back into the valid area.
+    const QPointF topLeft = constrainToValidArea(windowPos, windowSize, validGeo);
+    // The whole window is inside validGeo now, so the titlebar clamp below can
+    // only keep it in place, even though it still reads normalGeometry().
+    moveSurfaceWithTitlebarClamp(surface, topLeft);
 }
 
 void Output::placeCentered(SurfaceWrapper *surface)
@@ -311,90 +345,6 @@ void Output::placeCentered(SurfaceWrapper *surface)
     normalGeo.moveTop(qMax(normalGeo.top(), validGeo.top()));
     normalGeo.moveLeft(qMax(normalGeo.left(), validGeo.left()));
     moveSurfaceWithTitlebarClamp(surface, normalGeo.topLeft());
-}
-
-void Output::placeSmartCascaded(SurfaceWrapper *surface)
-{
-    auto *workspace = surface->desktop() ? surface->desktop()->workspace()
-                                         : WaylandServer::instance()->workspace();
-    auto wpModel = workspace->modelFromId(surface->workspaceId());
-    Q_ASSERT(wpModel);
-    /*
-     The execution of Output::placeSmartCascaded and the surface obtaining focus occur almost
-     simultaneously after the window is mapped for the first time; the order is not currently
-     guaranteed.
-    */
-    auto latestActiveSurface = wpModel->latestActiveSurface();
-    if (latestActiveSurface == surface)
-        latestActiveSurface = wpModel->activePenultimateWindow();
-
-    if (!latestActiveSurface) {
-        placeCentered(surface);
-        return;
-    }
-
-    const auto validGeo = validGeometryForSurface(surface);
-    QRectF normalGeo = surface->normalGeometry();
-    QRectF latestActiveSurfaceGeo = latestActiveSurface->normalGeometry();
-
-    qreal factor =
-        (latestActiveSurface->appId() != surface->appId())
-        ? DIFF_APP_OFFSET_FACTOR
-        : SAME_APP_OFFSET_FACTOR;
-    const QRectF titleBarGeometry = latestActiveSurface->titlebarGeometry();
-    qreal offset = (titleBarGeometry.isNull() ? WaylandServer::instance()->config()->windowTitlebarHeight()
-                                              : titleBarGeometry.height())
-        * factor;
-
-    QPointF newPos;
-    if (m_nextPlaceDirection == PlaceDirection::BottomRight) {
-        newPos = calculateBottomRightPosition(latestActiveSurfaceGeo,
-                                              normalGeo,
-                                              validGeo,
-                                              QSizeF(offset, offset));
-    } else {
-        newPos = calculateTopLeftPosition(latestActiveSurfaceGeo,
-                                          normalGeo,
-                                          validGeo,
-                                          QSizeF(offset, offset));
-    }
-
-    newPos = constrainToValidArea(newPos, normalGeo.size(), validGeo);
-    moveSurfaceWithTitlebarClamp(surface, newPos);
-}
-
-QPointF Output::calculateBottomRightPosition(const QRectF &activeGeo,
-                                             const QRectF &normalGeo,
-                                             const QRectF &validGeo,
-                                             const QSizeF &offset)
-{
-    QPointF bottomRight(activeGeo.left() + offset.width(), activeGeo.top() + offset.height());
-
-    if (bottomRight.x() + normalGeo.width() <= validGeo.right()
-        && bottomRight.y() + normalGeo.height() <= validGeo.bottom()) {
-        return bottomRight;
-    }
-
-    m_nextPlaceDirection = PlaceDirection::TopLeft;
-    return QPointF(qMax(validGeo.left(), activeGeo.right() - normalGeo.width() - offset.width()),
-                   qMax(validGeo.top(), activeGeo.bottom() - normalGeo.height() - offset.height()));
-}
-
-QPointF Output::calculateTopLeftPosition(const QRectF &activeGeo,
-                                         const QRectF &normalGeo,
-                                         const QRectF &validGeo,
-                                         const QSizeF &offset)
-{
-    QPointF topLeft(activeGeo.right() - normalGeo.width() - offset.width(),
-                    activeGeo.bottom() - normalGeo.height() - offset.height());
-
-    if (topLeft.x() >= validGeo.left() && topLeft.y() >= validGeo.top()) {
-        return topLeft;
-    }
-
-    m_nextPlaceDirection = PlaceDirection::BottomRight;
-    return QPointF(qMin(validGeo.right() - normalGeo.width(), activeGeo.left() + offset.width()),
-                   qMin(validGeo.bottom() - normalGeo.height(), activeGeo.top() + offset.height()));
 }
 
 QPointF Output::constrainToValidArea(const QPointF &pos,
@@ -794,15 +744,19 @@ void Output::arrangeNonLayerSurface(SurfaceWrapper *surface, ArrangeReason reaso
                 // Clamp each dimension on its own: a surface that only overflows
                 // vertically (e.g. a half-screen tiled terminal whose height still
                 // asks for the full output) must keep its requested width.
-                const QSizeF clampedSize = normalGeo.size().boundedTo(outputValidGeometry.size());
+                // normalGeometry() does not contain the titlebar yet, so shrink the
+                // available height by the space reserved for it.
+                const qreal reserved = surface->titlebarGeometry().isValid()
+                        ? 0.0
+                        : reservedTitlebarHeight(surface);
+                const QSizeF availableSize(outputValidGeometry.width(),
+                                           qMax(outputValidGeometry.height() - reserved, 0.0));
+                const QSizeF clampedSize = normalGeo.size().boundedTo(availableSize);
                 if (clampedSize != normalGeo.size())
                     surface->resize(clampedSize);
-                if (surface->type() == SurfaceWrapper::Type::XdgToplevel
-                    || surface->type() == SurfaceWrapper::Type::SplashScreen) {
-                    placeSmartCascaded(surface);
-                } else {
-                    placeCentered(surface);
-                }
+                // A window that does not ask for a position is centered on the
+                // output, whatever its type.
+                placeCentered(surface);
             }
         }
     } else if (reason == ArrangeReason::OutputGeometryChanged) {
@@ -838,8 +792,11 @@ void Output::arrangeNonLayerSurface(SurfaceWrapper *surface, ArrangeReason reaso
     } else {
         // (0,0) is a valid fixed position, so presence of a position request
         // is tracked explicitly, not via QPoint::isNull().
-        if (const auto pos = surface->clientRequstPos()) {
+        if (const auto pos = surface->clientRequstPos(); pos && !normalGeo.isEmpty()) {
             placeClientRequstPos(surface, *pos);
+            // The request decides the initial placement only: a later arrange
+            // must not drag the window back to it (e.g. on resize).
+            surface->clearClientRequstPos();
         } else if (surface->autoPlaceCursorOffset().has_value()
                    && reason == ArrangeReason::InitialPlacement) {
             // Cursor placement is compositor-driven and only affects the

@@ -546,8 +546,18 @@ void SurfaceWrapper::setup()
                 &WXWaylandSurfaceItem::implicitPositionChanged,
                 this,
                 [this, xwaylandSurfaceItem]() {
-                    if (m_xwaylandPositionFromSurface)
-                        moveNormalGeometryInOutput(xwaylandSurfaceItem->implicitPosition());
+                    if (!m_xwaylandPositionFromSurface)
+                        return;
+                    // X11 applications often restore their geometry right after
+                    // the surface is set up and ask for that position again.
+                    // Such a request has to pass the same clamp as the initial
+                    // one, otherwise the window can end up outside the usable
+                    // area of the output.
+                    auto *output = ownsOutput();
+                    if (!output)
+                        return;
+                    output->placeClientRequstPos(this,
+                                                 xwaylandSurfaceItem->implicitPosition().toPoint());
                 });
 
         connect(xwaylandSurface,
@@ -580,8 +590,10 @@ void SurfaceWrapper::setup()
         auto requestPos = xwaylandSurface->requestConfigureGeometry().topLeft();
         if (!requestPos.isNull()) {
             // NOTE: need a better check whether set positionAutomatic, WindowTypes?
-            m_positionAutomatic = false;
-            moveNormalGeometryInOutput(xwaylandSurfaceItem->implicitPosition());
+            // Record the request instead of placing the surface here: a direct
+            // placement bypasses Output::arrangeNonLayerSurface, so an oversized
+            // or partly off-screen request was never clamped.
+            setClientRequstPos(xwaylandSurfaceItem->implicitPosition().toPoint());
         }
 
         auto updateX11SkipFlags = [this]() {
@@ -3573,6 +3585,11 @@ void SurfaceWrapper::setClientRequstPos(QPoint pos)
     m_autoPlaceCursorOffset.reset();
     // An explicit position request (including 0,0) always pins the surface.
     setPositionAutomatic(false);
+}
+
+void SurfaceWrapper::clearClientRequstPos()
+{
+    m_clientRequstPos.reset();
 }
 
 QPointF SurfaceWrapper::alignToPixelGrid(const QPointF &pos) const

@@ -400,6 +400,9 @@ public:
 
     std::optional<QPoint> clientRequstPos() const;
     void setClientRequstPos(QPoint pos);
+    // Drops a stored request once it decided the initial placement, so later
+    // arranges (a resize, a panel change) do not move the window back to it.
+    void clearClientRequstPos();
 
     bool blur() const;
     // Personalization-driven blur (deprecated treeland-personalization-manager-v1 path).

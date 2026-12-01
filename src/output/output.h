@@ -54,12 +54,6 @@ public:
         Mirror
     };
 
-    enum class PlaceDirection
-    {
-        TopLeft,
-        BottomRight,
-    };
-
     enum class ArrangeReason
     {
         InitialPlacement,
@@ -182,16 +176,10 @@ private:
     std::pair<WOutputViewport *, QQuickItem *> getOutputItemProperty();
     void placeUnderCursor(SurfaceWrapper *surface);
     void placeClientRequstPos(SurfaceWrapper *surface, QPoint clientRequstPos);
+    // Height reserved above the client area: the titlebar if it exists already,
+    // else the height it will take once the compositor creates it.
+    qreal reservedTitlebarHeight(SurfaceWrapper *surface) const;
     void placeCentered(SurfaceWrapper *surface);
-    void placeSmartCascaded(SurfaceWrapper *surface);
-    QPointF calculateBottomRightPosition(const QRectF &activeGeo,
-                                         const QRectF &normalGeo,
-                                         const QRectF &validGeo,
-                                         const QSizeF &offset);
-    QPointF calculateTopLeftPosition(const QRectF &activeGeo,
-                                     const QRectF &normalGeo,
-                                     const QRectF &validGeo,
-                                     const QSizeF &offset);
     QPointF constrainToValidArea(const QPointF &pos,
                                  const QSizeF &windowSize,
                                  const QRectF &validGeo);
@@ -220,7 +208,6 @@ private:
     QMargins m_exclusiveZone;
 
     QList<WOutputLayer *> m_hardwareLayersOfSourceOutput;
-    PlaceDirection m_nextPlaceDirection = PlaceDirection::BottomRight;
 
     QMap<SurfaceWrapper*, QPair<QPointF, QRectF>> m_positionCache;
     QHash<SurfaceWrapper*, QPointF> m_initialWindowPositionRatio;
