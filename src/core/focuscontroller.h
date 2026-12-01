@@ -34,6 +34,9 @@ public:
                               WSeat *seat);
     void requestKeyboardFocus(SurfaceWrapper *wrapper, Qt::FocusReason reason,
                               WSeat *seat);
+#ifndef DISABLE_XWAYLAND
+    void acceptXWaylandFocusIn(SurfaceWrapper *wrapper, WSeat *seat = nullptr);
+#endif
     SurfaceWrapper *keyboardFocusSurface() const;
     SurfaceWrapper *activatedSurface() const;
     void setActivatedSurface(SurfaceWrapper *wrapper, WSeat *seat, bool raise = true);

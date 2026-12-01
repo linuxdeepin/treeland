@@ -384,6 +384,9 @@ public:
     bool hasActiveCapability() const;
     bool hasFocusCapability() const;
     bool hasCapability(WToplevelSurface::Capability cap) const;
+#ifndef DISABLE_XWAYLAND
+    void setXwaylandBypassFocusGranted(bool granted);
+#endif
 
     bool skipSwitcher() const;
     bool skipDockPreView() const;
@@ -521,6 +524,7 @@ Q_SIGNALS:
     void attentionChanged();
     void surfaceItemCreated(); // Emitted once after surfaceItem is constructed
     void hasFocusCapabilityChanged();
+    void mappedChanged(bool mapped);
     void prelaunchSplashChanged();
     void typeChanged();
     void renderingEnabledChanged();
@@ -595,6 +599,7 @@ private:
     void updateStackingLayer();
 #ifndef DISABLE_XWAYLAND
     void updateXWaylandStackingState();
+    void updateXWaylandFocusCapabilities();
 #endif
     void updateSizeCapabilities();
     void setModal(bool modal);
@@ -611,6 +616,7 @@ private:
     void updateFocusControlState(FocusControlState state, bool value);
     void updateActivateCapability();
     void updateFocusCapability();
+    bool shellHasFocusCapability() const;
     void completeSplashTransition(const QSizeF &targetImplicitSize, bool hideDecoration = false);
 
     // wayland set by treeland-dde-shell, x11 set by bypassManager/windowTypes
@@ -721,6 +727,9 @@ private:
     uint m_maximizable : 1;
     uint m_modal : 1;
     uint m_pendingActivation : 1 = 0; // activation requested before the surface mapped
+#ifndef DISABLE_XWAYLAND
+    uint m_xwaylandBypassFocusGranted : 1 = 0;
+#endif
     uint m_windowTransitionPending : 1 = 0;
 
     SurfaceRole m_surfaceRole = SurfaceRole::Normal;

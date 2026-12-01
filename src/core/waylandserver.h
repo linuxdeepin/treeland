@@ -347,6 +347,9 @@ public:
 
     RootSurfaceContainer *rootContainer() const { return m_rootSurfaceContainer; }
     WBackend *backend() const;
+#ifndef DISABLE_XWAYLAND
+    void acceptXWaylandFocusIn(SurfaceWrapper *wrapper, WSeat *seat = nullptr);
+#endif
 public Q_SLOTS:
     void initializeWallpaper();
     void activateSurface(SurfaceWrapper *wrapper,
