@@ -11,12 +11,15 @@
 #include "core/rootsurfacecontainer.h"
 #include "interfaces/multitaskviewinterface.h"
 #include "core/waylandserver.h"
+#include "output/output.h"
 #include "shortcutcontroller.h"
 #include "shortcutmanager.h"
 #include "treelandconfig.hpp"
+#include "treelanduserconfig.hpp"
 #include "workspace/workspace.h"
 #include "workspaceanimationcontroller.h"
 #include "woutputrenderwindow.h"
+#include <wcursor.h>
 
 #include <optional>
 
@@ -152,6 +155,7 @@ void ShortcutRunner::stop()
                this, &ShortcutRunner::onModifierReleased);
     resetQuickSwitch();
     m_slideEnable = false;
+    m_taskSwitchOutput = nullptr;
 }
 
 void ShortcutRunner::onActionTrigger(ShortcutAction action, const QString &name, bool isGesture, ShortcutController::KeyFlags keyFlags)
@@ -343,10 +347,7 @@ void ShortcutRunner::stepTaskSwitcher(bool isSameApp, bool isPrev)
         m_switcher->close();
 
     if (!m_switcher->taskSwitcher()) {
-        auto *output = m_runtime->rootSurfaceContainer()->cursorOutput();
-        if (!output)
-            output = m_runtime->rootSurfaceContainer()->primaryOutput();
-        m_switcher->ensureTaskSwitcher(output);
+        ensureTaskSwitcher();
         m_runtime->restoreFromShowDesktop();
     }
 
@@ -361,8 +362,12 @@ void ShortcutRunner::performQuickSwitch()
     if (m_switcher->taskSwitcher())
         m_switcher->close();
 
+    // Only the windows of the screen that triggered the switch take part in it.
+    const bool onlyCurrentOutput = m_workspace->config()->taskSwitchOnlyCurrentOutput();
+    Output *output = onlyCurrentOutput ? taskSwitchOutput() : nullptr;
+
     if (auto *current = m_workspace->current()) {
-        if (auto *next = current->findNextActivedSurface())
+        if (auto *next = current->findNextActivedSurface(output))
             m_runtime->forceActivateSurface(next, Qt::TabFocusReason);
     }
 }
@@ -372,6 +377,11 @@ void ShortcutRunner::taskswitchAction(ShortcutAction action, bool isRepeat)
     const auto mode = m_runtime->currentMode();
     if (mode != WaylandServer::CurrentMode::Normal && mode != WaylandServer::CurrentMode::WindowSwitch)
         return;
+
+    // A new switch cycle picks its screen once; the repeats, the quick-switch timeout and
+    // the same-application switching keep acting on it when the pointer moves meanwhile.
+    if (mode == WaylandServer::CurrentMode::Normal && !m_quickSwitchPending)
+        m_taskSwitchOutput = nullptr;
 
     if (mode == WaylandServer::CurrentMode::Normal && !m_quickSwitchPending) {
         if (isRepeat)
@@ -408,6 +418,37 @@ void ShortcutRunner::onQuickSwitchTimeout()
 
     resetQuickSwitch();
     stepTaskSwitcher(false, false);
+}
+
+Output *ShortcutRunner::defaultSwitchOutput() const
+{
+    auto *root = m_runtime->rootSurfaceContainer();
+    if (auto *output = root->cursorOutput())
+        return output;
+    return root->primaryOutput();
+}
+
+Output *ShortcutRunner::taskSwitchOutput()
+{
+    if (!m_taskSwitchOutput) {
+        auto *root = m_runtime->rootSurfaceContainer();
+        // The screen of the cursor of the seat whose device triggered the switch.
+        if (auto *seat = m_inputFilter->currentEventSeat()) {
+            if (auto *cursor = seat->cursor())
+                m_taskSwitchOutput = root->outputAt(cursor->position());
+        }
+        if (!m_taskSwitchOutput)
+            m_taskSwitchOutput = defaultSwitchOutput();
+    }
+    return m_taskSwitchOutput;
+}
+
+void ShortcutRunner::ensureTaskSwitcher()
+{
+    const bool onlyCurrentOutput = m_workspace->config()->taskSwitchOnlyCurrentOutput();
+    auto *output = onlyCurrentOutput ? taskSwitchOutput() : defaultSwitchOutput();
+    m_workspace->currentFilter()->setFilterOutput(onlyCurrentOutput ? output : nullptr);
+    m_switcher->ensureTaskSwitcher(output);
 }
 
 void ShortcutRunner::onModifierReleased(QKeyEvent *event)

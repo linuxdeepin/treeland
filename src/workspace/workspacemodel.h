@@ -7,6 +7,7 @@
 
 #include <forward_list>
 
+class Output;
 class SurfaceWrapper;
 class Workspace;
 Q_MOC_INCLUDE("workspace/workspace.h")
@@ -48,6 +49,9 @@ public:
     Q_INVOKABLE SurfaceWrapper *latestActiveSurface() const;
     Q_INVOKABLE SurfaceWrapper *activePenultimateWindow() const;
     Q_INVOKABLE SurfaceWrapper *findNextActivedSurface() const;
+    // Next surface in the activation history after the current one that is owned by
+    // `output`; nullptr when there is none.
+    SurfaceWrapper *findNextActivedSurface(Output *output) const;
     void pushActivedSurface(SurfaceWrapper *surface);
     void removeActivedSurface(SurfaceWrapper *surface);
     void clearActivedSurface();

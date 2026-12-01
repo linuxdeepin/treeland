@@ -31,6 +31,7 @@ Item {
     readonly property int rightpreferredMargin: 20
     readonly property int mouseExitInterval: 400
     readonly property real radius: enableRadius ? 18 : 0
+    readonly property bool onlyCurrentOutput: root.desktop.config.taskSwitchOnlyCurrentOutput
 
     x: output.outputItem.x + output.validRect.x
     y: output.outputItem.y + output.validRect.y
@@ -89,9 +90,10 @@ Item {
         target: root.workspace.current
 
         onSurfaceAdded: function(surface) {
-            if (root.visible && currentContext.visible) {
+            // In the scoped mode the model hides the windows mapped on the switching screen
+            // itself, so nothing is left transparent outside it.
+            if (root.visible && currentContext.visible && !root.onlyCurrentOutput)
                 surface.opacity = 0.0
-            }
         }
     }
 
@@ -607,7 +609,18 @@ Item {
             return false
         }
 
-        root.workspace.current.opaque = !visible
+        // Only the switching screen is cleared; hiding the whole workspace would also
+        // blank the windows on the other screens.
+        if (visible) {
+            if (root.onlyCurrentOutput)
+                root.model.setSurfacesHidden(true)
+            else
+                root.workspace.current.opaque = false
+        } else {
+            // Restore both ways: the setting may have changed while the switcher was open.
+            root.workspace.current.opaque = true
+            root.model.setSurfacesHidden(false)
+        }
         root.visible = visible
 
         return switchView.currentItem && switchView.visible

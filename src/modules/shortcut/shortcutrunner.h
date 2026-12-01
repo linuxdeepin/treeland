@@ -4,10 +4,12 @@
 #pragma once
 
 #include <QObject>
+#include <QPointer>
 #include <QTimer>
 #include <qcoreevent.h>
 #include "shortcutcontroller.h"
 
+class Output;
 class Workspace;
 class SessionSwitcher;
 class SessionMultitaskView;
@@ -41,6 +43,9 @@ private:
     void resetQuickSwitch();
     void stepTaskSwitcher(bool isSameApp, bool isPrev);
     void performQuickSwitch();
+    void ensureTaskSwitcher();
+    Output *defaultSwitchOutput() const;
+    Output *taskSwitchOutput();
 
     // dynamic bounce check: true when cb pushes beyond workspace boundary
     inline bool isWorkspaceBounce(qreal cb, int currentIndex, int wsCount) const
@@ -64,4 +69,6 @@ private:
     ShortcutAction m_currentAction;
     bool m_quickSwitchPending = false;
     quint32 m_taskAltCount = 0;
+    // Screen the running switch acts on, fixed when the switch starts.
+    QPointer<Output> m_taskSwitchOutput;
 };

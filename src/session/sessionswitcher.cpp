@@ -57,6 +57,11 @@ void SessionSwitcher::close()
     m_taskSwitcher->setVisible(false);
     m_taskSwitcher->deleteLater();
     m_taskSwitcher = nullptr;
+    // The switch is over: restore what it hid and drop its output scope so the next
+    // consumer sees every window.
+    auto *filter = m_workspace->currentFilter();
+    filter->setSurfacesHidden(false);
+    filter->setFilterOutput(nullptr);
     auto *server = m_runtime;
     if (server->currentMode() == WaylandServer::CurrentMode::WindowSwitch)
         server->setCurrentMode(WaylandServer::CurrentMode::Normal);

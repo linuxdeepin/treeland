@@ -112,10 +112,22 @@ SurfaceWrapper *WorkspaceModel::activePenultimateWindow() const
 
 SurfaceWrapper *WorkspaceModel::findNextActivedSurface() const
 {
-    auto it = m_activedSurfaceHistory.begin();
-    if (it == m_activedSurfaceHistory.end() || ++it == m_activedSurfaceHistory.end())
+    return findNextActivedSurface(nullptr);
+}
+
+SurfaceWrapper *WorkspaceModel::findNextActivedSurface(Output *output) const
+{
+    if (m_activedSurfaceHistory.empty())
         return nullptr;
-    return *it;
+
+    for (auto it = std::next(m_activedSurfaceHistory.begin());
+         it != m_activedSurfaceHistory.end();
+         ++it) {
+        if (!output || (*it)->ownsOutput() == output)
+            return *it;
+    }
+
+    return nullptr;
 }
 
 void WorkspaceModel::pushActivedSurface(SurfaceWrapper *surface)

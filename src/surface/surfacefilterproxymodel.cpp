@@ -3,11 +3,23 @@
 
 #include "surfacefilterproxymodel.h"
 #include "workspace/workspacemodel.h"
+#include "output/output.h"
 #include "surface/surfacewrapper.h"
+
+#include <utility>
 
 SurfaceFilterProxyModel::SurfaceFilterProxyModel(QObject *parent)
     : QSortFilterProxyModel(parent)
 {
+    // A window mapped while the switcher is open must not cover it; the filter already
+    // restricts the rows to the switching output.
+    connect(this, &QAbstractItemModel::rowsInserted, this, [this](const QModelIndex &, int first, int last) {
+        if (!m_surfacesHidden)
+            return;
+
+        for (int row = first; row <= last; ++row)
+            hideSurface(surfaceAt(row));
+    });
 }
 
 void SurfaceFilterProxyModel::setFilterAppId(const QString &appid)
@@ -37,6 +49,55 @@ QVariantList SurfaceFilterProxyModel::surfaceSnapshot() const
     return surfaces;
 }
 
+void SurfaceFilterProxyModel::setFilterOutput(Output *output)
+{
+    if (m_filterOutput == output)
+        return;
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+    beginFilterChange();
+    m_filterOutput = output;
+    endFilterChange();
+#else
+    m_filterOutput = output;
+    invalidateFilter();
+#endif
+}
+
+void SurfaceFilterProxyModel::setSurfacesHidden(bool hidden)
+{
+    m_surfacesHidden = hidden;
+
+    if (hidden) {
+        for (int row = 0; row < rowCount(); ++row)
+            hideSurface(surfaceAt(row));
+        return;
+    }
+
+    // The filter may have changed since the surfaces were hidden (same-application
+    // switching narrows it), so restore the remembered set instead of the current rows.
+    for (const auto &surface : std::as_const(m_hiddenSurfaces)) {
+        if (surface)
+            surface->setOpacity(1.0);
+    }
+    m_hiddenSurfaces.clear();
+}
+
+SurfaceWrapper *SurfaceFilterProxyModel::surfaceAt(int row) const
+{
+    return data(index(row, 0)).value<SurfaceWrapper *>();
+}
+
+void SurfaceFilterProxyModel::hideSurface(SurfaceWrapper *surface)
+{
+    if (!surface)
+        return;
+
+    surface->setOpacity(0.0);
+    if (!m_hiddenSurfaces.contains(surface))
+        m_hiddenSurfaces.append(surface);
+}
+
 int SurfaceFilterProxyModel::activeIndex()
 {
     return m_activeIndex;
@@ -57,6 +118,10 @@ bool SurfaceFilterProxyModel::filterAcceptsRow(int source_row,
     SurfaceWrapper *surface = sourceModel()->data(index).value<SurfaceWrapper *>();
 
     if (!surface || surface->skipSwitcher()) {
+        return false;
+    }
+
+    if (m_filterOutput && surface->ownsOutput() != m_filterOutput) {
         return false;
     }
 
