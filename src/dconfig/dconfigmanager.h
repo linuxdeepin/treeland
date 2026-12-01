@@ -67,6 +67,8 @@ private:
     void onPendingUserConfigInitialized();
     void onGlobalConfigInitializeSucceed(DTK_CORE_NAMESPACE::DConfig *config);
     void onGlobalConfigInitializeFailed();
+    void onUserConfigInitialized();
+    void onUserEffectLevelChanged();
 
     static DConfigManager *s_instance;
 
@@ -74,6 +76,7 @@ private:
     QHash<uint, AnimationConfig *> m_animationConfigs;
     AnimationConfig *m_initialAnimationConfig = nullptr;
     QHash<uint, TreelandUserConfig *> m_userConfigs;
+    QHash<TreelandUserConfig *, QString> m_lastEffectLevels;
     QHash<uint, QHash<QString, SeatUserDConfig *>> m_seatUserConfigs;
     QHash<QString, OutputConfig *> m_outputConfigs;
     QHash<uint, QHash<QString, AppConfig *>> m_appConfigs;

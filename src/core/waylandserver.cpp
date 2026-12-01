@@ -256,6 +256,76 @@ void WaylandServer::setAnimationConfig(AnimationConfig *config)
     Q_EMIT animationConfigChanged();
 }
 
+EffectMask WaylandServer::effectMask(const TreelandUserConfig *config)
+{
+    if (!config)
+        return kHighEffectMask;
+
+    const auto it = m_effectMasks.constFind(config);
+    if (it != m_effectMasks.constEnd())
+        return it.value();
+
+    const EffectMask mask = effectMaskForConfig(config);
+    m_effectMasks.insert(config, mask);
+
+    connect(config,
+            &TreelandUserConfig::valueChanged,
+            this,
+            &WaylandServer::onEffectConfigValueChanged);
+    connect(config,
+            &TreelandUserConfig::configInitializeSucceed,
+            this,
+            &WaylandServer::onEffectConfigInitialized);
+    connect(config,
+            &QObject::destroyed,
+            this,
+            &WaylandServer::onEffectConfigDestroyed);
+    return mask;
+}
+
+bool WaylandServer::isEffectEnabled(const TreelandUserConfig *config, EffectLevel::Feature feature)
+{
+    return isEffectBitEnabled(effectMask(config), feature);
+}
+
+void WaylandServer::refreshEffectMask(const TreelandUserConfig *config)
+{
+    if (!config)
+        return;
+
+    const EffectMask next = effectMaskForConfig(config);
+    const auto it = m_effectMasks.find(config);
+    if (it != m_effectMasks.end() && it.value() == next)
+        return;
+
+    m_effectMasks.insert(config, next);
+}
+
+void WaylandServer::onEffectConfigValueChanged(const QString &key, const QVariant &value)
+{
+    const auto *config = qobject_cast<const TreelandUserConfig *>(sender());
+    if (!config)
+        return;
+    const auto it = m_effectMasks.find(config);
+    if (it == m_effectMasks.end())
+        return;
+    bool changed = false;
+    const EffectMask next = updateEffectMaskForKey(it.value(), key, value, &changed);
+    if (!changed)
+        return;
+    it.value() = next;
+}
+
+void WaylandServer::onEffectConfigInitialized()
+{
+    refreshEffectMask(qobject_cast<const TreelandUserConfig *>(sender()));
+}
+
+void WaylandServer::onEffectConfigDestroyed(QObject *obj)
+{
+    m_effectMasks.remove(static_cast<const TreelandUserConfig *>(obj));
+}
+
 TreelandUserConfig *WaylandServer::config()
 {
     return m_config;
