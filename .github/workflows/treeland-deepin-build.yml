@@ -6,7 +6,9 @@ on:
 jobs:
   container:
     runs-on: ubuntu-latest
-    container: linuxdeepin/deepin:crimson
+    container:
+      image: linuxdeepin/deepin:crimson
+      options: --shm-size=256m
     steps:
       - uses: actions/checkout@v4
 
