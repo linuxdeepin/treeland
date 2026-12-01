@@ -21,6 +21,8 @@
 | IM 编辑结果回传应用 | fake IM 设置 delete、commit string、preedit 后 `commit(0)` | fake app 收到正确的 `delete_surrounding_text(1,2)`、`commit_string("committed")`、preedit string/cursor/styling | E |
 | 清空 preedit | fake IM 在不发送 `set_preedit_string` 的情况下 `commit`（fcitx5 清空 preedit 时的行为） | fake app 再次收到 `preedit_string` 且文本为空，残留的组合文本被清除（此前只在非空时转发，导致应用永远保留旧 preedit） | E |
 | 丢焦点时清 preedit | fake IM 被销毁，focused text-input 因此收到 `leave`（与切窗口时走同一条 `sendLeave()` 路径） | fake app 在 `leave` 前再收到一次空的 `preedit_string`（断言同时校验事件先后顺序），组合文本被清除而不是留给客户端自行处理 | E |
+| 输入法重启后只激活一次 | 文本框仍 enabled 且 focused 时销毁 fake IM，再在同一 seat 上重建 fake IM | 新 fake IM 只收到一次 `activate`（`surrounding_text`、`done` 也各 1 次），fake app 收到第二次 `enter`：`resendKeyboardFocus()` 里的 `sendEnter()` 已经通过 `enabled()` 完成激活，`handleNewIMV2()` 不得再补发一次，否则 v2 客户端会看到重复的 activate/surrounding_text/content_type/done 序列 | E |
+| 两个 text input 各激活一次 | 一个 fake app 在同一 surface 上启用两个 text input v2，再重建 fake IM | 新 fake IM 收到 2 次 `activate`（每个 text input 一次）：resend 期间已经发生过激活时不得再补发，否则会变成 3 次 | E |
 | active popup 定位 | fake IM 为 roleless surface 创建 popup | 收到生产 helper 按 text-input cursor rectangle 发出的 `text_input_rectangle(11,12,13,14)` | E |
 | keyboard grab 资源 | `grab_keyboard` 后 roundtrip，再 `release` | 子资源可创建并按 release 生命周期销毁 | P |
 | 每 seat 唯一 input method | 同一 `wl_seat` 再次 `get_input_method` | 第二对象只收到一次 `unavailable`，没有其他 event | P |
@@ -48,6 +50,21 @@ IM 的 delete/commit/preedit 随后经同一生产 helper 回传到第一个 cli
 该 client 断言收到的删除范围、committed 文本与 preedit 属性。keyboard-grab 的 keymap、按键、
 modifier、repeat-info 也由另一 client 的 virtual keyboard 经真实 `WSeat` 转发。因此状态同步、
 编辑回传、popup rectangle 与 grab 输入为 E 级；inactive、重复 IM 与资源销毁仍为 P 级。
+
+### 输入法重启只激活一次
+
+销毁 fake IM 会让生产 `notifyLeave()` 对仍聚焦的 text-input-v2 调用 `sendLeave()`，
+该 text-input 随即 `disabled()`，`WInputMethodHelper` 因此清空 `enabledTextInput`，但
+`WTextInputV2` 自己的 `enabledSurface` 仍然保留。重建 fake IM 时 `resendKeyboardFocus()`
+重新 `sendEnter()`，`WTextInputV2::sendEnter()` 又发出 `enabled()`，`handleTIEnabled()`
+已经完成一次激活；`handleNewIMV2()` 里“输入法上线后补发激活”的逻辑必须只在 resend 期间
+没有发生过激活时才补发，否则会再激活一次。断言 `activate`、`surrounding_text`、`done`
+各为 1，去掉“resend 前后比较激活次数”这一判断后该用例失败（`activate` 变成 2）。
+
+同一个客户端在同一 surface 上启用两个 text input 时，`handleTIEnabled()` 会依次经过两个
+text input 并最终回到 resend 之前那个，所以不能用“`enabledTextInput()` 是否还是原来那个”
+判断 resend 有没有激活过；这里改用 `WInputMethodHelper` 内部的激活计数，该场景断言
+`activate` 为 2（每个 text input 一次），回到指针比较则变成 3。
 
 ## 已知边界 / 下一项结果
 
