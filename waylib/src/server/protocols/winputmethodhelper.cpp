@@ -164,6 +164,9 @@ public:
     const QPointer<WTextInputManagerV3> textInputManagerV3;
     const QPointer<WVirtualKeyboardManagerV1> virtualKeyboardManagerV1;
     WTextInput *enabledTextInput { nullptr };
+    // Bumped by activateTextInput(): lets handleNewIMV2() tell whether
+    // resendKeyboardFocus() already activated a text input by itself.
+    int activationCount { 0 };
     WInputMethodV2 *activeInputMethod { nullptr };
     wlr_input_method_keyboard_grab_v2 *activeKeyboardGrab {nullptr};
 
@@ -353,15 +356,22 @@ void WInputMethodHelper::handleNewIMV2(wlr_input_method_v2 *imv2)
     connect(wimv2, &WInputMethodV2::newKeyboardGrab, this, &WInputMethodHelper::handleNewKGV2);
     connect(wimv2, &WInputMethodV2::newPopupSurface, this, &WInputMethodHelper::handleNewIPSV2);
     // Once input method is online, try to resend enter to textInput
+    const int activationsBeforeResend = d->activationCount;
     resendKeyboardFocus();
-    // For text input v1, when after sendEnter, enabled signal will be emitted
 
     // A text input enabled while no input method was online (the first window
     // at login) never gets another enable, so activate it once it holds focus.
     // After resendKeyboardFocus() a text input with a focused surface is the
     // one that owns the keyboard focus.
-    if (auto *ti = enabledTextInput(); ti && ti->focusedSurface())
-        activateTextInput(ti);
+    // resendKeyboardFocus() can activate text inputs by itself: text input v2
+    // re-emits enabled() from sendEnter(), which handleTIEnabled() already turns
+    // into an activate. Only activate when the resend activated nothing: several
+    // text inputs of one client can pass through handleTIEnabled() and leave the
+    // same one enabled as before, so comparing enabledTextInput() is not enough.
+    if (d->activationCount == activationsBeforeResend) {
+        if (auto *ti = enabledTextInput(); ti && ti->focusedSurface())
+            activateTextInput(ti);
+    }
 }
 
 void WInputMethodHelper::handleNewKGV2(wlr_input_method_keyboard_grab_v2 *kgv2)
@@ -549,8 +559,10 @@ void WInputMethodHelper::handleNewTI(WTextInput *ti)
 
 void WInputMethodHelper::activateTextInput(WTextInput *ti)
 {
+    W_D(WInputMethodHelper);
     auto im = inputMethod();
     Q_ASSERT(im);
+    ++d->activationCount;
     im->sendActivate();
     if (ti->features().testFlag(IME::F_SurroundingText)) {
         im->sendSurroundingText(ti->surroundingText(), ti->surroundingCursor(), ti->surroundingAnchor());

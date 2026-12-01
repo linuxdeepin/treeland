@@ -364,12 +364,15 @@ int protocol_test_run(const char *socket_name)
     struct xdg_toplevel_client toplevel = {0};
     struct input_method_events first_events = {0};
     struct input_method_events second_events = {0};
+    struct input_method_events third_events = {0};
+    struct input_method_events fourth_events = {0};
     struct text_input_events text_events = {0};
     struct popup_events popup_events = {0};
     struct keyboard_grab_events grab_events = {0};
     struct wl_seat *app_seat = NULL;
     struct zwp_text_input_manager_v2 *text_manager = NULL;
     struct zwp_text_input_v2 *text_input = NULL;
+    struct zwp_text_input_v2 *second_text_input = NULL;
     struct zwp_virtual_keyboard_manager_v1 *virtual_keyboard_manager = NULL;
     struct zwp_virtual_keyboard_v1 *virtual_keyboard = NULL;
     struct wl_seat *im_seat = NULL;
@@ -377,6 +380,8 @@ int protocol_test_run(const char *socket_name)
     struct zwp_input_method_manager_v2 *manager = NULL;
     struct zwp_input_method_v2 *first = NULL;
     struct zwp_input_method_v2 *second = NULL;
+    struct zwp_input_method_v2 *third = NULL;
+    struct zwp_input_method_v2 *fourth = NULL;
     struct wl_surface *popup_surface = NULL;
     struct zwp_input_popup_surface_v2 *popup = NULL;
     struct zwp_input_method_keyboard_grab_v2 *grab = NULL;
@@ -549,7 +554,56 @@ int protocol_test_run(const char *socket_name)
         goto failed;
     stage = 10;
 
+    // Regression: the input method comes back while the text input is still
+    // enabled and focused. resendKeyboardFocus() already re-activates a
+    // text-input-v2 through sendEnter() -> enabled(), so the input method must
+    // observe exactly one activate instead of a duplicate one.
+    manager = client_bind(&im_connection, "zwp_input_method_manager_v2",
+                          &zwp_input_method_manager_v2_interface, 1);
+    third = manager ? zwp_input_method_manager_v2_get_input_method(manager, im_seat) : NULL;
+    if (!third)
+        goto failed;
+    zwp_input_method_v2_add_listener(third, &im_listener, &third_events);
+    if (wl_display_roundtrip(im_connection.display) < 0 || wl_display_roundtrip(app.display) < 0
+        || third_events.activate != 1 || third_events.deactivate || third_events.done != 1
+        || third_events.surrounding_text != 1 || third_events.unavailable
+        || text_events.enter != 2 || text_events.leave != 1)
+        goto failed;
+    stage = 11;
+
+    zwp_input_method_v2_destroy(third);
+    zwp_input_method_manager_v2_destroy(manager);
+    manager = NULL;
+    if (wl_display_roundtrip(im_connection.display) < 0 || wl_display_roundtrip(app.display) < 0)
+        goto failed;
+
+    // Regression: one client can enable two text inputs on the same surface. The
+    // resend hands the focus back to both of them, so the input method must see
+    // one activate per text input, not an extra one for the text input that was
+    // left enabled before the resend.
+    second_text_input = zwp_text_input_manager_v2_get_text_input(text_manager, app_seat);
+    if (!second_text_input)
+        goto failed;
+    zwp_text_input_v2_enable(second_text_input, toplevel.surface);
+    if (wl_display_roundtrip(app.display) < 0)
+        goto failed;
+    stage = 12;
+
+    manager = client_bind(&im_connection, "zwp_input_method_manager_v2",
+                          &zwp_input_method_manager_v2_interface, 1);
+    fourth = manager ? zwp_input_method_manager_v2_get_input_method(manager, im_seat) : NULL;
+    if (!fourth)
+        goto failed;
+    zwp_input_method_v2_add_listener(fourth, &im_listener, &fourth_events);
+    if (wl_display_roundtrip(im_connection.display) < 0 || wl_display_roundtrip(app.display) < 0
+        || fourth_events.activate != 2 || fourth_events.unavailable)
+        goto failed;
+    stage = 13;
+
+    zwp_input_method_v2_destroy(fourth);
+    zwp_input_method_manager_v2_destroy(manager);
     zwp_text_input_v2_destroy(text_input);
+    zwp_text_input_v2_destroy(second_text_input);
     zwp_text_input_manager_v2_destroy(text_manager);
     zwp_virtual_keyboard_v1_destroy(virtual_keyboard);
     wl_seat_destroy(im_seat);
@@ -561,12 +615,16 @@ int protocol_test_run(const char *socket_name)
     return 0;
 
 failed:
-    fprintf(stderr, "input-method-v2 failure at stage %d: IM=(activate=%u surrounding=%u cause=%u content=%u done=%u unavailable=%u) text=(enter=%u commit=%u delete=%u preedit=%u leave=%u preedit_at_leave=%u)\n",
+    fprintf(stderr, "input-method-v2 failure at stage %d: IM=(activate=%u surrounding=%u cause=%u content=%u done=%u unavailable=%u) text=(enter=%u commit=%u delete=%u preedit=%u leave=%u preedit_at_leave=%u) restarted_im=(activate=%u deactivate=%u surrounding=%u done=%u unavailable=%u) two_text_inputs=(activate=%u deactivate=%u done=%u unavailable=%u)\n",
             stage, first_events.activate, first_events.surrounding_text,
             first_events.text_change_cause, first_events.content_type, first_events.done,
             first_events.unavailable, text_events.enter, text_events.commit_string,
             text_events.delete_surrounding_text, text_events.preedit_string,
-            text_events.leave, text_events.preedit_string_at_leave);
+            text_events.leave, text_events.preedit_string_at_leave,
+            third_events.activate, third_events.deactivate, third_events.surrounding_text,
+            third_events.done, third_events.unavailable,
+            fourth_events.activate, fourth_events.deactivate, fourth_events.done,
+            fourth_events.unavailable);
     client_disconnect(&im_connection);
     client_disconnect(&app);
     return 1;
