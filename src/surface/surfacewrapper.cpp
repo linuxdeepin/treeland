@@ -12,8 +12,8 @@
 #include "output/output.h"
 #include "core/waylandserver.h"
 #include "surface/surfacewindowtransition.h"
+#include "dconfig/effectlevel.h"
 #include "treelanduserconfig.hpp"
-#include "animationconfig.hpp"
 #include "workspace/workspace.h"
 #include "wtoplevelsurface.h"
 #include "wxdgtoplevelsurface.h"
@@ -223,27 +223,35 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     updateHasActiveCapability(ActiveControlState::MappedOrSplash, true); // Splash is true
 }
 
+bool SurfaceWrapper::isEffectEnabled(EffectLevel::Feature feature) const
+{
+    if (auto *server = WaylandServer::instance()) {
+        auto *config = desktop() && desktop()->config() ? desktop()->config() : server->config();
+        return server->isEffectEnabled(config, feature);
+    }
+    return isEffectBitEnabled(kHighEffectMask, feature);
+}
+
 bool SurfaceWrapper::windowAnimationEnabled(uint direction) const
 {
-    auto *server = WaylandServer::instance();
-    auto *config = server ? server->animationConfig() : nullptr;
-    if (!config)
-        return true;
-
     const bool open = direction == OPEN_ANIMATION;
     switch (m_type) {
     case Type::SplashScreen:
     case Type::XdgToplevel:
     case Type::XWayland:
-        return open ? config->windowOpen() : config->windowClose();
+        return isEffectEnabled(open ? EffectLevel::WindowOpen : EffectLevel::WindowClose);
     case Type::Layer: {
         auto *layerSurface = qobject_cast<WLayerSurface *>(m_shellSurface.data());
         if (!layerSurface)
             return true;
-        if (isLaunchpad())
-            return open ? config->launchpadOpenFullscreen() : config->launchpadCloseFullscreen();
-        if (layerSurface->getExclusiveZoneEdge() != WLayerSurface::AnchorType::None)
-            return open ? config->layerShellOpen() : config->layerShellClose();
+        if (isLaunchpad()) {
+            return isEffectEnabled(open ? EffectLevel::LaunchpadOpenFullscreen
+                                        : EffectLevel::LaunchpadCloseFullscreen);
+        }
+        if (layerSurface->getExclusiveZoneEdge() != WLayerSurface::AnchorType::None) {
+            return isEffectEnabled(open ? EffectLevel::LayerShellOpen
+                                        : EffectLevel::LayerShellClose);
+        }
         return true;
     }
     default:
@@ -253,19 +261,14 @@ bool SurfaceWrapper::windowAnimationEnabled(uint direction) const
 
 bool SurfaceWrapper::geometryAnimationEnabled(State state) const
 {
-    auto *server = WaylandServer::instance();
-    auto *config = server ? server->animationConfig() : nullptr;
-    if (!config)
-        return true;
-
     switch (state) {
     case State::Maximized:
-        return config->maximize();
+        return isEffectEnabled(EffectLevel::Maximize);
     case State::Fullscreen:
-        return config->fullscreen();
+        return isEffectEnabled(EffectLevel::Fullscreen);
     case State::Normal:
     case State::Tiling:
-        return config->restoreWindow();
+        return isEffectEnabled(EffectLevel::RestoreWindow);
     default:
         return true;
     }
@@ -2285,8 +2288,8 @@ void SurfaceWrapper::startMinimizeAnimation(const QRectF &iconGeometry, uint dir
 
     // The minimize/restore state and visibility are already committed by the
     // caller; disabling the animation only skips the shrink/expand transition.
-    auto *config = WaylandServer::instance()->animationConfig();
-    if (config && !(direction == OPEN_ANIMATION ? config->restoreMinimized() : config->minimize())) {
+    if (!isEffectEnabled(direction == OPEN_ANIMATION ? EffectLevel::RestoreMinimized
+                                                     : EffectLevel::Minimize)) {
         // A transition started by the opposite request would keep its snapshot
         // over the real window (hideSource) until it ends; release it so the
         // committed state shows right away.
@@ -2363,8 +2366,7 @@ void SurfaceWrapper::startShowDesktopAnimation(bool show)
 
     // The final visibility is driven by m_hideByshowDesk, so the disabled path
     // finishes exactly like the animation's finished handler.
-    auto *config = WaylandServer::instance()->animationConfig();
-    if (config && !(show ? config->restoreShowDesktop() : config->showDesktop())) {
+    if (!isEffectEnabled(show ? EffectLevel::RestoreShowDesktop : EffectLevel::ShowDesktop)) {
         updateVisible();
         return;
     }

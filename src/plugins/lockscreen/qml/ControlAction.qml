@@ -10,7 +10,7 @@ import Treeland
 
 RowLayout {
     id: bottomGroup
-    readonly property bool enableAnimation: WaylandServer.animationConfig.lockscreen
+    readonly property bool enableAnimation: WaylandServer.config?.animationLockscreen ?? true
     spacing: 15
 
     Connections {

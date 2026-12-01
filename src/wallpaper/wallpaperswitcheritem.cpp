@@ -6,13 +6,13 @@
 #include "wallpaperitem.h"
 #include "core/waylandserver.h"
 #include "dconfig/dconfigmanager.h"
+#include "dconfig/effectlevel.h"
 #include "lockscreen/lockscreenmanager.h"
 #include "workspace/workspacemodel.h"
 #include "wallpapershellinterfacev1.h"
 #include "wallpapermanager.h"
 #include "workspace.h"
 #include "shellhandler.h"
-#include "animationconfig.hpp"
 #include "treelanduserconfig.hpp"
 
 #ifndef DISABLE_DDM
@@ -198,8 +198,8 @@ void WallpaperSwitcherItem::handleWallpaperUpdate()
     if (!isComponentComplete() || !m_output || !m_currentSlot)
         return;
 
-#ifndef DISABLE_DDM
     auto *server = WaylandServer::instance();
+#ifndef DISABLE_DDM
     const auto *userModel = server->userModel();
     TreelandUserConfig *userConfig = nullptr;
     // The workspace keeps its desktop wallpaper behind the lock screen.
@@ -247,8 +247,12 @@ void WallpaperSwitcherItem::handleWallpaperUpdate()
         return;
     }
 
-    auto *config = WaylandServer::instance()->animationConfig();
-    presentSlot(newSlot, m_play && (!config || config->wallpaperCrossFade()));
+    auto *config = m_workspace->workspaceManager()->config();
+    presentSlot(newSlot,
+                m_play
+                    && (!server
+                        || server->isEffectEnabled(config ? config : server->config(),
+                                                   EffectLevel::WallpaperCrossFade)));
 }
 
 void WallpaperSwitcherItem::updateGreeterWallpaper()
@@ -282,9 +286,9 @@ void WallpaperSwitcherItem::updateGreeterWallpaper()
     newSlot->setPlay(m_play);
     lockScreenManager->updateGreeterWallpapers(this, {});
 
-    auto *config = server->animationConfig();
     const bool animated = m_play && m_currentSlot->surface()
-        && (!config || (config->lockscreen() && config->wallpaperCrossFade()));
+        && server->isEffectEnabled(m_greeterConfig.data(), EffectLevel::Lockscreen)
+        && server->isEffectEnabled(m_greeterConfig.data(), EffectLevel::WallpaperCrossFade);
     presentSlot(newSlot, animated);
 }
 

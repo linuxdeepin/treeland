@@ -23,7 +23,7 @@ Multitaskview {
     property real taskviewVal: 0
     property bool inProgress: false
 
-    readonly property bool enableAnimation: WaylandServer.animationConfig.multitaskview
+    readonly property bool enableAnimation: WaylandServer.config?.animationMultitaskview ?? true
 
     onActionFinished: {
         if (root.status === Multitaskview.Exited) {

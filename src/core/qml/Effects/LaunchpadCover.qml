@@ -8,7 +8,7 @@ import Waylib.Server
 
 Item {
     id: root
-    readonly property bool enableAnimation: WaylandServer.animationConfig.launchpadCover
+    readonly property bool enableAnimation: WaylandServer.config?.animationLaunchpadCover ?? true
     clip: true
 
     required property SurfaceWrapper wrapper

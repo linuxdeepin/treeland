@@ -6,8 +6,8 @@
 
 #include <cmath>
 #include "core/waylandserver.h"
+#include "dconfig/effectlevel.h"
 #include "treelanduserconfig.hpp"
-#include "animationconfig.hpp"
 
 WorkspaceAnimationController::WorkspaceAnimationController(QObject *parent)
     : QObject{ parent }
@@ -44,6 +44,7 @@ WorkspaceAnimationController::WorkspaceAnimationController(QObject *parent)
 void WorkspaceAnimationController::setConfig(TreelandUserConfig *config)
 {
     Q_ASSERT(config);
+    m_config = config;
     m_posAnimation->setEasingCurve(static_cast<QEasingCurve::Type>(config->multitaskviewEasingCurveType()));
     m_posAnimation->setDuration(config->multitaskviewAnimationDuration());
     m_bounceInAnimation->setDuration(config->multitaskviewAnimationDuration() / 2);
@@ -53,15 +54,15 @@ void WorkspaceAnimationController::setConfig(TreelandUserConfig *config)
 bool WorkspaceAnimationController::slideEnabled() const
 {
     auto *server = WaylandServer::instance();
-    auto *config = server ? server->animationConfig() : nullptr;
-    return !config || config->workspaceSwitch();
+    auto *config = m_config ? m_config.data() : (server ? server->config() : nullptr);
+    return !server || server->isEffectEnabled(config, EffectLevel::WorkspaceSwitch);
 }
 
 bool WorkspaceAnimationController::bounceEnabled() const
 {
     auto *server = WaylandServer::instance();
-    auto *config = server ? server->animationConfig() : nullptr;
-    return !config || config->workspaceBounce();
+    auto *config = m_config ? m_config.data() : (server ? server->config() : nullptr);
+    return !server || server->isEffectEnabled(config, EffectLevel::WorkspaceBounce);
 }
 
 qreal WorkspaceAnimationController::refWidth() const

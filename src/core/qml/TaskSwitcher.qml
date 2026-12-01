@@ -26,7 +26,7 @@ Item {
     property bool enableShadows: GraphicsInfo.api !== GraphicsInfo.Software
     property bool enableRadius: true
     property bool enableAnimation: GraphicsInfo.api !== GraphicsInfo.Software
-                                   && WaylandServer.animationConfig.taskSwitcher
+                                   && (WaylandServer.config?.animationTaskSwitcher ?? true)
     readonly property int leftpreferredMargin: 20
     readonly property int rightpreferredMargin: 20
     readonly property int mouseExitInterval: 400
