@@ -7,6 +7,7 @@
 
 #include "common/treelandlogging.h"
 #include "core/waylandserver.h"
+#include "dconfig/dconfigmanager.h"
 #include "session/session.h"
 #include "treelanduserconfig.hpp"
 
@@ -43,21 +44,13 @@ QString rgbToHex(uint32_t r, uint32_t g, uint32_t b)
     return c.name(QColor::HexRgb); // #RRGGBB
 }
 
-/// Check whether the user config has completed asynchronous initialization.
-bool isUserConfigInitialized(TreelandUserConfig *config)
-{
-    if (!config)
-        return false;
-    return config->isInitializeSucceeded();
-}
-
 /// Requests always address the immutable config supplied by the owning Session.
 /// Drop requests until this configuration has completed initialization.
 #define ENSURE_CONFIG()                                            \
     do {                                                           \
         if (!q->config()) \
             return;                                                \
-        if (!isUserConfigInitialized(q->config())) { \
+        if (!configurationReady(q->config())) { \
             qCWarning(lcTlConfig) << "Appearance set_* request dropped:" \
                                   << "user config not initialized yet"; \
             return;                                                \

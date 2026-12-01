@@ -395,7 +395,7 @@ void InputManager::onKeyboardSettingsApplied(KeyboardSettingsInterfaceV1::Change
         static_cast<KeyboardSettingsInterfaceV1 *>(sender());
     auto *seatConfig = seatUserConfig(interface->wSeat());
 
-    if (!seatConfig->isInitializeSucceeded()) {
+    if (!configurationReady(seatConfig)) {
         interface->sendFailed();
         return;
     }
