@@ -236,6 +236,7 @@ private Q_SLOTS:
                     property bool visibleDecoration: true
                     property bool noDecoration: false
                     property bool shadowVisible: true
+                    property QtObject desktop: null
                     property real shadowBlurRadius: 40
                     property real shadowOffsetX: 0
                     property real shadowOffsetY: 10
@@ -250,9 +251,9 @@ private Q_SLOTS:
                     property real shadowOffsetY
                     property color shadowColor
                 })"},
-            {"Blur.qml", "import QtQuick; Item { objectName: 'blur'; property real radius }"},
+            {"Blur.qml", "import QtQuick; Item { objectName: 'blur'; property real radius; property QtObject effectConfig }"},
             {"WindowTransition.qml", "import QtQuick; Item { enum Direction { Show = 1, Hide } }"},
-            {"WaylandServer.qml", "pragma Singleton\nimport QtQuick\nQtObject { property real animationSpeed: 1 }"},
+            {"WaylandServer.qml", "pragma Singleton\nimport QtQuick\nQtObject { property real animationSpeed: 1; property QtObject config: null }"},
         };
         for (const auto &fixture : fixtures) {
             QFile file(modulePath + '/' + fixture.first);

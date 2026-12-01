@@ -4,16 +4,42 @@
 #include "server-bridge.h"
 #include "core/shellhandler.h"
 #include "core/waylandserver.h"
+#include "desktop/desktopenvironment.h"
 #include "surface/surfacewrapper.h"
+#include "treelanduserconfig.hpp"
 
+#include <QCoreApplication>
+#include <QEventLoop>
+#include <QMetaObject>
+#include <QQuickItem>
 #include <wbackend.h>
+#include <wlr_all.h>
 #include <wsurface.h>
-#include <wlr/types/wlr_compositor.h>
-#include <wlr/types/wlr_alpha_modifier_v1.h>
+#include <wsurfaceitem.h>
+
+#include <algorithm>
 
 namespace {
 // The real mapped XdgToplevel SurfaceWrapper created by the client.
 SurfaceWrapper *g_wrapper = nullptr;
+
+void flushUserConfig(TreelandUserConfig *config)
+{
+    if (!config || !config->config())
+        return;
+    QMetaObject::invokeMethod(config->config(), [] {}, Qt::BlockingQueuedConnection);
+    QMetaObject::invokeMethod(config->config(), [] {}, Qt::BlockingQueuedConnection);
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+}
+}
+
+extern "C" bool protocol_test_ready(WaylandServer *server)
+{
+    const auto desktops = server->desktopEnvironments();
+    return !desktops.isEmpty()
+        && std::all_of(desktops.cbegin(), desktops.cend(), [](DesktopEnvironment *desktop) {
+               return desktop && desktop->config() && desktop->config()->isInitializeSucceeded();
+           });
 }
 
 void protocol_test_setup(WaylandServer *server)
@@ -38,6 +64,10 @@ void alpha_modifier_read_server_state(void *data)
     state->valid = 0;
     state->has_modifier = 0;
     state->multiplier = 0.0;
+    state->has_content_item = 0;
+    state->content_opacity = 0.0;
+    state->has_item_content = 0;
+    state->item_content_opacity = 0.0;
 
     if (!g_wrapper)
         return;
@@ -47,6 +77,16 @@ void alpha_modifier_read_server_state(void *data)
         return;
 
     state->valid = 1;
+    if (auto *surfaceItem = g_wrapper->surfaceItem()) {
+        if (auto *itemContent = surfaceItem->findItemContent()) {
+            state->has_item_content = 1;
+            state->item_content_opacity = itemContent->opacity();
+            if (auto *surfaceContent = itemContent->parentItem()) {
+                state->has_content_item = 1;
+                state->content_opacity = surfaceContent->opacity();
+            }
+        }
+    }
 
     auto *wlr_surf = wsurface->handle();
     if (!wlr_surf)
@@ -57,4 +97,28 @@ void alpha_modifier_read_server_state(void *data)
         state->has_modifier = 1;
         state->multiplier = am_state->multiplier;
     }
+}
+
+void alpha_modifier_set_transparency_enabled(void *data)
+{
+    if (!g_wrapper || !g_wrapper->desktop())
+        return;
+    auto *config = g_wrapper->desktop()->config();
+    if (!config)
+        return;
+    flushUserConfig(config);
+    config->setEffectWindowTransparency(*static_cast<const int *>(data) != 0);
+    flushUserConfig(config);
+}
+
+void alpha_modifier_set_effect_level(void *data)
+{
+    if (!g_wrapper || !g_wrapper->desktop())
+        return;
+    auto *config = g_wrapper->desktop()->config();
+    if (!config)
+        return;
+    flushUserConfig(config);
+    config->setEffectLevel(QString::fromUtf8(static_cast<const char *>(data)));
+    flushUserConfig(config);
 }
