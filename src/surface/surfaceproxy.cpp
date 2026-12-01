@@ -16,8 +16,21 @@ constexpr qreal kClientSideDecoratedRadius = 6;
 }
 
 SurfaceProxy::SurfaceProxy(QQuickItem *parent)
-    : QQuickItem(parent)
+    : SurfaceProxy(Purpose::Preview, parent)
 {
+}
+
+SurfaceProxy::SurfaceProxy(Purpose purpose, QQuickItem *parent)
+    : QQuickItem(parent)
+    // A capture proxy renders the whole window instead of a scaled thumbnail.
+    , m_fullProxy(purpose == Purpose::Capture)
+    , m_purpose(purpose)
+{
+    if (m_purpose == Purpose::Capture) {
+        setEnabled(false);
+        // Disabled items can still receive hover events in Qt Quick.
+        QQuickItemPrivate::get(this)->culled = true;
+    }
 }
 
 SurfaceProxy::~SurfaceProxy()
@@ -50,71 +63,8 @@ void SurfaceProxy::setSurface(SurfaceWrapper *newSurface)
     }
 
     if (m_sourceSurface) {
-        m_proxySurface = new SurfaceWrapper(m_sourceSurface,
-                                            this);
-        m_proxySurface->setTransformOrigin(QQuickItem::TransformOrigin::TopLeft);
-        m_proxySurface->setFlag(ItemIsFocusScope);
-        m_proxySurface->QQuickItem::setFocus(false);
-        QQuickItemPrivate::get(m_proxySurface)->culled = true;
-        if (!m_fullProxy) {
-            if (!m_shadow)
-                m_shadow = m_sourceSurface->m_engine->createXdgShadow(this);
-            m_shadow->stackBefore(m_proxySurface);
-            QQuickItemPrivate::get(m_shadow)->culled = true;
-        }
+        m_proxySurface = new SurfaceWrapper(m_sourceSurface, this);
 
-        m_sourceConnections << connect(m_proxySurface, &SurfaceWrapper::frameGeometryChanged,
-                                       this, &SurfaceProxy::updateShadowGeometry);
-        m_sourceConnections << connect(m_proxySurface, &QQuickItem::scaleChanged,
-                                       this, &SurfaceProxy::updateShadowGeometry);
-        m_sourceConnections << connect(m_proxySurface, &SurfaceWrapper::presentationFrameGeometryChanged,
-                                       this, &SurfaceProxy::effectiveRadiusChanged);
-        m_sourceConnections << connect(m_proxySurface, &QQuickItem::scaleChanged,
-                                       this, &SurfaceProxy::effectiveRadiusChanged);
-        auto updateProxyFlagsAndDelegate = [this]() {
-            auto proxyItem = m_proxySurface ? m_proxySurface->surfaceItem() : nullptr;
-            auto sourceItem = m_sourceSurface ? m_sourceSurface->surfaceItem() : nullptr;
-            if (!proxyItem)
-                return;
-
-            const bool live = m_live && m_proxySurface->renderingEnabled();
-            const auto flags = live ? WSurfaceItem::RejectEvent
-                                    : (WSurfaceItem::RejectEvent | WSurfaceItem::NonLive);
-            proxyItem->setFlags(flags);
-
-            if (!sourceItem)
-                return;
-            proxyItem->setDelegate(sourceItem->delegate());
-        };
-
-        updateProxyFlagsAndDelegate();
-        m_sourceConnections << connect(m_proxySurface, &SurfaceWrapper::renderingEnabledChanged,
-                                       this, &SurfaceProxy::updateLive);
-
-        m_sourceConnections << connect(m_proxySurface,
-                                       &SurfaceWrapper::surfaceItemCreated,
-                                       this,
-                                       updateProxyFlagsAndDelegate);
-
-        if (auto sourceItem = m_sourceSurface->surfaceItem()) {
-            m_sourceConnections << connect(sourceItem,
-                                           &WSurfaceItem::delegateChanged,
-                                           this,
-                                           updateProxyFlagsAndDelegate);
-        } else {
-            m_sourceConnections << connect(m_sourceSurface,
-                                           &SurfaceWrapper::surfaceItemCreated,
-                                           this,
-                                           [this, updateProxyFlagsAndDelegate]() {
-                                               if (auto srcItem = m_sourceSurface->surfaceItem()) {
-                                                   updateProxyFlagsAndDelegate();
-                                                   m_sourceConnections << connect(srcItem,
-                                                                                  &WSurfaceItem::delegateChanged,
-                                                                                  this,
-                                                                                  updateProxyFlagsAndDelegate);
-                                               }
-                                           });
-        }
         m_sourceConnections << connect(m_sourceSurface, &SurfaceWrapper::destroyed, this, [this] {
             Q_ASSERT(m_proxySurface);
             setSurface(nullptr);
@@ -124,62 +74,169 @@ void SurfaceProxy::setSurface(SurfaceWrapper *newSurface)
                                        this,
                                        &SurfaceProxy::updateNoTitleBar);
         m_sourceConnections << connect(m_sourceSurface,
-                                       &SurfaceWrapper::radiusChanged,
-                                       this,
-                                       &SurfaceProxy::onSourceRadiusChanged);
-        m_sourceConnections << connect(m_sourceSurface,
                                        &SurfaceWrapper::noDecorationChanged,
                                        this,
                                        &SurfaceProxy::updateNoDecoration);
-        // The proxy radius depends on the source decoration mode and state.
-        m_sourceConnections << connect(m_sourceSurface,
-                                       &SurfaceWrapper::noDecorationChanged,
-                                       this,
-                                       &SurfaceProxy::updateProxySurfaceScale);
-        m_sourceConnections << connect(m_sourceSurface,
-                                       &SurfaceWrapper::surfaceStateChanged,
-                                       this,
-                                       &SurfaceProxy::updateProxySurfaceScale);
-        // effectiveRadius() also reads the source state (a client-side decorated proxy keeps a
-        // display radius while its clip contour is square), so notify it directly.
-        m_sourceConnections << connect(m_sourceSurface,
-                                       &SurfaceWrapper::surfaceStateChanged,
-                                       this,
-                                       &SurfaceProxy::effectiveRadiusChanged);
 
-        m_sourceConnections << connect(m_proxySurface,
-                                       &SurfaceWrapper::widthChanged,
-                                       this,
-                                       &SurfaceProxy::updateImplicitSize);
-        m_sourceConnections << connect(m_proxySurface,
-                                       &SurfaceWrapper::heightChanged,
-                                       this,
-                                       &SurfaceProxy::updateImplicitSize);
+        if (m_purpose == Purpose::Capture)
+            setupCaptureProxy();
+        else
+            setupPreviewProxy();
 
-        updateImplicitSize();
-        updateProxySurfaceScale();
         updateShape();
         updateShadowGeometry();
-    } else {
-        if (m_shadow) {
-            m_shadow->deleteLater();
-            m_shadow = nullptr;
-        }
+    } else if (m_shadow) {
+        m_shadow->deleteLater();
+        m_shadow = nullptr;
     }
 
-    onSourceRadiusChanged();
+    if (m_purpose == Purpose::Preview) {
+        onSourceRadiusChanged();
+        Q_EMIT effectiveRadiusChanged();
+    }
+
     Q_EMIT surfaceChanged();
-    Q_EMIT effectiveRadiusChanged();
+}
+
+void SurfaceProxy::setupPreviewProxy()
+{
+    m_proxySurface->setTransformOrigin(QQuickItem::TransformOrigin::TopLeft);
+    m_proxySurface->setFlag(ItemIsFocusScope);
+    m_proxySurface->QQuickItem::setFocus(false);
+    QQuickItemPrivate::get(m_proxySurface)->culled = true;
+    if (!m_fullProxy) {
+        if (!m_shadow)
+            m_shadow = m_sourceSurface->m_engine->createXdgShadow(this);
+        m_shadow->stackBefore(m_proxySurface);
+        QQuickItemPrivate::get(m_shadow)->culled = true;
+    }
+
+    m_sourceConnections << connect(m_proxySurface, &SurfaceWrapper::frameGeometryChanged,
+                                   this, &SurfaceProxy::updateShadowGeometry);
+    m_sourceConnections << connect(m_proxySurface, &QQuickItem::scaleChanged,
+                                   this, &SurfaceProxy::updateShadowGeometry);
+    m_sourceConnections << connect(m_proxySurface, &SurfaceWrapper::presentationFrameGeometryChanged,
+                                   this, &SurfaceProxy::effectiveRadiusChanged);
+    m_sourceConnections << connect(m_proxySurface, &QQuickItem::scaleChanged,
+                                   this, &SurfaceProxy::effectiveRadiusChanged);
+    auto updateProxyFlagsAndDelegate = [this]() {
+        auto proxyItem = m_proxySurface ? m_proxySurface->surfaceItem() : nullptr;
+        auto sourceItem = m_sourceSurface ? m_sourceSurface->surfaceItem() : nullptr;
+        if (!proxyItem)
+            return;
+
+        const bool live = m_live && m_proxySurface->renderingEnabled();
+        const auto flags = live ? WSurfaceItem::RejectEvent
+                                : (WSurfaceItem::RejectEvent | WSurfaceItem::NonLive);
+        proxyItem->setFlags(flags);
+
+        if (!sourceItem)
+            return;
+        proxyItem->setDelegate(sourceItem->delegate());
+    };
+
+    updateProxyFlagsAndDelegate();
+    m_sourceConnections << connect(m_proxySurface, &SurfaceWrapper::renderingEnabledChanged,
+                                   this, &SurfaceProxy::updateLive);
+
+    m_sourceConnections << connect(m_proxySurface,
+                                   &SurfaceWrapper::surfaceItemCreated,
+                                   this,
+                                   updateProxyFlagsAndDelegate);
+
+    if (auto sourceItem = m_sourceSurface->surfaceItem()) {
+        m_sourceConnections << connect(sourceItem,
+                                       &WSurfaceItem::delegateChanged,
+                                       this,
+                                       updateProxyFlagsAndDelegate);
+    } else {
+        m_sourceConnections << connect(m_sourceSurface,
+                                       &SurfaceWrapper::surfaceItemCreated,
+                                       this,
+                                       [this, updateProxyFlagsAndDelegate]() {
+                                           if (auto srcItem = m_sourceSurface->surfaceItem()) {
+                                               updateProxyFlagsAndDelegate();
+                                               m_sourceConnections << connect(srcItem,
+                                                                              &WSurfaceItem::delegateChanged,
+                                                                              this,
+                                                                              updateProxyFlagsAndDelegate);
+                                           }
+                                       });
+    }
+    m_sourceConnections << connect(m_sourceSurface,
+                                   &SurfaceWrapper::radiusChanged,
+                                   this,
+                                   &SurfaceProxy::onSourceRadiusChanged);
+    // The proxy radius depends on the source decoration mode and state.
+    m_sourceConnections << connect(m_sourceSurface,
+                                   &SurfaceWrapper::noDecorationChanged,
+                                   this,
+                                   &SurfaceProxy::updateProxySurfaceScale);
+    m_sourceConnections << connect(m_sourceSurface,
+                                   &SurfaceWrapper::surfaceStateChanged,
+                                   this,
+                                   &SurfaceProxy::updateProxySurfaceScale);
+    // effectiveRadius() also reads the source state (a client-side decorated proxy keeps a
+    // display radius while its clip contour is square), so notify it directly.
+    m_sourceConnections << connect(m_sourceSurface,
+                                   &SurfaceWrapper::surfaceStateChanged,
+                                   this,
+                                   &SurfaceProxy::effectiveRadiusChanged);
+
+    m_sourceConnections << connect(m_proxySurface,
+                                   &SurfaceWrapper::widthChanged,
+                                   this,
+                                   &SurfaceProxy::updateImplicitSize);
+    m_sourceConnections << connect(m_proxySurface,
+                                   &SurfaceWrapper::heightChanged,
+                                   this,
+                                   &SurfaceProxy::updateImplicitSize);
+
+    updateImplicitSize();
+    updateProxySurfaceScale();
+}
+
+void SurfaceProxy::setupCaptureProxy()
+{
+    auto *captureItem = m_proxySurface->surfaceItem();
+    captureItem->setFlags(captureItem->flags() | WSurfaceItem::RejectEvent
+                          | WSurfaceItem::DisableFramePacing);
+    m_proxySurface->setShadowVisible(false);
+    m_proxySurface->setBorderVisible(false);
+
+    auto *sourceItem = m_sourceSurface->surfaceItem();
+    m_sourceConnections << connect(m_sourceSurface, &SurfaceWrapper::frameGeometryChanged,
+                                   this, &SurfaceProxy::updateCaptureGeometry);
+    m_sourceConnections << connect(sourceItem, &WSurfaceItem::surfaceSizeRatioChanged,
+                                   this, &SurfaceProxy::updateCaptureGeometry);
+    m_sourceConnections << connect(sourceItem, &WSurfaceItem::topPaddingChanged,
+                                   this, &SurfaceProxy::updateCaptureGeometry);
+    m_sourceConnections << connect(sourceItem, &WSurfaceItem::subsurfacesVisibleChanged,
+                                   this, &SurfaceProxy::updateCaptureGeometry);
+
+    updateCaptureGeometry();
 }
 
 void SurfaceProxy::geometryChange(const QRectF &newGeo, const QRectF &oldGeo)
 {
     QQuickItem::geometryChange(newGeo, oldGeo);
 
-    if (m_proxySurface && newGeo.size() != oldGeo.size()) {
+    if (m_purpose == Purpose::Preview && m_proxySurface && newGeo.size() != oldGeo.size()) {
         updateProxySurfaceScale();
         updateShadowGeometry();
     }
+}
+
+void SurfaceProxy::updateCaptureGeometry()
+{
+    const auto *sourceItem = m_sourceSurface->surfaceItem();
+    auto *captureItem = m_proxySurface->surfaceItem();
+    captureItem->setSurfaceSizeRatio(sourceItem->surfaceSizeRatio());
+    captureItem->setTopPadding(sourceItem->topPadding());
+    captureItem->setSubsurfacesVisible(sourceItem->subsurfacesVisible());
+    captureItem->setSize(sourceItem->size());
+    m_proxySurface->setRadius(m_sourceSurface->frameGeometry().radius());
+    setSize(sourceItem->size());
 }
 
 void SurfaceProxy::updateProxySurfaceScale()
