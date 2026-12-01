@@ -1,3 +1,20 @@
+treeland (0.12.2) unstable; urgency=medium
+
+  * fix(waylib): activate the text input when the input method comes
+    online
+  * fix(input): ignore virtual keyboard modifier releases during
+    shortcuts
+  * fix(shortcut): preserve MRU order on Alt+Tab quick switch
+  * fix(multitaskview): follow the system accent color in selection
+    outlines
+  * fix(output): clamp initial placement size per dimension
+  * fix(greeter): refresh user translations on switching users and
+    logout
+  * feat(dconfig): add UID-aware D-Bus user config backend
+  * feat: add activation token protocol
+
+ -- rewine <luhongxu@deepin.org>  Tue, 01 Dec 2026 19:52:58 +0800
+
 treeland (0.12.1) unstable; urgency=medium
 
   * feat(build): migrate wlroots to the dde-wlroots static package and add
