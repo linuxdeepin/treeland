@@ -8,7 +8,8 @@ import Waylib.Server
 
 Item {
     id: root
-    readonly property bool enableAnimation: WaylandServer.config?.animationLaunchpadCover ?? true
+    readonly property QtObject effectConfig: root.wrapper.desktop?.config ?? WaylandServer.config
+    readonly property bool enableAnimation: effectConfig?.animationLaunchpadCover ?? true
     clip: true
 
     required property SurfaceWrapper wrapper
@@ -78,6 +79,7 @@ Item {
     Blur {
         anchors.fill: parent
         z: wallpaperSource.z + 1
+        effectConfig: root.effectConfig
     }
 
     Rectangle {

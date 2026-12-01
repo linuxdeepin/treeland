@@ -128,6 +128,11 @@ SurfaceWrapper::SurfaceWrapper(SurfaceWrapper *original, QQuickItem *parent)
     connect(original, &SurfaceWrapper::renderingEnabledChanged, this, [this, original] {
         setRenderingEnabled(original->renderingEnabled());
     });
+    connect(original, &SurfaceWrapper::desktopChanged, this, [this, original] {
+        m_session = original->m_session;
+        bindWindowEffectsConfig();
+        Q_EMIT desktopChanged();
+    });
     m_windowTransition = std::make_unique<SurfaceWindowTransition>(this);
     QQmlEngine::setContextForObject(this, m_engine->rootContext());
     initializeFrameGeometry();
@@ -225,10 +230,10 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
 
 bool SurfaceWrapper::isEffectEnabled(EffectLevel::Feature feature) const
 {
-    if (auto *server = WaylandServer::instance()) {
-        auto *config = desktop() && desktop()->config() ? desktop()->config() : server->config();
-        return server->isEffectEnabled(config, feature);
-    }
+    if (desktop())
+        return isEffectBitEnabled(m_effectMask, feature);
+    if (auto *server = WaylandServer::instance())
+        return server->isEffectEnabled(server->config(), feature);
     return isEffectBitEnabled(kHighEffectMask, feature);
 }
 
@@ -2389,17 +2394,76 @@ void SurfaceWrapper::initializeFrameGeometry()
     connect(this, &SurfaceWrapper::visibleDecorationChanged, this, &SurfaceWrapper::updateFrameGeometry);
     connect(this, &SurfaceWrapper::surfaceItemCreated, this, &SurfaceWrapper::updateFrameGeometry);
     connect(this, &SurfaceWrapper::prelaunchSplashChanged, this, &SurfaceWrapper::updateFrameGeometry);
-    updateRadiusConfig();
+    bindWindowEffectsConfig();
 }
 
-void SurfaceWrapper::updateRadiusConfig()
+void SurfaceWrapper::applyEffectMask(EffectMask nextMask)
 {
-    disconnect(m_radiusConfigConnection);
-    if (auto *owner = desktop()) {
-        m_radiusConfigConnection = connect(owner->config(), &TreelandUserConfig::windowRadiusChanged,
-                                           this, &SurfaceWrapper::radiusChanged);
+    if (m_effectMaskInitialized && m_effectMask == nextMask)
+        return;
+
+    const EffectMask diff = m_effectMaskInitialized ? (m_effectMask ^ nextMask) : ~EffectMask{ 0 };
+    m_effectMask = nextMask;
+    m_effectMaskInitialized = true;
+
+    if (diff & effectFeatureBit(EffectLevel::WindowCornerRadius))
+        updateCornerRadius();
+    if (diff & effectFeatureBit(EffectLevel::WindowShadow))
+        Q_EMIT shadowChanged();
+    if (diff & effectFeatureBit(EffectLevel::WindowBorder))
+        Q_EMIT borderChanged();
+    if (diff & effectFeatureBit(EffectLevel::BackgroundEffect))
+        Q_EMIT blurChanged();
+}
+
+void SurfaceWrapper::onEffectConfigValueChanged(const QString &key, const QVariant &value)
+{
+    bool changed = false;
+    const EffectMask next = updateEffectMaskForKey(m_effectMask, key, value, &changed);
+    if (changed)
+        applyEffectMask(next);
+}
+
+void SurfaceWrapper::onEffectConfigInitialized()
+{
+    const auto *owner = desktop();
+    const auto *config = owner ? owner->config() : nullptr;
+    applyEffectMask(config ? effectMaskForConfig(config) : kHighEffectMask);
+}
+
+void SurfaceWrapper::bindWindowEffectsConfig()
+{
+    auto *owner = desktop();
+    auto *config = owner ? owner->config() : nullptr;
+    if (m_effectsConfig == config)
+        return;
+
+    for (const auto &connection : std::as_const(m_effectsConfigConnections))
+        disconnect(connection);
+    m_effectsConfigConnections.clear();
+    m_effectsConfig = config;
+
+    if (config) {
+        m_effectsConfigConnections.append(
+            connect(config, &TreelandUserConfig::windowRadiusChanged,
+                    this, &SurfaceWrapper::radiusChanged));
+        m_effectsConfigConnections.append(
+            connect(config, &TreelandUserConfig::valueChanged,
+                    this, &SurfaceWrapper::onEffectConfigValueChanged));
+        m_effectsConfigConnections.append(
+            connect(config, &TreelandUserConfig::configInitializeSucceed,
+                    this, &SurfaceWrapper::onEffectConfigInitialized));
     }
+
+    m_effectMaskInitialized = false;
+    onEffectConfigInitialized();
+}
+
+void SurfaceWrapper::updateCornerRadius()
+{
     Q_EMIT radiusChanged();
+    if (m_prelaunchFrameGeometry)
+        Q_EMIT presentationFrameGeometryChanged();
 }
 
 void SurfaceWrapper::updateFrameGeometry()
@@ -2436,9 +2500,14 @@ void SurfaceWrapper::updateFrameGeometry()
         Q_EMIT presentationFrameGeometryChanged();
 }
 
+bool SurfaceWrapper::cornerRadiusEnabled() const
+{
+    return isEffectEnabled(EffectLevel::WindowCornerRadius);
+}
+
 qreal SurfaceWrapper::radius() const
 {
-    if (isInputPopupLike())
+    if (!cornerRadiusEnabled() || isInputPopupLike())
         return 0;
     if (m_type == Type::XdgPopup)
         return 8;
@@ -2448,7 +2517,9 @@ qreal SurfaceWrapper::radius() const
     // Every non-negative value is explicit and applied as sent, including 0 which
     // means square corners (treeland-decoration set_corner_radius(0)).
     if (radius < 0 && m_type != Type::Layer && !m_isProxy) {
-        radius = (desktop() ? desktop()->config()->windowRadius() : 0);
+        const auto *owner = desktop();
+        const auto *config = owner ? owner->config() : nullptr;
+        radius = config ? config->windowRadius() : 0;
     }
 
     return radius < 0 ? 0 : radius;
@@ -2488,7 +2559,7 @@ QColor SurfaceWrapper::shadowColor() const
 
 bool SurfaceWrapper::shadowVisible() const
 {
-    return m_shadowVisible;
+    return m_shadowVisible && isEffectEnabled(EffectLevel::WindowShadow);
 }
 
 void SurfaceWrapper::setShadowValues(qreal blur, qreal offsetX, qreal offsetY, const QColor &color)
@@ -2523,7 +2594,7 @@ QColor SurfaceWrapper::borderColor() const
 
 bool SurfaceWrapper::borderVisible() const
 {
-    return m_borderVisible;
+    return m_borderVisible && isEffectEnabled(EffectLevel::WindowBorder);
 }
 
 void SurfaceWrapper::setBorderValues(qreal width, const QColor &color)
@@ -3075,7 +3146,8 @@ void SurfaceWrapper::setSession(Session *session)
     }
     if (session && (type() == Type::XdgToplevel || type() == Type::XWayland || !shellSurface()))
         session->registerWindow(this);
-    updateRadiusConfig();
+    bindWindowEffectsConfig();
+    Q_EMIT desktopChanged();
 }
 
 int SurfaceWrapper::workspaceId() const
@@ -3193,7 +3265,8 @@ SurfaceWrapper *SurfaceWrapper::findModal() const
 
 bool SurfaceWrapper::blur() const
 {
-    return m_blurPersonalization || m_blurBackgroundEffect;
+    return (m_blurPersonalization || m_blurBackgroundEffect)
+        && isEffectEnabled(EffectLevel::BackgroundEffect);
 }
 
 void SurfaceWrapper::setBlurPersonalization(bool blur)
