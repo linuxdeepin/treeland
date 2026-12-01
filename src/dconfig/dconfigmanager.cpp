@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 
 #include "dconfigmanager.h"
+#include "effectlevel.h"
 #include "userconfigbackend.h"
 #include "core/waylandserver.h"
 #include "greeter/usermodel.h"
@@ -137,8 +138,46 @@ TreelandUserConfig *DConfigManager::userConfig(uint uid)
 
     auto *config = createUserConfig<TreelandUserConfig>(
         uid, QStringLiteral("org.deepin.dde.treeland.user"), QString(), this);
+    if (config->isInitializeSucceeded()) {
+        m_lastEffectLevels.insert(config, config->effectLevel());
+    } else {
+        connect(config,
+                &TreelandUserConfig::configInitializeSucceed,
+                this,
+                &DConfigManager::onUserConfigInitialized);
+    }
+    connect(config,
+            &TreelandUserConfig::effectLevelChanged,
+            this,
+            &DConfigManager::onUserEffectLevelChanged);
     m_userConfigs.insert(uid, config);
     return config;
+}
+
+void DConfigManager::onUserConfigInitialized()
+{
+    auto *config = qobject_cast<TreelandUserConfig *>(sender());
+    if (!config || !config->isInitializeSucceeded())
+        return;
+    m_lastEffectLevels.insert(config, config->effectLevel());
+}
+
+void DConfigManager::onUserEffectLevelChanged()
+{
+    auto *config = qobject_cast<TreelandUserConfig *>(sender());
+    if (!config || !config->isInitializeSucceeded())
+        return;
+    const QString level = config->effectLevel();
+    const QString previous = m_lastEffectLevels.value(config);
+    if (level == previous)
+        return;
+    if (!isEffectLevelEnabled(level, config->effectLevelsEnabled())) {
+        if (!previous.isEmpty())
+            config->setEffectLevel(previous);
+        return;
+    }
+    m_lastEffectLevels.insert(config, level);
+    applyEffectMaskToConfig(config, effectMaskForLevel(config, level));
 }
 
 SeatUserDConfig *DConfigManager::userSeatConfig(uint uid, const QString &seatName)
@@ -226,10 +265,26 @@ void DConfigManager::initializeActiveUserConfig(WaylandServer *server)
 void DConfigManager::stopActiveUserConfig()
 {
     QObject::disconnect(m_currentUserChangedConnection);
-    if (m_pendingUserConfig)
-        QObject::disconnect(static_cast<const QObject *>(m_pendingUserConfig), nullptr, this, nullptr);
-    if (m_pendingSeatConfig)
-        QObject::disconnect(static_cast<const QObject *>(m_pendingSeatConfig), nullptr, this, nullptr);
+    if (m_pendingUserConfig) {
+        QObject::disconnect(m_pendingUserConfig,
+                            &TreelandUserConfig::configInitializeSucceed,
+                            this,
+                            &DConfigManager::onPendingUserConfigInitialized);
+        QObject::disconnect(m_pendingUserConfig,
+                            &TreelandUserConfig::configInitializeFailed,
+                            this,
+                            &DConfigManager::onPendingUserConfigInitialized);
+    }
+    if (m_pendingSeatConfig) {
+        QObject::disconnect(m_pendingSeatConfig,
+                            &SeatUserDConfig::configInitializeSucceed,
+                            this,
+                            &DConfigManager::onPendingUserConfigInitialized);
+        QObject::disconnect(m_pendingSeatConfig,
+                            &SeatUserDConfig::configInitializeFailed,
+                            this,
+                            &DConfigManager::onPendingUserConfigInitialized);
+    }
     m_pendingUserName.clear();
     m_pendingUserConfig = nullptr;
     m_pendingSeatConfig = nullptr;
@@ -264,16 +319,24 @@ void DConfigManager::updateCurrentUser()
     }
 
     if (m_pendingUserConfig) {
-        QObject::disconnect(static_cast<const QObject *>(m_pendingUserConfig),
-                            nullptr,
+        QObject::disconnect(m_pendingUserConfig,
+                            &TreelandUserConfig::configInitializeSucceed,
                             this,
-                            nullptr);
+                            &DConfigManager::onPendingUserConfigInitialized);
+        QObject::disconnect(m_pendingUserConfig,
+                            &TreelandUserConfig::configInitializeFailed,
+                            this,
+                            &DConfigManager::onPendingUserConfigInitialized);
     }
     if (m_pendingSeatConfig) {
-        QObject::disconnect(static_cast<const QObject *>(m_pendingSeatConfig),
-                            nullptr,
+        QObject::disconnect(m_pendingSeatConfig,
+                            &SeatUserDConfig::configInitializeSucceed,
                             this,
-                            nullptr);
+                            &DConfigManager::onPendingUserConfigInitialized);
+        QObject::disconnect(m_pendingSeatConfig,
+                            &SeatUserDConfig::configInitializeFailed,
+                            this,
+                            &DConfigManager::onPendingUserConfigInitialized);
     }
 
     m_pendingUserName = userName;

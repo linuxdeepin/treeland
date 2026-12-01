@@ -7,7 +7,6 @@ add_subdirectory(test_treeland_debug)
 add_subdirectory(test_frame_geometry)
 
 add_subdirectory(test_animation_switches)
-
+add_subdirectory(test_effect_levels)
 add_subdirectory(test_shortcut_normalization)
-
 add_subdirectory(test_user_config_backend)

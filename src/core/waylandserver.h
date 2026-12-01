@@ -5,6 +5,7 @@
 
 #include <wlr_fwd.h>
 #include "core/qmlengine.h"
+#include "dconfig/effectlevel.h"
 #include "modules/activation/activationmanagerinterfacev1.h"
 #include "modules/wallpaper/wallpapermanagerinterfacev1.h"
 #include "modules/wallpaper/wallpapernotifierinterfacev1.h"
@@ -211,6 +212,8 @@ public:
     static WaylandServer *instance();
     bool isAvailable() const { return m_instance != nullptr; }
     AnimationConfig *animationConfig() const;
+    EffectMask effectMask(const TreelandUserConfig *config);
+    bool isEffectEnabled(const TreelandUserConfig *config, EffectLevel::Feature feature);
     TreelandUserConfig *config();
     TreelandConfig *globalConfig();
 
@@ -439,6 +442,11 @@ private:
     static WaylandServer *m_instance;
     void setAnimationConfig(AnimationConfig *config);
     AnimationConfig *m_animationConfig = nullptr;
+    void refreshEffectMask(const TreelandUserConfig *config);
+    void onEffectConfigValueChanged(const QString &key, const QVariant &value);
+    void onEffectConfigInitialized();
+    void onEffectConfigDestroyed(QObject *obj);
+    QHash<const TreelandUserConfig *, EffectMask> m_effectMasks;
     TreelandUserConfig *m_config = nullptr;
     TreelandConfig *m_globalConfig = nullptr;
     Treeland::Treeland *m_treeland = nullptr;
