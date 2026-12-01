@@ -15,7 +15,7 @@ description: "新增、修改、评审与调试 treeland 的 DConfig 配置：�
 - `misc/dconfig/*.json`
 - `misc/dconfig/CMakeLists.txt`
 - `src/CMakeLists.txt` 中的 `dtk_add_config_to_cpp(...)` 调用
-- `build/src/` 下的生成头文件，例如 `build/src/treelandconfig.hpp`、`build/src/treelanduserconfig.hpp`、`build/src/outputconfig.hpp`、`build/src/seatuserconfig.hpp`、`build/src/appconfig.hpp`
+- `build/src/` 下的生成头文件，例如 `build/src/treelandconfig.hpp`、`build/src/treelanduserconfig.hpp`、`build/src/outputconfig.hpp`、`build/src/seatuserconfig.hpp`、`build/src/appconfig.hpp`、`build/src/appuserconfig.hpp`
 - `src/` 下的消费方
 
 规范参考：
@@ -166,24 +166,45 @@ treeland 在 `src/CMakeLists.txt` 中用 `dtk_add_config_to_cpp(...)` 生成类�
 4. 若设置在启动阶段读取，处理 DConfig 异步初始化。
 5. 通过 `WaylandServer::config()` 监听当前用户设置时，记住该对象会在用户切换时被替换。连接 `WaylandServer::configChanged()` 并在新的 `TreelandUserConfig` 对象上重新连接各键信号。`WaylandServer::globalConfig()` 是 `CONSTANT`；`WaylandServer::config()` 不是。
 
-新代码直接使用当前 DTK API：
+### 初始化失败策略
+
+- 只有 `TreelandConfig` 加载失败会中止 Treeland 启动，由 `main()` 监听全局配置的失败结果并退出。
+- 其他 DConfig（`TreelandUserConfig`、`SeatUserDConfig`、`OutputConfig`、`AppConfig`、`AppUserConfig`）加载失败后，继续读取生成对象的默认值，并允许通过 setter 修改对象的内存缓存。后续读取应保留这些修改，不因初始化失败重新覆盖为默认值。
+- `configurationReady(config)` 表示初始化已经结束，包含成功和失败。需要等待初始化的业务先检查它；仍在初始化时，同时连接成功和失败信号，使两种结果都能继续处理。不要仅因 `isInitializeFailed()` 拒绝设置请求或跳过业务操作。
+- `configurationReady(config)` 返回 `true` 后，再检查 `config->isInitializeFailed()`。失败时用 `qCWarning(lcTlConfig)` 记录配置及回退行为，然后走与成功时相同的应用流程。将日志放在初始化完成的处理函数中，避免每次读取或写入时重复打印。
+- 默认值由生成代码同步初始化，异步加载完成前也可能已经更新部分属性。需要完整初始化结果时等待 ready；已有明确的先用默认值再刷新的动画、界面路径可以保留。
+- 内存缓存写入与持久化分别处理：底层 DConfig 创建失败时，setter 仍可更新对象内存并发出属性变化信号，但无法保存到配置服务，也不会自动重试。不得将内存更新描述为持久化成功。正常的参数校验、配置写权限和会话归属检查仍然适用。
+
+以下是除 `TreelandConfig` 外的单配置初始化示例。同一线程中先连接信号，再立即检查状态，兼容缓存对象已经初始化结束的情况：
 
 ```cpp
-    if (config->isInitializeSucceeded()) {
-        applyConfig();
-    } else {
-        connect(config,
-                &TreelandConfig::configInitializeSucceed,
-                this,
-                [this] { applyConfig(); });
-    }
+// config 是当前业务持有的配置对象。
+connect(config, &AppUserConfig::configInitializeSucceed,
+        this, &Consumer::applyConfigWhenReady, Qt::SingleShotConnection);
+connect(config, &AppUserConfig::configInitializeFailed,
+        this, &Consumer::applyConfigWhenReady, Qt::SingleShotConnection);
+applyConfigWhenReady();
+
+void Consumer::applyConfigWhenReady()
+{
+    if (!configurationReady(config))
+        return;
+
+    if (config->isInitializeFailed())
+        qCWarning(lcTlConfig) << "AppUserConfig initialization failed; using in-memory values";
+
+    // 成功时使用加载值；失败时使用默认值或已修改的内存值。
+    applyWindowSize(QSize(config->lastWindowWidth(), config->lastWindowHeight()));
+}
 ```
+
+初始化成功和失败只会发生其中一种，`Qt::SingleShotConnection` 限制每条连接只触发一次。运行时属性变更按需另行监听。
 
 同一线程内，反复从缓存取配置的路径先用 `configurationReady()` 检查状态。已就绪就直接执行回调，仍在初始化才用 `Qt::SingleShotConnection` 连接两个信号。`WindowConfigStore` 的闪屏请求为每次等待创建独立的连接上下文，回调返回后断开该配置到此上下文的连接，及时释放回调捕获的资源。
 
 既有代码可能仍保留为兼容旧 DTK 而写的 `#if *_DCONFIG_FILE_VERSION_MINOR > 0` 分支（调用已废弃的 `isInitializeSucceed()`）。不要把该模式复制到新代码。除非任务本身就要改动那段代码，也不要仅为删除它而产生无关改动。
 
-除非周边代码已有明确回退且行为是有意为之，否则不要从未初始化的配置对象读取、写入或发出协议状态。
+新代码使用当前 DTK API；修改已有代码时保留所需的旧 DTK 兼容分支。
 
 ## 生成头文件事实
 不要在源码树里搜索生成的配置头文件，它们由 CMake/dconfig2cpp 生成到 `build/src/`。
@@ -194,8 +215,7 @@ treeland 在 `src/CMakeLists.txt` 中用 `dtk_add_config_to_cpp(...)` 生成类�
 [references/generated-cpp.md](references/generated-cpp.md)。日常要记住的四条：
 
 - 每个键有 `Q_PROPERTY`（getter、setter、`*Changed` 信号、`reset*`）和键名宏。
-- 初始化是异步的：用 `isInitializeSucceeded()` 或 `configInitializeSucceed(DConfig *)`，
-  不要用已废弃的 `isInitializeSucceed()`。
+- 初始化是异步的：成功和失败通过生成类的两个初始化信号通知；除 `TreelandConfig` 外的配置用 `configurationReady(config)` 判断是否可以结束等待，失败时采用默认值并允许内存读写。
 - 已废弃 API 兼容分支只出现在既有代码里，新代码不要复制。
 
 - 类同时发出具体的 `keyChanged()` 信号与通用的 `valueChanged(const QString &key, const QVariant &value)`。
@@ -278,7 +298,7 @@ Q_PROPERTY(TreelandConfig* globalConfig READ globalConfig CONSTANT FINAL)
 8. 该设置在用户模式与全局模式下行为都正确。
 9. 用户级设置通过 V2 指定所属 UID，没有被错误地只存到 `dde` 进程用户名下。
 10. 消费方 include 了正确的生成头文件并使用生成的类型化访问器。
-11. 启动阶段读取等待了 DConfig 初始化，或沿用了既有的有意回退模式。
+11. `TreelandConfig` 初始化失败会中止启动；其他配置初始化结束后记录失败回退日志，再继续读写对象内存，或沿用既有的默认值刷新模式；内存写入不会被误报为持久化成功。
 12. 需要实时生效的设置连接了生成的 `*Changed` 信号。
 13. 新描述文件已从 `misc/dconfig/CMakeLists.txt` 安装，并通过 `dtk_add_config_to_cpp(...)` 接入。
 14. 已构建或至少已执行生成头文件的目标，使生成头文件反映新增键。

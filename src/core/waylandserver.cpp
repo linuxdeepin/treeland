@@ -540,11 +540,11 @@ void WaylandServer::initializeWallpaper()
 void WaylandServer::applyActiveSessionConfig()
 {
     auto *session = activeSession();
-    if (!session || !session->config()->isInitializeSucceeded())
+    if (!session || !configurationReady(session->config()))
         return;
     auto *seatConfig = DConfigManager::instance()->userSeatConfig(session->uid(), seat()->name());
     applyCurrentUserConfig(session->username(), session->config(),
-                           seatConfig->isInitializeSucceeded() ? seatConfig : nullptr);
+                           configurationReady(seatConfig) ? seatConfig : nullptr);
 }
 
 void WaylandServer::applyCurrentUserConfig(const QString &userName,

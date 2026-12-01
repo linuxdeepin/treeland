@@ -277,7 +277,8 @@ WXdgOutputManager *OutputManager::xwaylandOutputManager() const
 
 void OutputManager::processOutputAdded(WOutput *output)
 {
-    auto *outputConfig = DConfigManager::instance()->outputConfig(Output::getOutputId(output->handle()));
+    const QString outputId = Output::getOutputId(output->handle());
+    auto *outputConfig = DConfigManager::instance()->outputConfig(outputId);
     if (outputConfig && outputConfig->uuid().isEmpty()) {
         outputConfig->setUuid(QUuid::createUuid().toString(QUuid::WithoutBraces));
     }
@@ -285,7 +286,7 @@ void OutputManager::processOutputAdded(WOutput *output)
     Output *o = nullptr;
     const bool isInitialOutput = !m_initialOutputScanFinished;
     qCInfo(lcTlOutput) << "Output added" << output->name()
-                       << "id:" << Output::getOutputId(output->handle())
+                       << "id:" << outputId
                        << "scan complete:" << m_initialOutputScanFinished
                        << "mode:" << static_cast<int>(m_mode);
 
@@ -322,7 +323,11 @@ void OutputManager::processOutputAdded(WOutput *output)
         }
     }
 
-    if (outputConfig->isInitializeSucceeded()) {
+    if (configurationReady(outputConfig)) {
+        if (outputConfig->isInitializeFailed()) {
+            qCWarning(lcTlConfig) << "OutputConfig initialization failed for output" << outputId
+                                  << "- using in-memory values";
+        }
         restoreOutputConfig(output, o, isInitialOutput);
     } else {
         publishOutput(o);
@@ -675,7 +680,7 @@ void OutputManager::saveCurrentConfig(Output *output)
     }
 
     auto *outputConfig = output->config();
-    if (!outputConfig || !outputConfig->isInitializeSucceeded()) {
+    if (!configurationReady(outputConfig)) {
         return;
     }
     if (!output->output() || !output->output()->handle()->current_mode) {
@@ -990,10 +995,9 @@ QList<OutputGroupMemberInfo> OutputManager::outputGroupMembers() const
         if (!output || !output->output()) {
             continue;
         }
-        // The membership record is only readable once the output's
-        // configuration has been loaded.
+        // Use loaded values or the in-memory defaults once initialization finishes.
         auto *config = output->config();
-        if (!config || !config->isInitializeSucceeded()) {
+        if (!configurationReady(config)) {
             continue;
         }
         const QString uuid = config->uuid();
@@ -1026,9 +1030,9 @@ void OutputManager::writeOutputGroupMembership(const QString &uuid,
         return;
     }
     auto *config = output->config();
-    if (!config || !config->isInitializeSucceeded()) {
+    if (!configurationReady(config)) {
         qCWarning(lcTlOutput) << "Cannot persist output group membership before the output"
-                              << "configuration is loaded, uuid:" << uuid
+                              << "configuration initialization finishes, uuid:" << uuid
                               << "group:" << groupName;
         return;
     }
@@ -1109,7 +1113,7 @@ Output *OutputManager::convertMirrorToNormal(int index)
     // before the state is saved, otherwise copy mode would rewrite the
     // arrangement the user made for that output.
     auto *config = output->config();
-    const bool hasSavedPosition = config && config->isInitializeSucceeded()
+    const bool hasSavedPosition = configurationReady(config)
         && (!config->xIsDefaultValue() || !config->yIsDefaultValue());
     const QPoint savedPosition(static_cast<int>(hasSavedPosition ? config->x() : 0),
                                static_cast<int>(hasSavedPosition ? config->y() : 0));
@@ -1501,7 +1505,7 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
 
             Output *output = outputFor(state.output);
             OutputConfig *outputConfig = output ? output->config() : nullptr;
-            if (!outputConfig || !outputConfig->isInitializeSucceeded()
+            if (!configurationReady(outputConfig)
                 || !hasSavedOutputState(outputConfig)) {
                 configsValid = false;
                 break;
