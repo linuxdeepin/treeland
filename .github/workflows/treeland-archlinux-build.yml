@@ -11,7 +11,9 @@ on:
 jobs:
   container:
     runs-on: ubuntu-latest
-    container: archlinux:latest
+    container:
+      image: archlinux:latest
+      options: --shm-size=256m
     steps:
       - name: Run in container
         run: |
