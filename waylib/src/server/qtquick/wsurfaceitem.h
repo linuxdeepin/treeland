@@ -133,6 +133,7 @@ public:
         RejectEvent = 0x2,
         NonLive = 0x4,
         DelegateForSubsurface = 0x8,
+        DisableFramePacing = 0x10,
     };
     Q_ENUM(Flag)
     Q_DECLARE_FLAGS(Flags, Flag)

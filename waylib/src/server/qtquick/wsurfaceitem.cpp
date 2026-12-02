@@ -251,7 +251,7 @@ public:
             if (bufferChanged && assignBuffer(surface->buffer()))
                 q->update();
 
-            if (Q_LIKELY((q->isVisible() || lastRendered) && live))
+            if (Q_LIKELY((q->isVisible() || lastRendered) && live && framePacingEnabled))
                 surface->scheduleFrameIfNeeded();
         });
 
@@ -275,7 +275,7 @@ public:
 
         if (frameDoneConnection)
             QObject::disconnect(frameDoneConnection);
-        if (!q->window()) // maybe null due to item not fully initialized
+        if (!framePacingEnabled || !q->window())
             return;
 
         auto rw = q->outputRenderWindow();
@@ -372,6 +372,7 @@ public:
     mutable QMetaObject::Connection updateTextureConnection;
     bool dontCacheLastBuffer = false;
     bool live = true;
+    bool framePacingEnabled = true;
     bool ignoreBufferOffset = false;
     bool lastRendered = false;
     QAtomicInteger<bool> rendered = false;
@@ -833,12 +834,18 @@ void WSurfaceItem::setFlags(const Flags &newFlags)
 
     if (d->surfaceFlags == newFlags)
         return;
+    const bool framePacingChanged = d->surfaceFlags.testFlag(DisableFramePacing)
+        != newFlags.testFlag(DisableFramePacing);
     d->surfaceFlags = newFlags;
     d->updateEventItem(false);
 
     if (auto content = d->getItemContent()) {
         content->setCacheLastBuffer(!newFlags.testFlag(DontCacheLastBuffer));
         content->setLive(!newFlags.testFlag(NonLive));
+    }
+    if (auto *content = framePacingChanged ? findItemContent() : nullptr) {
+        content->d_func()->framePacingEnabled = !newFlags.testFlag(DisableFramePacing);
+        content->d_func()->updateFrameDoneConnection();
     }
 
     if (d->surface) {
@@ -1352,6 +1359,13 @@ void WSurfaceItemPrivate::initForDelegate()
         newContentContainer->setScale(1.0 / surfaceSizeRatio);
     }
     contentContainer = newContentContainer.release();
+    if (surfaceFlags.testFlag(WSurfaceItem::DisableFramePacing)) {
+        auto *content = delegate ? contentContainer->findChild<WSurfaceItemContent *>() : getItemContent();
+        if (content) {
+            content->d_func()->framePacingEnabled = false;
+            content->d_func()->updateFrameDoneConnection();
+        }
+    }
 
     updateEventItem(false);
     updateBoundingRect();
