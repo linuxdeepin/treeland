@@ -30,6 +30,8 @@ Fixture 补齐三个 headless 输出，每个 Session 持有独立的 output 协
 - A 的 UI 设置系统缩放为 1.5，A/B 读取同一个 OutputConfig，屏幕逻辑宽度相同；切换到 B 或恢复 A 后物理缩放一直是 1.5。窗口列表与任务栏专属区域仍独立。
 - 同一物理输出对应不同的 SessionOutput，两个面板各自贴底；专属区域分别为 40/60，切换时物理输出只发布当前用户的区域，恢复 A 后回到 40。
 - A 切换到第二工作区后激活 B，B 的当前工作区保持独立；恢复 A 后仍保留原选择。
+- 通过后端注册测试指针，验证 A 的客户端在切到 B 后仍保有 pointer capability，并保留切换前绑定的 `wl_pointer`，覆盖账户往返。
+- 切到 B 后，物理指针只属于 B 的 seat，A 的 native seat 没有指针或键盘焦点。
 - B 使用 A 的私有 foreign-toplevel identifier 请求预览，真实预览回调不包含 A 窗口。identifier 在各 Session 内独立分配，重复数值可以合法指向 B 自己的窗口。
 
 尚未覆盖：跨账户进程凭据验证、真实输入注入、屏幕配置、亮度和显示提交失败、

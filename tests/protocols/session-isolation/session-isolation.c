@@ -810,6 +810,8 @@ int protocol_test_run(const char *socket_name)
     unsigned a_shortcut_failures = 0, b_shortcut_failures = 0;
     struct zwlr_output_manager_v1 *a_outputs = NULL, *b_outputs = NULL;
     struct output_observer a_heads = {0}, b_heads = {0};
+    struct client_seat a_seat = {0};
+    struct wl_pointer *a_pointer = NULL;
     int b_scale_events_before = 0;
 
     REQUIRE(invoke_on_server_thread(isolation_read, &state), "read session fixture");
@@ -819,6 +821,12 @@ int protocol_test_run(const char *socket_name)
     }
     REQUIRE(client_connect(&a, socket_name) && client_connect(&b, state.socket_name),
             "connect two independent sessions");
+    REQUIRE(client_bind_seat(&a, 5, &a_seat)
+                && (a_seat.capabilities & WL_SEAT_CAPABILITY_POINTER),
+            "session A advertises the backend pointer");
+    a_pointer = wl_seat_get_pointer(a_seat.seat);
+    REQUIRE(a_pointer && wl_display_roundtrip(a.display) >= 0,
+            "bind the pointer before switching accounts");
     REQUIRE(test_prelaunch_isolation(&a, &b) == 0,
             "same appId/instanceId splash requests and closure remain inside each Session");
     REQUIRE(observe(&a, &a_live) && observe(&b, &b_live), "bind before windows exist");
@@ -905,6 +913,8 @@ int protocol_test_run(const char *socket_name)
 
     REQUIRE(invoke_on_server_thread(isolation_switch_b, NULL), "activate session B");
     switched = 1;
+    REQUIRE(invoke_on_server_thread(isolation_read, &state) && state.isolated_input,
+            "hardware pointer belongs only to B and A has no native input focus");
     REQUIRE(invoke_on_server_thread(isolation_read, &state)
             && state.a_current_workspace == 1 && state.b_current_workspace == 0 && state.active_managers
             && state.a_shortcut && state.b_shortcut && !state.foreign_shortcut
@@ -921,6 +931,8 @@ int protocol_test_run(const char *socket_name)
             && a_heads.head_count == 3 && b_heads.head_count == 3
             && !a_heads.head_finished_count && !b_heads.head_finished_count,
             "account switch updates existing heads without adding or finishing screens");
+    REQUIRE(a_seat.capabilities & WL_SEAT_CAPABILITY_POINTER,
+            "inactive session A retains the capability of its bound pointer");
     preview = treeland_foreign_toplevel_manager_v3_get_dock_preview_context(b_live.custom, b_window.surface);
     treeland_dock_preview_context_v3_add_listener(preview, &preview_listener, NULL);
     struct wl_array identifiers;
@@ -958,8 +970,9 @@ cleanup:
                 if (!invoke_on_server_thread(isolation_reactivate_b, NULL)
                     || !invoke_on_server_thread(isolation_restore_a, NULL)
                     || wl_display_roundtrip(a.display) < 0
-                    || a_heads.head_count != 3 || a_heads.head_finished_count != 0) {
-                    fprintf(stderr, "FAIL: repeated account switches grew the output head list\n");
+                    || a_heads.head_count != 3 || a_heads.head_finished_count != 0
+                    || !(a_seat.capabilities & WL_SEAT_CAPABILITY_POINTER)) {
+                    fprintf(stderr, "FAIL: repeated account switches changed output heads or lost the pointer capability\n");
                     result = 1;
                     break;
                 }
@@ -967,6 +980,8 @@ cleanup:
         }
     }
     if (a.display) {
+        if (a_pointer) wl_pointer_release(a_pointer);
+        client_seat_destroy(&a_seat);
         panel_destroy(&a_panel);
         xdg_toplevel_client_destroy(&a_window);
         client_disconnect(&a);
