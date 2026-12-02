@@ -33,7 +33,7 @@ namespace {
 void setPrimaryOutputConfig(Output *output)
 {
     auto *server = WaylandServer::instance();
-    if (!server)
+    if (!server || !output)
         return;
 
     auto *config = server->globalConfig();
@@ -149,7 +149,8 @@ void RootSurfaceContainer::destroyForSurface(SurfaceWrapper *wrapper)
 void RootSurfaceContainer::addOutput(Output *output)
 {
     m_outputModel->addObject(output);
-    m_outputLayout->autoAdd(output->output());
+    if (auto *native = output->output())
+        m_outputLayout->autoAdd(native);
     if (!m_primaryOutput)
         setPrimaryOutput(output);
 
@@ -175,11 +176,12 @@ void RootSurfaceContainer::addOutput(Output *output)
     // switching) while its WOutput lives on, so the handler must not capture it,
     // and UniqueConnection keeps one handler per WOutput however often the
     // output is registered again.
-    QObject::connect(output->output(),
-                     &WOutput::enabledChanged,
-                     this,
-                     &RootSurfaceContainer::onOutputEnabledChanged,
-                     Qt::UniqueConnection);
+    if (auto *native = output->output())
+        QObject::connect(native,
+                         &WOutput::enabledChanged,
+                         this,
+                         &RootSurfaceContainer::onOutputEnabledChanged,
+                         Qt::UniqueConnection);
 }
 
 void RootSurfaceContainer::onOutputEnabledChanged()
@@ -235,7 +237,10 @@ void RootSurfaceContainer::removeOutput(Output *output)
     const QPointF cursorPosition = m_cursor->position();
     const bool cursorWasOnOutput = output->geometry().contains(cursorPosition);
 
-    m_outputLayout->remove(output->output());
+    // A wrapper that is already invalidated has no native output left to drop
+    // from the layout.
+    if (auto *native = output->output())
+        m_outputLayout->remove(native);
     SurfaceContainer::removeOutput(output);
 
     if (!cursorWasOnOutput)
@@ -570,16 +575,17 @@ void RootSurfaceContainer::updateSurfaceOutputs(SurfaceWrapper *surface,
     const auto &allOutputs = m_outputModel->objects();
     int enabledOutputs = 0;
     for (auto *output : allOutputs) {
-        if (output->output()->isEnabled())
+        if (auto *native = output->output(); native && native->isEnabled())
             ++enabledOutputs;
     }
 
     if (surface->type() != SurfaceWrapper::Type::Layer) {
         for (auto *output : m_outputModel->objects()) {
-            if (!output->output()->isEnabled())
+            auto *native = output->output();
+            if (!native || !native->isEnabled())
                 continue;
 
-            outputs.append(output->output());
+            outputs.append(native);
             if (outputs.size() > 1)
                 break;
         }
@@ -601,9 +607,9 @@ void RootSurfaceContainer::updateSurfaceOutputs(SurfaceWrapper *surface,
     }
     // A new window's initial position is (0,0) before placement, so geometry-based
     // intersection may not include ownsOutput. Add it to keep outputs consistent.
-    if (surface->positionAutomatic() && surface->ownsOutput()
-        && !outputs.contains(surface->ownsOutput()->output()))
-        outputs.append(surface->ownsOutput()->output());
+    auto *owns = surface->ownsOutput();
+    if (surface->positionAutomatic() && owns && owns->output() && !outputs.contains(owns->output()))
+        outputs.append(owns->output());
     surface->noteOutputsUpdate(reason,
                                enabledOutputs,
                                static_cast<int>(allOutputs.size()),

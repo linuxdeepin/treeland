@@ -11,6 +11,8 @@
 #include <wlayersurface.h>
 #include <woutput.h>
 #include <wlr_all.h>
+#include <QSignalSpy>
+
 namespace {
 SurfaceWrapper *g_wrapper = nullptr;
 SurfaceWrapper *g_window = nullptr;
@@ -60,6 +62,24 @@ extern "C" void layer_shell_remove_primary_output(void *data) {
     }
     state.primary_after = root->primaryOutput() != nullptr;
     state.outputs_after = root->outputs().size();
+    *static_cast<layer_shell_output_removal_state *>(data) = state;
+}
+extern "C" void layer_shell_add_output(void *data) {
+    layer_shell_output_removal_state state {};
+    auto *root = WaylandServer::instance()->rootSurfaceContainer();
+    const auto before = root->outputs().size();
+    QSignalSpy inserted(qobject_cast<QAbstractItemModel *>(root->outputModel()),
+                        &QAbstractItemModel::rowsInserted);
+    // A newly named output is registered only once its per-output DConfig is
+    // ready, which can be asynchronous; wait for the model instead of assuming
+    // the add completed. The add itself re-runs output assignment for every
+    // surface, the path that used to read the Output the previous removal had
+    // already deleted.
+    add_headless_output(WaylandServer::instance()->backend(), false);
+    if (root->outputs().size() == before)
+        inserted.wait(5000);
+    state.outputs_after = root->outputs().size();
+    state.primary_after = root->primaryOutput() != nullptr;
     *static_cast<layer_shell_output_removal_state *>(data) = state;
 }
 extern "C" void layer_shell_read_window_state(void *data) {

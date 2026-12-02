@@ -13,6 +13,7 @@
 #include <unistd.h>
 extern void layer_shell_read_state(void *data);
 extern void layer_shell_remove_primary_output(void *data);
+extern void layer_shell_add_output(void *data);
 extern void layer_shell_read_window_state(void *data);
 struct events { uint32_t serial, width, height; unsigned int configure, closed; };
 static void configure(void *d, struct zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t width, uint32_t height) { (void)s; struct events *e=d; e->serial=serial; e->width=width; e->height=height; e->configure++; }
@@ -114,6 +115,27 @@ int protocol_test_run(const char *socket) {
     // No output left: the primary is cleared and the floating surface is closed
     // instead of being re-homed to a destroyed output.
     if (removal.primary_after || removal.outputs_after != 0 || ef.closed != 1)
+        goto fail_removal;
+
+    // The window outlives the output it used to live on. Its output link has to be
+    // cleared when that Output object is deleted, not left dangling until the next
+    // output update reads freed memory.
+    stage = 14;
+    if (!invoke_on_server_thread(layer_shell_read_window_state, &window_state)
+        || !window_state.mapped || window_state.owns_output)
+        goto fail_removal;
+
+    // Plugging the screen back in re-runs output assignment for every surface; it
+    // must pick up the new primary instead of dereferencing the removed output.
+    stage = 15;
+    if (!invoke_on_server_thread(layer_shell_add_output, &removal) || !removal.outputs_after
+        || !removal.primary_after || wl_display_roundtrip(c.display) < 0)
+        goto fail_removal;
+    stage = 16;
+    // The window is re-owned, not repositioned: adding an output only assigns
+    // ownership, the geometry keeps whatever the removal left behind.
+    if (!invoke_on_server_thread(layer_shell_read_window_state, &window_state)
+        || !window_state.mapped || !window_state.owns_output || !window_state.owns_primary)
         goto fail_removal;
 
     xdg_toplevel_client_destroy(&window); zwlr_layer_surface_v1_destroy(floating); zwlr_layer_surface_v1_destroy(layer); zwlr_layer_shell_v1_destroy(shell); wl_buffer_destroy(floatingBuffer); wl_buffer_destroy(buffer); wl_surface_destroy(floatingSurface); wl_surface_destroy(surface); wl_output_destroy(output); wl_shm_destroy(shm); wl_compositor_destroy(compositor); client_disconnect(&c); return 0;

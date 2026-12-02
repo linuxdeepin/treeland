@@ -75,7 +75,8 @@ PictureControlV2Private::PictureControlV2Private(PictureControlV2 *_q, wl_resour
     // (invalid_output) instead of the initial values, and the object is inert
     // from the start: no output model tracking, no recovery.
     auto *output = WaylandServer::instance()->getOutputByUuid(uuid);
-    if (!output || !output->output()->isEnabled()) {
+    auto *native = output ? output->output() : nullptr;
+    if (!native || !native->isEnabled()) {
         send_result(commit_result_invalid_output);
         becomeInert();
         return;
@@ -218,7 +219,8 @@ void PictureControlV2Private::commit(Resource *resource)
     // v2: range validation happens on the set_* requests with a fatal protocol
     // error, so a commit only fails for output-related reasons
     // (invalid_output, unsupported, failed).
-    if (!controlOutput || !controlOutput->output()->isEnabled()) {
+    auto *native = controlOutput ? controlOutput->output() : nullptr;
+    if (!native || !native->isEnabled()) {
         pendingColorTemperature.reset();
         pendingBrightness.reset();
         // invalid_output is the last event this object ever sends: it becomes
@@ -314,9 +316,10 @@ void OutputManagerV2Private::destroy(Resource *resource)
 void OutputManagerV2Private::set_primary_output(Resource *resource, const QString &uuid)
 {
     auto *o = WaylandServer::instance()->getOutputByUuid(uuid);
+    auto *native = o ? o->output() : nullptr;
     // v2: an empty or unknown uuid, and a disabled output, are rejected via
     // primary_output_failed instead of a protocol error.
-    if (!q->isActive() || !o || !o->output()->isEnabled()) {
+    if (!q->isActive() || !native || !native->isEnabled()) {
         send_primary_output_failed(resource->handle, primary_output_failed_reason_invalid_output);
         return;
     }
@@ -326,7 +329,7 @@ void OutputManagerV2Private::set_primary_output(Resource *resource, const QStrin
     // requires a primary_output event to confirm every set_primary_output
     // request, so confirm same-value requests explicitly.
     const bool changed = container->primaryOutput() != o;
-    q->session()->outputManager()->setPrimaryOutput(o->output()->name());
+    q->session()->outputManager()->setPrimaryOutput(native->name());
     if (!changed)
         q->onPrimaryOutputChanged();
 }

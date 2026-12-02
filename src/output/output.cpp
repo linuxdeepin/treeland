@@ -22,6 +22,7 @@
 #include <winputpopupsurface.h>
 #include <winputpopupsurfaceitem.h>
 #include <wlayersurface.h>
+#include <woutput.h>
 #include <woutputhelper.h>
 #include <woutputitem.h>
 #include <woutputlayout.h>
@@ -54,7 +55,8 @@ QString Output::getOutputId(wlr_output *output)
 
 QString Output::getOutputId()
 {
-    return getOutputId(output()->handle());
+    auto *native = output();
+    return native ? getOutputId(native->handle()) : QString();
 }
 
 Output *Output::create(WOutput *output, QQmlEngine *engine, QObject *parent)
@@ -172,6 +174,11 @@ Output::Output(WOutput *output, QObject *parent)
             this, &Output::minimizedSurfacesChanged);
     connect(WaylandServer::instance(), &WaylandServer::desktopChanged,
             this, &Output::arrangeAllSurfaces);
+
+    // Safety net for a wrapper that outlives its WOutput, e.g. one kept alive by
+    // deleteLater() while the backend tears the native output down. The primary
+    // point is ~Output(), so this covers only the window before that.
+    connect(output, &WOutput::beforeDestroy, this, &Output::invalidate, Qt::DirectConnection);
 }
 
 void Output::setOutputItem(WOutputItem *item)
@@ -184,6 +191,11 @@ void Output::setOutputItem(WOutputItem *item)
 
 Output::~Output()
 {
+    // Nothing may outlive this wrapper while still holding it as its ownsOutput().
+    // Doing it here makes the invariant part of the type: every deletion path gets
+    // it, including the ones that only delete later or run at shutdown.
+    invalidate();
+
     // Mirror outputs reuse the source output's hardware layers. Detach them
     // explicitly before destroying the viewport so that the output gets a new
     // frame and stale hardware-plane contents (notably the cursor) are cleared.
@@ -212,12 +224,16 @@ bool Output::isSource() const
 
 void Output::updatePositionFromLayout()
 {
-    WOutputLayout *layout = output()->layout();
+    auto *native = output();
+    if (!native)
+        return;
+
+    WOutputLayout *layout = native->layout();
     if (!layout) {
         return;
     }
 
-    auto *layoutOutput = wlr_output_layout_get(layout->handle(), output()->handle());
+    auto *layoutOutput = wlr_output_layout_get(layout->handle(), native->handle());
     if (!layoutOutput) {
         return;
     }
@@ -441,7 +457,11 @@ double Output::calcPreferredScale(double widthPx, double heightPx, double widthM
 
 qreal Output::preferredScaleFactor(const QSize &pixelSize) const
 {
-    auto o = output()->handle();
+    auto *native = output();
+    if (!native)
+        return 1.0;
+
+    auto o = native->handle();
     return calcPreferredScale(pixelSize.width(), pixelSize.height(), o->phys_width, o->phys_height);
 }
 
@@ -534,15 +554,16 @@ void Output::rotationOutput(WOutput::Transform transform)
 
 void Output::applyPendingGeometry(bool rotateViewport)
 {
-    auto *handle = output() ? output()->handle() : nullptr;
-    if (!handle)
+    auto *native = output();
+    if (!native)
         return;
 
+    auto *handle = native->handle();
     QSize mode = handle->current_mode
         ? QSize(handle->current_mode->width, handle->current_mode->height)
         : QSize(handle->width, handle->height);
-    auto transform = output()->orientation();
-    qreal scale = output()->scale();
+    auto transform = native->orientation();
+    qreal scale = native->scale();
 
     // A staged mode/transform/scale is not committed yet, but the QML item and
     // viewport must already match it, otherwise the frame that commits the new
@@ -588,15 +609,20 @@ WOutputHelper::ExtraState Output::extraState() const
 
 void Output::enable()
 {
+    // Nothing left to enable once the native output is gone.
+    auto *native = output();
+    if (!native)
+        return;
+
     // Enable on default
-    auto wlrOutput = output()->handle();
+    auto wlrOutput = native->handle();
     WOutputStateGuard newState;
     // Don't care for WOutput::isEnabled, must do WOutput::commit here,
     // In order to ensure trigger wlr_output frame signal, WOutputRenderWindow
     // needs this signal to render next frame. Because the frame signal
     // may be emitted before WOutputRenderWindow::attach, if no commit here,
     // WOutputRenderWindow will ignore this output on render.
-    const bool cachedEnabled = output()->property("_Enabled").toBool();
+    const bool cachedEnabled = native->property("_Enabled").toBool();
     const bool outputEnabled = wlrOutput->enabled;
     if (!cachedEnabled || !outputEnabled) {
         if (!wlrOutput->current_mode) {
@@ -609,7 +635,7 @@ void Output::enable()
             }
         } else {
             // TODO: read user config
-            wlr_output_state_set_scale(newState.get(), preferredScaleFactor(output()->size()));
+            wlr_output_state_set_scale(newState.get(), preferredScaleFactor(native->size()));
         }
         wlr_output_state_set_enabled(newState.get(), true);
         const bool commitOk = wlr_output_commit_state(wlrOutput, newState.get());
@@ -618,7 +644,7 @@ void Output::enable()
             return;
         }
         applyPendingGeometry();
-        output()->setProperty("_Enabled", true);
+        native->setProperty("_Enabled", true);
         qCInfo(lcTlOutput) << "Enabled output" << wlrOutput->name
                            << "cached:" << cachedEnabled
                            << "was enabled:" << outputEnabled;
@@ -703,9 +729,29 @@ void Output::removeSurface(SurfaceWrapper *surface)
 
 WOutput *Output::output() const
 {
-    auto o = m_item->output();
-    Q_ASSERT(o);
-    return o;
+    // The only validity test: a wrapper that was invalidated and a wrapper whose
+    // WOutput is already gone both report null, so callers just null-check this.
+    if (m_invalidated || !m_item)
+        return nullptr;
+    return m_item->output();
+}
+
+void Output::invalidate()
+{
+    if (m_invalidated)
+        return;
+
+    // Report output() as gone before detaching, so the ownsOutputChanged handlers
+    // cannot hand a surface back to this wrapper.
+    m_invalidated = true;
+
+    // OutputManager::outputRemoved() only re-homes the surfaces of the current
+    // workspace and only while another output is left; everything else would keep
+    // ownsOutput() pointing at freed memory and crash on the next
+    // updateSurfaceOutputs().
+    const auto owned = surfaces(); // copy: setOwnsOutput() mutates this list
+    for (auto *surface : owned)
+        surface->setOwnsOutput(nullptr);
 }
 
 WOutputItem *Output::outputItem() const
@@ -1183,6 +1229,9 @@ void Output::applyOutputColorConfig()
     auto applyConfig = [this, outputConfig] {
         if (config() != outputConfig)
             return;
+        auto *native = output();
+        if (!native)
+            return;
         // Color temperature is implemented with the gamma LUT. When the output
         // has no LUT the value can never be applied, so do not request it:
         // setOutputColor() would report Unsupported and return before the
@@ -1192,7 +1241,7 @@ void Output::applyOutputColorConfig()
         // though the brightness is in the persisted config. Restoring the
         // brightness alone is as much as this hardware can honour.
         const bool colorTemperatureSupported =
-            wlr_output_get_gamma_size(output()->handle()) > 0;
+            wlr_output_get_gamma_size(native->handle()) > 0;
         setOutputColor(outputConfig->brightness(),
                        colorTemperatureSupported
                            ? static_cast<uint32_t>(outputConfig->colorTemperature())
@@ -1269,6 +1318,15 @@ void Output::setOutputColor(qreal brightness,
                             std::function<void(CommitColorResult)> resultCallback)
 {
     auto *targetConfig = config();
+    // Everything below talks to the native output; without one there is nothing
+    // to commit, and output() may already report null here.
+    auto *native = output();
+    if (!native) {
+        if (resultCallback)
+            resultCallback(CommitColorResult::Failed);
+        return;
+    }
+    const auto outputName = native->name();
     const bool brightnessRequested = brightness >= 0;
     const bool colorTemperatureRequested = colorTemperature != 0;
 
@@ -1280,14 +1338,14 @@ void Output::setOutputColor(qreal brightness,
     brightness = qBound(0.0, brightness, 1.0);
     colorTemperature = std::clamp(colorTemperature, 1000u, 20000u);
 
-    const size_t gammaSize = wlr_output_get_gamma_size(output()->handle());
+    const size_t gammaSize = wlr_output_get_gamma_size(native->handle());
     if (gammaSize == 0 && colorTemperatureRequested) {
         // No gamma LUT: a requested color temperature cannot be applied at all.
         // Report unsupported before touching backlight or config so that the
         // protocol promise "settings remain unchanged" holds.
         if (resultCallback)
             resultCallback(CommitColorResult::Unsupported);
-        qCWarning(lcTlOutput) << " Output " << output()->name()
+        qCWarning(lcTlOutput) << " Output " << outputName
                              << " does not support gamma LUT! Brightness and color temperature adjustments through gamma will have no effect.";
         return;
     }
@@ -1331,7 +1389,7 @@ void Output::setOutputColor(qreal brightness,
         if (resultCallback)
             resultCallback(backlightApplied ? CommitColorResult::Success
                                             : CommitColorResult::Failed);
-        qCWarning(lcTlOutput) << " Output " << output()->name()
+        qCWarning(lcTlOutput) << " Output " << outputName
                              << " does not support gamma LUT! Brightness and color temperature adjustments through gamma will have no effect.";
         return;
     }
@@ -1359,7 +1417,7 @@ void Output::setOutputColor(qreal brightness,
                                                    g.constData(),
                                                    b.constData());
     if (!tr) {
-        qCWarning(lcTlOutput) << "Failed to create color transform for lut_3x1d on output" << output()->name();
+        qCWarning(lcTlOutput) << "Failed to create color transform for lut_3x1d on output" << outputName;
         if (resultCallback)
             resultCallback(CommitColorResult::Failed);
         return;
@@ -1370,7 +1428,7 @@ void Output::setOutputColor(qreal brightness,
     auto *outputHelper = renderWindow->getOutputHelper(viewport);
     outputHelper->setExtraState(newState);
 
-    outputHelper->scheduleCommitJob([this, targetConfig, brightness, colorTemperature, newState, resultCallback](bool success, WOutputHelper::ExtraState state) {
+    outputHelper->scheduleCommitJob([this, targetConfig, outputName, brightness, colorTemperature, newState, resultCallback](bool success, WOutputHelper::ExtraState state) {
         if (state == newState) {
             if (config() != targetConfig) {
                 if (resultCallback)
@@ -1382,7 +1440,7 @@ void Output::setOutputColor(qreal brightness,
                 resultCallback(success ? CommitColorResult::Success : CommitColorResult::Failed);
             if (!success) {
                 qCWarning(lcTlOutput) << "Failed to apply brightness and color temperature settings to output"
-                                          << output()->name();
+                                          << outputName;
             } else {
                 targetConfig->setBrightness(brightness);
                 targetConfig->setColorTemperature(colorTemperature);

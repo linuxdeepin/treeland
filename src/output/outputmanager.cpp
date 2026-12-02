@@ -104,7 +104,8 @@ bool stageOutputConfig(Output *output,
                        double scale,
                        bool adaptiveSync)
 {
-    if (!output || width <= 0 || height <= 0 || refresh <= 0 || scale <= 0.0)
+    if (!output || !output->output() || width <= 0 || height <= 0 || refresh <= 0
+        || scale <= 0.0)
         return false;
 
     qCInfo(lcTlOutput) << "Restoring output" << output->output()->name()
@@ -410,7 +411,10 @@ void OutputManager::backendStarted()
 void OutputManager::wakePoweredOffOutputs()
 {
     for (auto *output : std::as_const(m_outputs)) {
-        auto *wlrOutput = output->output()->handle();
+        auto *native = output ? output->output() : nullptr;
+        if (!native)
+            continue;
+        auto *wlrOutput = native->handle();
         if (wlrOutput->enabled || !wlrOutput->current_mode
             || !m_powerOffOutputs.contains(wlrOutput)) {
             continue;
@@ -467,6 +471,11 @@ void OutputManager::outputRemoved(WOutput *output)
 
     m_powerOffOutputs.remove(output->handle());
 
+    // The windows that still point at this output are detached by ~Output(), which
+    // every deletion path runs. It matters here: workspaceSurfaces() only covers the
+    // current workspace and onScreenRemoved() re-homes them only while another
+    // output is left, so anything else would keep an ownsOutput() that dangles once
+    // the wrapper is freed.
     delete o;
     Q_EMIT outputsChanged();
 }
@@ -1116,6 +1125,8 @@ Output *OutputManager::convertMirrorToNormal(int index)
 
     removeFromRootContainer(output);
     m_outputs.removeAt(index);
+    // The mirror is destroyed synchronously below; its destructor detaches every
+    // window that still points at it.
     delete output;
 
     Output *replacement = createNormalOutput(woutput);
@@ -1245,6 +1256,12 @@ void OutputManager::applyOutputGroups()
             qCWarning(lcTlOutput) << "Failed to register mirror output" << output->uuid();
         }
         replacement->enable();
+        // The wrapper left every container but still owns the windows of this
+        // screen. Hand them to the source the mirror shows before deleteLater()
+        // frees the output they point at. The list is copied because
+        // setOwnsOutput() removes each surface from the wrapper's own list.
+        const auto owned = output->surfaces();
+        m_rootContainer->moveSurfacesToOutput(owned, source, output);
         output->deleteLater();
     }
 
@@ -1846,7 +1863,7 @@ void OutputManager::answerPendingConfiguration(bool ok)
 
         for (const WOutputState &state : std::as_const(m_pendingOutputConfig.states)) {
             auto *output = outputFor(state.output);
-            if (!output) {
+            if (!output || !output->output()) {
                 continue;
             }
             if (state.enabled) {
