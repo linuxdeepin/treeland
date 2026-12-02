@@ -775,17 +775,19 @@ void SeatManager::activateSessionSeats(SessionSeatManager *domain)
     QMap<QString, WCursor *> cursors;
     cursors.swap(m_parkedCursors);
     for (auto *seat : previous) {
-        // Clear focus and terminate grabs while the old cursor still belongs to
-        // this seat, so cancellation is delivered only to the old Session.
-        seat->clearKeyboardFocusSurface();
-        seat->clearKeyboardFocusWindow();
-        wlr_seat_pointer_notify_clear_focus(seat->handle());
+        // End grabs before clearing focus so a grab cannot intercept the clear.
+        // Keep the old cursor attached until cancellation is complete.
         wlr_seat_keyboard_end_grab(seat->handle());
         wlr_seat_pointer_end_grab(seat->handle());
         wlr_seat_touch_end_grab(seat->handle());
+        seat->clearKeyboardFocusSurface();
+        seat->clearKeyboardFocusWindow();
+        wlr_seat_pointer_notify_clear_focus(seat->handle());
         wlr_seat_client *client;
         wl_list_for_each(client, &seat->handle()->clients, link)
             wlr_seat_touch_notify_cancel(seat->handle(), client);
+        // Parking a session's hardware must not revoke its protocol devices.
+        seat->setDeviceCapabilityUpdatesEnabled(false);
         if (m_backend) {
             for (auto *device : m_backend->inputDeviceList()) {
                 if (seat->deviceList().contains(device))
@@ -815,6 +817,8 @@ void SeatManager::activateSessionSeats(SessionSeatManager *domain)
         Q_EMIT seatAdded(seat);
     if (m_backend)
         assignExistingDevices(m_backend);
+    for (auto *seat : std::as_const(m_seats))
+        seat->setDeviceCapabilityUpdatesEnabled(true);
     m_parkedCursors.swap(cursors);
 }
 

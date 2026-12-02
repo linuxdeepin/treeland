@@ -416,6 +416,7 @@ public:
     WCursor *cursor = nullptr;
     QPointer<WPointerGesturesV1> gesture;
     QVector<WInputDevice*> deviceList;
+    bool deviceCapabilityUpdatesEnabled = true;
     QVector<WInputDevice*> touchDeviceList;
     QPointer<WSeatEventFilter> eventFilter;
     QPointer<QWindow> focusWindow;
@@ -725,6 +726,9 @@ void WSeatPrivate::connect()
 
 void WSeatPrivate::updateCapabilities()
 {
+    if (!deviceCapabilityUpdatesEnabled)
+        return;
+
     uint32_t caps = 0;
 
     for (auto device : std::as_const(deviceList)) {
@@ -1032,6 +1036,17 @@ void WSeat::detachInputDevice(WInputDevice *device)
     d->detachInputDevice(device);
 
     if (isValid())
+        d->updateCapabilities();
+}
+
+void WSeat::setDeviceCapabilityUpdatesEnabled(bool enabled)
+{
+    W_D(WSeat);
+    if (d->deviceCapabilityUpdatesEnabled == enabled)
+        return;
+
+    d->deviceCapabilityUpdatesEnabled = enabled;
+    if (enabled && isValid())
         d->updateCapabilities();
 }
 

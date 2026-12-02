@@ -31,6 +31,7 @@ struct isolation_state {
     int preview_requests;
     int foreign_preview_surfaces;
     int independent_seats;
+    int isolated_input;
     int protocol_socket_ownership;
     int independent_desktops;
     int inactive_surfaces_stopped;
