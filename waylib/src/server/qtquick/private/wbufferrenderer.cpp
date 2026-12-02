@@ -329,6 +329,20 @@ QTransform WBufferRenderer::inputMapToOutput(const QRectF &sourceRect, const QRe
     return t;
 }
 
+void WBufferRenderer::beginRender(wlr_buffer *renderTarget, qreal devicePixelRatio,
+                                  RenderFlags flags, WGlobal::ColorLoadPolicy mode)
+{
+    Q_ASSERT(!state.buffer);
+    Q_ASSERT(renderTarget);
+    Q_ASSERT(m_output);
+
+    Q_EMIT beforeRendering();
+
+    beginRenderImpl(wlr_buffer_lock(renderTarget),
+                    QSize(renderTarget->width, renderTarget->height),
+                    devicePixelRatio, flags, mode);
+}
+
 wlr_buffer *WBufferRenderer::beginRender(const QSize &pixelSize, qreal devicePixelRatio,
                                         uint32_t format, RenderFlags flags,
                                         WGlobal::ColorLoadPolicy mode)
@@ -381,6 +395,15 @@ wlr_buffer *WBufferRenderer::beginRender(const QSize &pixelSize, qreal devicePix
     if (!buffer)
         return nullptr;
 
+    if (!beginRenderImpl(buffer, pixelSize, devicePixelRatio, flags, mode))
+        return nullptr;
+
+    return buffer;
+}
+
+bool WBufferRenderer::beginRenderImpl(wlr_buffer *buffer, const QSize &pixelSize, qreal devicePixelRatio,
+                                      RenderFlags flags, WGlobal::ColorLoadPolicy mode)
+{
     if (!m_renderHelper)
         m_renderHelper = new WRenderHelper(m_output->renderer());
     m_renderHelper->setSize(pixelSize);
@@ -390,7 +413,7 @@ wlr_buffer *WBufferRenderer::beginRender(const QSize &pixelSize, qreal devicePix
     auto rt = m_renderHelper->acquireRenderTarget(wd->renderControl, buffer, mode);
     if (rt.isNull()) {
         wlr_buffer_unlock(buffer);
-        return nullptr;
+        return false;
     }
 
     // For software renderer, update the dirty parts relative to the last paint device.
@@ -437,7 +460,7 @@ wlr_buffer *WBufferRenderer::beginRender(const QSize &pixelSize, qreal devicePix
     state.renderTarget = rt;
     state.sgRenderTarget = sgRT;
 
-    return buffer;
+    return true;
 }
 
 inline static QRect scaleToRect(const QRectF &s, qreal scale) {

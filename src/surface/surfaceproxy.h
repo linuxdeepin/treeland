@@ -19,7 +19,10 @@ class SurfaceProxy : public QQuickItem
     QML_ELEMENT
 
 public:
+    enum class Purpose { Preview, Capture };
+
     explicit SurfaceProxy(QQuickItem *parent = nullptr);
+    explicit SurfaceProxy(Purpose purpose, QQuickItem *parent);
     ~SurfaceProxy() override;
 
     SurfaceWrapper *surface() const;
@@ -49,6 +52,8 @@ Q_SIGNALS:
 
 private:
     void geometryChange(const QRectF &newGeo, const QRectF &oldGeo) override;
+    void setupPreviewProxy();
+    void setupCaptureProxy();
     void updateProxySurfaceScale();
     void updateShadowGeometry();
     void updateShape();
@@ -56,6 +61,7 @@ private:
     void updateNoTitleBar();
     void updateNoDecoration();
     void updateImplicitSize();
+    void updateCaptureGeometry();
     void onSourceRadiusChanged();
     bool isFullSizeState() const;
     bool keepsClientSideMargins() const;
@@ -69,5 +75,6 @@ private:
     qreal m_proxySurfaceScale = 1;
     bool m_live = true;
     bool m_fullProxy = false;
+    const Purpose m_purpose;
     QSizeF m_maxSize;
 };

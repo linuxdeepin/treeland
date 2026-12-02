@@ -7,6 +7,7 @@
 #include "core/waylandserver.h"
 #include "core/rootsurfacecontainer.h"
 #include "surface/surfacewrapper.h"
+#include "surface/surfaceproxy.h"
 #include "output/output.h"
 #include "common/treelandlogging.h"
 #include "modules/appearance/appearanceinterfacev1.h"
@@ -79,6 +80,34 @@ wlr_ext_foreign_toplevel_image_capture_source_manager_v1 *createToplevelCaptureS
     return wlr_ext_foreign_toplevel_image_capture_source_manager_v1_create(display, 1);
 }
 
+class ToplevelCaptureSource final : public WExtImageCaptureSourceV1Impl
+{
+public:
+    ToplevelCaptureSource(SurfaceWrapper *surface, WOutput *output)
+        : WExtImageCaptureSourceV1Impl(surface->surfaceItem(), output)
+        , m_surface(surface)
+    {
+        connect(surface, &SurfaceWrapper::aboutToBeInvalidated, this, &QObject::deleteLater);
+        connect(surface, &SurfaceWrapper::ownsOutputChanged, this, &ToplevelCaptureSource::updateOutput);
+    }
+
+private:
+    void updateOutput()
+    {
+        if (auto *output = m_surface->ownsOutput())
+            setOutput(output->output());
+    }
+
+    QQuickItem *createRenderRoot(QQuickItem *parent) override
+    {
+        auto *proxy = new SurfaceProxy(SurfaceProxy::Purpose::Capture, parent);
+        proxy->setSurface(m_surface);
+        return proxy;
+    }
+
+    const QPointer<SurfaceWrapper> m_surface;
+};
+
 class SessionToplevelCapture final
     : public NativeSessionProtocol<createToplevelCaptureSource, wlr_ext_foreign_toplevel_image_capture_source_manager_v1_destroy>, public WObject
 {
@@ -119,25 +148,6 @@ void SessionToplevelCapture::capture(wlr_ext_foreign_toplevel_image_capture_sour
         return;
     }
 
-    WSurfaceItem *surfaceItem = surfaceWrapper->surfaceItem();
-    if (!surfaceItem) {
-        qCWarning(lcTlCapture) << "Could not get WSurfaceItem from SurfaceWrapper";
-        wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, nullptr);
-        return;
-    }
-
-    WSurfaceItemContent *surfaceContent = surfaceItem->findItemContent();
-    if (!surfaceContent) {
-        qCWarning(lcTlCapture) << "Could not find WSurfaceItemContent";
-        wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, nullptr);
-        return;
-    }
-
-    qCDebug(lcTlCapture) << "Found WSurfaceItemContent for capture:"
-             << "size=" << surfaceContent->size()
-             << "implicitSize=" << QSizeF(surfaceContent->implicitWidth(), surfaceContent->implicitHeight())
-             << "isTextureProvider=" << surfaceContent->isTextureProvider();
-
     auto *output = surfaceWrapper->ownsOutput() ? surfaceWrapper->ownsOutput()->output() : nullptr;
     if (!output) {
         qCWarning(lcTlCapture) << "Could not get WOutput from SurfaceWrapper";
@@ -145,14 +155,8 @@ void SessionToplevelCapture::capture(wlr_ext_foreign_toplevel_image_capture_sour
         return;
     }
 
-    auto *imageCaptureSource = new WExtImageCaptureSourceV1Impl(surfaceContent, output);
-
-    imageCaptureSource->setParent(surfaceWrapper);
-
-    bool success = wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(
-        request, imageCaptureSource->handle());
-
-    if (!success) {
+    auto *imageCaptureSource = new ToplevelCaptureSource(surfaceWrapper, output);
+    if (!imageCaptureSource->accept(request)) {
         qCWarning(lcTlCapture) << "Failed to accept foreign toplevel image capture request";
         delete imageCaptureSource;
     }
