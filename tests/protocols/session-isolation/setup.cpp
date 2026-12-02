@@ -21,6 +21,7 @@
 #include "modules/shortcut/shortcutmanager.h"
 #include "seat/seatmanager.h"
 #include <wseat.h>
+#include <winputdevice.h>
 #include <QKeyEvent>
 #include "session/sessionoutputmanager.h"
 #include "session/sessionswitcher.h"
@@ -51,6 +52,7 @@ int previewSurfaces = -1;
 int previewRequests = 0;
 int foreignPreviewSurfaces = 0;
 QPointer<WSocket> backgroundSocket;
+wlr_pointer testPointer;
 
 bool hasStoredSize(AppConfig *config, const QSize &expected)
 {
@@ -99,6 +101,9 @@ void protocol_test_setup(WaylandServer *server)
         QStringLiteral("protocol-session-isolation"), QString::fromLocal8Bit(account->pw_name));
     if (!sessionB || sessionA == sessionB)
         return;
+    // Register with the real backend so the account switch migrates the device.
+    wlr_pointer_init(&testPointer, nullptr, "session-isolation-pointer");
+    wl_signal_emit_mutable(&server->backend()->handle()->events.new_input, &testPointer.base);
     for (auto *owner : {sessionA.get(), sessionB.get()})
         DConfigManager::instance()->appConfig(owner->uid(), QStringLiteral("org.deepin.session-launch-test"));
     // Keep the background test connection dispatchable. Visibility/authorization
@@ -274,6 +279,15 @@ extern "C" void isolation_read(void *data)
     const auto active = WaylandServer::instance()->sessionManager()->activeSessionObject();
     state->independent_seats = state->independent_seats && active
         && WaylandServer::instance()->seat() == active->seatManager()->fallbackSeat();
+    if (aSeat && bSeat && active) {
+        auto *foreground = active == sessionA.get() ? aSeat : bSeat;
+        auto *background = active == sessionA.get() ? bSeat : aSeat;
+        auto *pointer = WInputDevice::fromHandle(&testPointer.base);
+        state->isolated_input = pointer && pointer->seat() == foreground
+            && !background->deviceList().contains(pointer)
+            && !background->handle()->pointer_state.focused_surface
+            && !background->handle()->keyboard_state.focused_surface;
+    }
     auto *aDesktop = sessionA->desktop();
     auto *bDesktop = sessionB->desktop();
     state->independent_desktops = sessionA->scene() != sessionB->scene()
