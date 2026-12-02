@@ -15,6 +15,8 @@ FocusScope {
     // is shown at all. Focus does not come back on its own when an ancestor
     // only becomes visible later, so re-apply it then.
     function applyFocus() {
+        if (!visible || !enabled)
+            return
         if (powerList.focusPowerButton(GreeterProxy.shutdownMenuFocus))
             return
         powerList.focusItem(GreeterProxy.shutdownMenuFocus === WaylandServer.ShutdownMenuFocus.LogOut
@@ -24,6 +26,10 @@ FocusScope {
     Component.onCompleted: applyFocus()
     onVisibleChanged: {
         if (visible)
+            applyFocus()
+    }
+    onEnabledChanged: {
+        if (enabled)
             applyFocus()
     }
 
