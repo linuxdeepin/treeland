@@ -233,6 +233,7 @@ set(HEADERS
     kernel/wlr_fwd.h
     kernel/wpointer.h
     utils/wscoplistener.h
+    utils/wresourcedestroylistener.h
     utils/wscopedvalue.h
     utils/wlogging.h
     kernel/wbackend.h
