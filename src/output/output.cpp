@@ -317,16 +317,18 @@ void Output::placeClientRequstPos(SurfaceWrapper *surface, QPoint clientRequstPo
     // titlebar above it and may create it only after the request arrived. Reserve
     // its height so the whole window, titlebar included, ends up inside.
     const qreal titlebarHeight = reservedTitlebarHeight(surface);
+    // The titlebar the request already went through is part of normalGeometry(),
+    // a titlebar created later is not yet.
+    const qreal appliedTitlebar = titlebar.isValid() ? titlebarHeight : 0;
     // Clamp the size per dimension first: the requested position can only be
     // constrained once the window is known to fit. resize() is asynchronous for
     // Wayland and Xwayland clients, so keep using the clamped size here instead
     // of reading normalGeometry() back.
-    const QSizeF requestedSize =
-            surface->normalGeometry().size() - QSizeF(0, titlebar.isValid() ? titlebarHeight : 0);
+    const QSizeF requestedSize = surface->normalGeometry().size() - QSizeF(0, appliedTitlebar);
     const QSizeF availableSize(validGeo.width(), qMax(validGeo.height() - titlebarHeight, 0.0));
     const QSizeF clampedSize = requestedSize.boundedTo(availableSize);
     if (clampedSize != requestedSize)
-        surface->resize(clampedSize);
+        surface->resize(clampedSize + QSizeF(0, appliedTitlebar));
     const QSizeF windowSize(clampedSize.width(), clampedSize.height() + titlebarHeight);
     const QPointF windowPos = QPointF(clientRequstPos) - QPointF(0, titlebarHeight);
     // A fixed position that leaves part of the window off-screen (only the

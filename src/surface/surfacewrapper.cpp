@@ -545,19 +545,32 @@ void SurfaceWrapper::setup()
         connect(xwaylandSurfaceItem,
                 &WXWaylandSurfaceItem::implicitPositionChanged,
                 this,
-                [this, xwaylandSurfaceItem]() {
+                [this, xwaylandSurface, xwaylandSurfaceItem]() {
                     if (!m_xwaylandPositionFromSurface)
                         return;
-                    // X11 applications often restore their geometry right after
-                    // the surface is set up and ask for that position again.
-                    // Such a request has to pass the same clamp as the initial
-                    // one, otherwise the window can end up outside the usable
-                    // area of the output.
                     auto *output = ownsOutput();
                     if (!output)
                         return;
-                    output->placeClientRequstPos(this,
-                                                 xwaylandSurfaceItem->implicitPosition().toPoint());
+                    if (xwaylandSurface->isBypassManager()) {
+                        // An override-redirect window is never managed: it keeps the
+                        // position its client gave it, so every move has to pass the
+                        // clamp on its own. implicitPosition() is already the window
+                        // position, the titlebar is never added.
+                        output->placeClientRequstPos(
+                                this,
+                                xwaylandSurfaceItem->implicitPosition().toPoint());
+                        return;
+                    }
+                    // The request carries the client area, while implicitPosition()
+                    // already has the titlebar padding subtracted — which depends on
+                    // whether the titlebar exists at this point. Use the request
+                    // itself so this path and setup() record the same coordinates,
+                    // and let placeClientRequstPos() apply the titlebar once.
+                    output->placeClientRequstPos(
+                            this,
+                            (QPointF(xwaylandSurface->requestConfigureGeometry().topLeft())
+                             / xwaylandSurfaceItem->surfaceSizeRatio())
+                                    .toPoint());
                 });
 
         connect(xwaylandSurface,
@@ -592,8 +605,11 @@ void SurfaceWrapper::setup()
             // NOTE: need a better check whether set positionAutomatic, WindowTypes?
             // Record the request instead of placing the surface here: a direct
             // placement bypasses Output::arrangeNonLayerSurface, so an oversized
-            // or partly off-screen request was never clamped.
-            setClientRequstPos(xwaylandSurfaceItem->implicitPosition().toPoint());
+            // or partly off-screen request was never clamped. The request is the
+            // position of the client area; implicitPosition() would subtract the
+            // titlebar padding, which does not exist yet for most X11 windows.
+            setClientRequstPos(
+                    (QPointF(requestPos) / xwaylandSurfaceItem->surfaceSizeRatio()).toPoint());
         }
 
         auto updateX11SkipFlags = [this]() {

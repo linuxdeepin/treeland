@@ -13,6 +13,7 @@
 #include <xcb/xcb.h>
 
 #define POLL_TIMEOUT_MS 8000
+#define SETTLE_TIMEOUT_MS 500
 #define POLL_INTERVAL_US (10 * 1000)
 
 // Xwayland requires an authorization cookie, and the compositor writes it to the
@@ -186,6 +187,75 @@ static int test_initial_position_clamped(xcb_connection_t *connection, const xcb
     return check_bottom_right("x11.initial_position_clamped", &state);
 }
 
+// Waits until the compositor placed the client area at the given position.
+static int wait_for_position(xcb_window_t window,
+                             struct xwayland_placement_state *state,
+                             int x,
+                             int y)
+{
+    for (int elapsed = 0; elapsed < POLL_TIMEOUT_MS; elapsed += POLL_INTERVAL_US / 1000) {
+        if (!query_surface(window, state) && state->placed_x == x && state->placed_y == y)
+            return 0;
+        usleep(POLL_INTERVAL_US);
+    }
+
+    return 1;
+}
+
+// A window asking for a position inside the valid area has to keep exactly that
+// position: the titlebar the compositor draws above the client area must not
+// shift the window.
+static int test_initial_position_kept(xcb_connection_t *connection, const xcb_screen_t *screen)
+{
+    struct xwayland_placement_state state;
+    const xcb_window_t window = create_window(connection, screen, 100, 100, 400, 300);
+
+    if (wait_for_size(window, &state, 400, 300)
+        || wait_for_position(window, &state, state.valid_x + 100, state.valid_y + 100)) {
+        report("x11.initial_position_kept", &state);
+        fprintf(stderr, "       expected=(%d,%d)\n", state.valid_x + 100, state.valid_y + 100);
+        return 1;
+    }
+
+    printf("[PASS] x11.initial_position_kept (%d,%d)\n", state.placed_x, state.placed_y);
+    return 0;
+}
+
+// A managed window states its position once, for the initial placement. A later
+// request must not move it: the compositor owns the position from then on, which
+// is what keeps a window where the user dragged it. The headless fixture cannot
+// observe the compositor side of such a late request (Xwayland applies it itself
+// here), so this case only pins the placement-once contract.
+// An override-redirect window moves itself: not only the position it had when it
+// was mapped has to be clamped, but every position it takes afterwards. Such a
+// move is the only one the fixture can drive after the first placement, because
+// Xwayland applies it itself and reports the new geometry to the compositor.
+static int test_override_redirect_move_clamped(xcb_connection_t *connection,
+                                               const xcb_screen_t *screen)
+{
+    struct xwayland_placement_state state;
+    const xcb_window_t window = create_override_redirect_window(connection, screen, 100, 100, 300, 200);
+
+    if (wait_for_size(window, &state, 300, 200)
+        || wait_for_position(window, &state, state.valid_x + 100, state.valid_y + 100)) {
+        report("x11.override_redirect_move_clamped", &state);
+        fprintf(stderr, "       expected=(%d,%d)\n", state.valid_x + 100, state.valid_y + 100);
+        return 1;
+    }
+
+    const uint32_t values[2] = {5000, 5000};
+    xcb_configure_window(connection, window, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, values);
+    xcb_flush(connection);
+
+    const int expectedX = state.valid_x + state.valid_w - state.placed_w;
+    const int expectedY = state.valid_y + state.valid_h - state.placed_h;
+    if (wait_for_position(window, &state, expectedX, expectedY))
+        return check_bottom_right("x11.override_redirect_move_clamped", &state);
+
+    printf("[PASS] x11.override_redirect_move_clamped (%d,%d)\n", state.placed_x, state.placed_y);
+    return 0;
+}
+
 // An override-redirect X11 window keeps the position its client asked for: the
 // compositor has to clamp it on its own, when it learns about that position.
 static int test_override_redirect_clamped(xcb_connection_t *connection, const xcb_screen_t *screen)
@@ -221,6 +291,8 @@ int protocol_test_run(const char *socket_name)
 
     int result = 1;
     if (!test_initial_position_clamped(connection, iterator.data)
+        && !test_initial_position_kept(connection, iterator.data)
+        && !test_override_redirect_move_clamped(connection, iterator.data)
         && !test_override_redirect_clamped(connection, iterator.data))
         result = 0;
 
