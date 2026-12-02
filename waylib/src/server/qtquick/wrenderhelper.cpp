@@ -89,6 +89,25 @@ struct Q_DECL_HIDDEN BufferData {
     }
 };
 
+// A wl_shm pool resize remaps the pixels without destroying the wlr_buffer, so a
+// cached software target must follow the buffer's current address.
+static bool refreshSoftwarePaintDevice(BufferData *data, wlr_buffer *buffer)
+{
+    void *pixels;
+    uint32_t format;
+    size_t stride;
+    if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ, &pixels, &format, &stride))
+        return false;
+    wlr_buffer_end_data_ptr_access(buffer);
+
+    if (data->paintDevice.constBits() == pixels)
+        return true;
+
+    data->paintDevice = QImage(static_cast<uchar *>(pixels), buffer->width, buffer->height,
+                               qsizetype(stride), WTools::toImageFormat(format));
+    return !data->paintDevice.isNull();
+}
+
 class WRenderHelper::RenderTarget::Private {
 public:
     std::weak_ptr<BufferData> data;
@@ -677,6 +696,8 @@ WRenderHelper::RenderTarget WRenderHelper::acquireRenderTarget(QQuickRenderContr
     for (int i = 0; i < d->buffers.count(); ++i) {
         auto data = d->buffers[i];
         if (data->buffer == buffer) {
+            if (isSoftware && !refreshSoftwarePaintDevice(data.get(), buffer))
+                return {};
             if (needPreserve != data->colorPreserved) {
 #ifdef ENABLE_VULKAN_RENDER
                 if (wlr_renderer_is_vk(d->renderer)) {
