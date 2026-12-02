@@ -457,7 +457,17 @@ void Workspace::pushActivedSurface(SurfaceWrapper *surface)
         m_showOnAllWorkspaceModel->pushActivedSurface(surface);
     } else {
         auto wpModel = modelFromId(surface->workspaceId());
-        Q_ASSERT(wpModel);
+        if (!wpModel) {
+            if (surface->workspaceId() == -1) {
+                qCDebug(lcTlWorkspace)
+                    << "Surface is not in a workspace yet, skip activation history"
+                    << surface;
+            } else {
+                qCWarning(lcTlWorkspace)
+                    << "Surface has invalid workspace id" << surface->workspaceId() << surface;
+            }
+            return;
+        }
         wpModel->pushActivedSurface(surface);
     }
 }
@@ -472,7 +482,17 @@ void Workspace::removeActivedSurface(SurfaceWrapper *surface)
         m_showOnAllWorkspaceModel->removeActivedSurface(surface);
     } else {
         auto wpModel = modelFromId(surface->workspaceId());
-        Q_ASSERT(wpModel);
+        if (!wpModel) {
+            if (surface->workspaceId() == -1) {
+                qCDebug(lcTlWorkspace)
+                    << "Surface is not in a workspace yet, skip activation history"
+                    << surface;
+            } else {
+                qCWarning(lcTlWorkspace)
+                    << "Surface has invalid workspace id" << surface->workspaceId() << surface;
+            }
+            return;
+        }
         wpModel->removeActivedSurface(surface);
     }
 }
