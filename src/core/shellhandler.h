@@ -184,6 +184,8 @@ private:
     void onXWaylandSurfaceGrabFocus();
     void onXWaylandSurfaceFocusIn();
     void onXWaylandSurfaceRequestActivate();
+    void onXWaylandWindowPropertyChanged(WAYLIB_SERVER_NAMESPACE::WXWaylandSurface *surface,
+                                         xcb_atom_t atom);
     void onXWaylandSurfaceBypassManagerChanged();
     void onXWaylandSurfacePreWrapperUnmap();
     void onXWaylandWrapperMappedChanged(bool mapped);

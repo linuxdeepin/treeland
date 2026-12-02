@@ -599,7 +599,6 @@ private:
     void updateStackingLayer();
 #ifndef DISABLE_XWAYLAND
     void updateXWaylandStackingState();
-    void updateXWaylandFocusCapabilities();
 #endif
     void updateSizeCapabilities();
     void setModal(bool modal);
@@ -614,8 +613,7 @@ private:
     bool geometryAnimationEnabled(State state) const;
     void updateHasActiveCapability(ActiveControlState state, bool value);
     void updateFocusControlState(FocusControlState state, bool value);
-    void updateActivateCapability();
-    void updateFocusCapability();
+    void updateFocusCapabilities();
     bool shellHasFocusCapability() const;
     void completeSplashTransition(const QSizeF &targetImplicitSize, bool hideDecoration = false);
 

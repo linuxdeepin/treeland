@@ -28,7 +28,6 @@
 #include <wxdgpopupsurfaceitem.h>
 #include <wxdgtoplevelsurfaceitem.h>
 #ifndef DISABLE_XWAYLAND
-#include <wxwayland.h>
 #include <wxwaylandsurface.h>
 #include <wxwaylandsurfaceitem.h>
 #endif
@@ -367,8 +366,7 @@ void SurfaceWrapper::setup()
     Q_ASSERT(m_shellSurface);
     Q_ASSERT(m_type != Type::SplashScreen);
 
-    updateActivateCapability();
-    updateFocusCapability();
+    updateFocusCapabilities();
 
     switch (m_type) {
     case Type::XdgToplevel:
@@ -534,7 +532,7 @@ void SurfaceWrapper::setup()
             connect(layerSurface,
                     &WLayerSurface::keyboardInteractivityChanged,
                     this,
-                    &SurfaceWrapper::updateFocusCapability);
+                    &SurfaceWrapper::updateFocusCapabilities);
         }
     }
 
@@ -628,34 +626,19 @@ void SurfaceWrapper::setup()
                     m_xwaylandBypassFocusGranted = 0;
                     updateX11SkipFlags();
                     updateSizeCapabilities();
-                    updateXWaylandFocusCapabilities();
+                    updateFocusCapabilities();
                 });
         connect(xwaylandSurface,
                 &WXWaylandSurface::hintsChanged,
                 this,
-                &SurfaceWrapper::updateXWaylandFocusCapabilities);
-        if (auto *xwayland = xwaylandSurface->xwayland()) {
-            const xcb_atom_t wmProtocolsAtom = xwayland->atom(WXWayland::WM_PROTOCOLS);
-            if (wmProtocolsAtom != XCB_ATOM_NONE) {
-                connect(xwayland,
-                        &WXWayland::windowPropertyChanged,
-                        this,
-                        [this, xwaylandSurface, wmProtocolsAtom](WXWaylandSurface *s, xcb_atom_t atom) {
-                            if (s == xwaylandSurface && atom == wmProtocolsAtom) {
-                                QMetaObject::invokeMethod(this,
-                                                          &SurfaceWrapper::updateXWaylandFocusCapabilities,
-                                                          Qt::QueuedConnection);
-                            }
-                        });
-            }
-        }
+                &SurfaceWrapper::updateFocusCapabilities);
         connect(xwaylandSurface,
                 &WXWaylandSurface::windowTypesChanged,
                 this,
                 [this, updateX11SkipFlags]() {
                     updateX11SkipFlags();
                     updateSizeCapabilities();
-                    updateXWaylandFocusCapabilities();
+                    updateFocusCapabilities();
                 });
         connect(xwaylandSurface,
                 &WXWaylandSurface::aboveChanged,
@@ -669,8 +652,7 @@ void SurfaceWrapper::setup()
         updateXWaylandStackingState();
     }
 #endif
-    updateActivateCapability();
-    updateFocusCapability();
+    updateFocusCapabilities();
     if (m_prelaunchSplash) {
         m_surfaceItem->setVisible(false);
 
@@ -3435,13 +3417,6 @@ void SurfaceWrapper::updateHasActiveCapability(ActiveControlState state, bool va
     }
 }
 
-void SurfaceWrapper::updateActivateCapability()
-{
-    updateHasActiveCapability(ActiveControlState::HasActivateCapability,
-                                m_shellSurface
-                                    && m_shellSurface->hasCapability(WToplevelSurface::Capability::Activate));
-}
-
 bool SurfaceWrapper::shellHasFocusCapability() const
 {
     if (hasCapability(WToplevelSurface::Capability::Focus))
@@ -3455,8 +3430,14 @@ bool SurfaceWrapper::shellHasFocusCapability() const
     return false;
 }
 
-void SurfaceWrapper::updateFocusCapability()
+void SurfaceWrapper::updateFocusCapabilities()
 {
+    if (m_wrapperAboutToRemove)
+        return;
+    updateHasActiveCapability(ActiveControlState::HasActivateCapability,
+                              m_shellSurface
+                                  && m_shellSurface->hasCapability(
+                                      WToplevelSurface::Capability::Activate));
     updateFocusControlState(FocusControlState::HasFocusCapability, shellHasFocusCapability());
 }
 
@@ -3466,15 +3447,7 @@ void SurfaceWrapper::setXwaylandBypassFocusGranted(bool granted)
     if (m_xwaylandBypassFocusGranted == granted)
         return;
     m_xwaylandBypassFocusGranted = granted;
-    updateFocusCapability();
-}
-
-void SurfaceWrapper::updateXWaylandFocusCapabilities()
-{
-    if (m_wrapperAboutToRemove)
-        return;
-    updateActivateCapability();
-    updateFocusCapability();
+    updateFocusCapabilities();
 }
 #endif
 

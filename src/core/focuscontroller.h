@@ -45,6 +45,13 @@ public:
     void onRenderWindowActiveFocusItemChanged();
 
 private:
+    bool isSurfaceInActiveSession(SurfaceWrapper *wrapper) const;
+#ifndef DISABLE_XWAYLAND
+    bool tryOfferXWaylandGlobalFocus(SurfaceWrapper *wrapper,
+                                     Qt::FocusReason reason,
+                                     WSeat *seat,
+                                     bool raise);
+#endif
     bool canTransferActivation(WSurface *surface, WSeat *seat) const;
     void onActivationRequested(const QString &token,
                                ActivationManagerInterfaceV1::TokenDisposition disposition,

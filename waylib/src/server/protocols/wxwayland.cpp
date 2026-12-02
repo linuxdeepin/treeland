@@ -242,6 +242,8 @@ QByteArray WXWayland::displayName() const
 xcb_atom_t WXWayland::atom(XcbAtom type) const
 {
     W_DC(WXWayland);
+    if (static_cast<size_t>(type) >= static_cast<size_t>(d->atoms.size()))
+        return XCB_ATOM_NONE;
     return d->atoms.at(type);
 }
 

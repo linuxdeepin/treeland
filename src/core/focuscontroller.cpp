@@ -35,16 +35,23 @@ FocusController::FocusController(WaylandServer *server)
     , m_server(server)
 {}
 
+bool FocusController::isSurfaceInActiveSession(SurfaceWrapper *wrapper) const
+{
+    if (!m_server->sessionManager()->isActiveWindow(wrapper))
+        return false;
+    if (wrapper->session()
+        && wrapper->session()->workspace() != m_server->workspace()
+        && wrapper->workspaceId() != -1)
+        return false;
+    return true;
+}
+
 void FocusController::activateSurface(SurfaceWrapper *wrapper,
                              Qt::FocusReason reason,
                              WSeat *seat,
                              bool raise)
 {
-    if (wrapper && !m_server->sessionManager()->isActiveWindow(wrapper))
-        return;
-    if (wrapper && wrapper->session()
-        && wrapper->session()->workspace() != m_server->workspace()
-        && wrapper->workspaceId() != -1)
+    if (wrapper && !isSurfaceInActiveSession(wrapper))
         return;
 
     if (wrapper && !wrapper->acceptKeyboardFocus()) {
@@ -86,57 +93,8 @@ void FocusController::activateSurface(SurfaceWrapper *wrapper,
     }
 
 #ifndef DISABLE_XWAYLAND
-    // Globally Active (WM_TAKE_FOCUS) XWayland clients manage input focus
-    // themselves: offer focus instead of immediately changing active/keyboard
-    // state, and commit activation/keyboard focus once the client answers with
-    // SetInputFocus (FocusIn).
-    if (wrapper && wrapper->type() == SurfaceWrapper::Type::XWayland) {
-        if (auto *xwaylandSurface = qobject_cast<WXWaylandSurface *>(wrapper->shellSurface());
-            xwaylandSurface && !xwaylandSurface->isBypassManager()
-            && xwaylandSurface->handle()
-            && wlr_xwayland_surface_icccm_input_model(xwaylandSurface->handle())
-                == WLR_ICCCM_INPUT_MODEL_GLOBAL) {
-            if (!wrapper->hasFocusCapability() || !wrapper->hasInitializeContainer())
-                return;
-            if (m_server->showDesktopState() == ShowDesktop::State::Show
-                && !wrapper->hasActiveCapability())
-                return;
-            if (!wrapper->showOnWorkspace(m_server->workspace()->current()->id()))
-                return;
-
-            WSeat *targetSeat = seat ? seat : m_server->seat();
-            auto *seatContainer = m_server->rootContainer()
-                ? m_server->rootContainer()->getSeatContainerOrDefault(targetSeat)
-                : nullptr;
-            auto *kbFocus = seatContainer ? seatContainer->keyboardFocusSurface() : nullptr;
-
-            if (raise) {
-                wrapper->stackToLast();
-                xwaylandSurface->restack(nullptr, WXWaylandSurface::XCB_STACK_MODE_ABOVE);
-            }
-
-            if (seatContainer && seatContainer->activatedSurface() == wrapper
-                && kbFocus == wrapper)
-                return;
-
-            const bool otherXWaylandHasKb = kbFocus && kbFocus != wrapper
-                && kbFocus->type() == SurfaceWrapper::Type::XWayland;
-            const bool alreadyActivatedOnX11 = seatContainer
-                && seatContainer->activatedSurface() == wrapper
-                && wrapper->isActivated()
-                && !otherXWaylandHasKb;
-
-            wlr_xwayland_surface_offer_focus(xwaylandSurface->handle());
-            if (auto *xw = xwaylandSurface->xwayland()) {
-                if (auto *conn = xw->xcbConnection())
-                    xcb_flush(conn);
-            }
-
-            if (alreadyActivatedOnX11)
-                requestKeyboardFocus(wrapper, reason, targetSeat);
-            return;
-        }
-    }
+    if (wrapper && tryOfferXWaylandGlobalFocus(wrapper, reason, seat, raise))
+        return;
 #endif
 
     if (!wrapper || wrapper->hasActiveCapability()) {
@@ -341,17 +299,63 @@ void FocusController::requestKeyboardFocus(SurfaceWrapper *wrapper, Qt::FocusRea
 }
 
 #ifndef DISABLE_XWAYLAND
+bool FocusController::tryOfferXWaylandGlobalFocus(SurfaceWrapper *wrapper,
+                                                  Qt::FocusReason reason,
+                                                  WSeat *seat,
+                                                  bool raise)
+{
+    auto *xwaylandSurface = qobject_cast<WXWaylandSurface *>(wrapper->shellSurface());
+    if (!xwaylandSurface || xwaylandSurface->isBypassManager()
+        || wlr_xwayland_surface_icccm_input_model(xwaylandSurface->handle())
+            != WLR_ICCCM_INPUT_MODEL_GLOBAL)
+        return false;
+
+    if (!wrapper->hasFocusCapability() || !wrapper->hasInitializeContainer())
+        return true;
+    if (m_server->showDesktopState() == ShowDesktop::State::Show
+        && !wrapper->hasActiveCapability())
+        return true;
+    if (!wrapper->showOnWorkspace(m_server->workspace()->current()->id()))
+        return true;
+
+    WSeat *targetSeat = seat ? seat : m_server->seat();
+    auto *seatContainer = m_server->rootContainer()->getSeatContainerOrDefault(targetSeat);
+    auto *kbFocus = seatContainer ? seatContainer->keyboardFocusSurface() : nullptr;
+
+    if (raise) {
+        wrapper->stackToLast();
+        xwaylandSurface->restack(nullptr, WXWaylandSurface::XCB_STACK_MODE_ABOVE);
+    }
+
+    if (seatContainer && seatContainer->activatedSurface() == wrapper
+        && kbFocus == wrapper)
+        return true;
+
+    const bool otherXWaylandHasKb = kbFocus && kbFocus != wrapper
+        && kbFocus->type() == SurfaceWrapper::Type::XWayland;
+    const bool alreadyActivatedOnX11 = seatContainer
+        && seatContainer->activatedSurface() == wrapper
+        && wrapper->isActivated()
+        && !otherXWaylandHasKb;
+
+    // Globally Active clients manage input focus themselves: send WM_TAKE_FOCUS
+    // now and commit activation/keyboard focus only once FocusIn arrives.
+    wlr_xwayland_surface_offer_focus(xwaylandSurface->handle());
+    if (auto *xw = xwaylandSurface->xwayland()) {
+        if (auto *conn = xw->xcbConnection())
+            xcb_flush(conn);
+    }
+
+    if (alreadyActivatedOnX11)
+        requestKeyboardFocus(wrapper, reason, targetSeat);
+    return true;
+}
+
 void FocusController::acceptXWaylandFocusIn(SurfaceWrapper *wrapper, WSeat *seat)
 {
     if (!wrapper || wrapper->isAboutToRemove())
         return;
-    if (wrapper->type() != SurfaceWrapper::Type::XWayland)
-        return;
-    if (!m_server->sessionManager()->isActiveWindow(wrapper))
-        return;
-    if (wrapper->session()
-        && wrapper->session()->workspace() != m_server->workspace()
-        && wrapper->workspaceId() != -1)
+    if (!isSurfaceInActiveSession(wrapper))
         return;
     if (!wrapper->hasFocusCapability())
         return;
