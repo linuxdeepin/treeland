@@ -79,6 +79,8 @@ public:
 
     void attachInputDevice(WInputDevice *device);
     void detachInputDevice(WInputDevice *device);
+    // Preserve the last advertised capabilities until device updates resume.
+    void setDeviceCapabilityUpdatesEnabled(bool enabled);
 
     void setXkbRuleNames(const struct xkb_rule_names &rules);
 
