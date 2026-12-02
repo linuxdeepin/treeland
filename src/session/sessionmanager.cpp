@@ -158,7 +158,11 @@ void SessionManager::syncActiveSessionXWaylandPrimaryOutput()
     if (!session)
         return;
 
-    const QString primaryOutputName = primaryOutput->output()->name();
+    auto *primaryNative = primaryOutput->output();
+    if (!primaryNative)
+        return;
+
+    const QString primaryOutputName = primaryNative->name();
     auto *xwayland = session->xwayland();
     auto *connection = xwayland ? xwayland->xcbConnection() : nullptr;
     auto *screen = xwayland ? xwayland->xcbScreen() : nullptr;

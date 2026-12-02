@@ -341,7 +341,8 @@ WorkspaceListModel *Workspace::models()
 void Workspace::updateSurfaceOwnsOutput(SurfaceWrapper *surface)
 {
     auto outputs = surface->outputs();
-    if (surface->ownsOutput() && outputs.contains(surface->ownsOutput()->output()))
+    auto *owns = surface->ownsOutput();
+    if (owns && owns->output() && outputs.contains(owns->output()))
         return;
 
     Output *output = nullptr;

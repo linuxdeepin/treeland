@@ -104,6 +104,11 @@ public:
     WOutput *output() const;
     WOutputItem *outputItem() const;
 
+    // Detaches every surface that still owns this output, after which output()
+    // returns null. Called from ~Output() and from WOutput::beforeDestroy() (for a
+    // wrapper that outlives its native output).
+    void invalidate();
+
     SurfaceListModel *minimizedSurfaces() const;
     QMargins exclusiveZone() const;
     QRectF rect() const;
@@ -236,6 +241,7 @@ private:
 
     std::unique_ptr<Backlight> m_backlight = nullptr;
     OutputConfig *m_config;
+    bool m_invalidated = false;
     // Values last applied to the hardware, as opposed to config() which holds
     // the persisted value that still has to be restored on start and hotplug.
     // The negative / zero defaults mean "never applied".

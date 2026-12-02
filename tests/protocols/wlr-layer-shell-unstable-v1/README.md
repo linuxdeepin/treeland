@@ -22,6 +22,8 @@ waylib 发布版本由 v4 修正为 v5，故 XML 的 `set_exclusive_edge` 已可
 | layer 变更 | `set_layer(overlay)` 后 commit | 同一 production wrapper 从 top container 迁移到 overlay container，`WLayerSurface::layer()` 为 overlay | E |
 | output 移除（迁移） | 再创建一个 `get_layer_surface(output=NULL)` 的浮动 layer surface 与一个 mapped xdg-toplevel；compositor 线程 `wlr_output_destroy()` 当前主屏 | 主屏切到剩余 output；带显式 output 的 surface 收到 `closed`；浮动 surface 不被关闭（迁移到新主屏）；toplevel 的 `ownsOutput()` 仍非空且其几何中心落在该 output 内 | E |
 | output 移除（全部） | 继续销毁剩下的 output，直到没有 output | `primaryOutput()` 变为 `nullptr`，浮动 layer surface 收到 `closed`；compositor 不 abort（本用例回归 `Q_ASSERT(container)`） | E |
+| output 移除后所有权清理 | 全部 output 移除后读取仍然存活的 xdg-toplevel | toplevel 的 `ownsOutput()` 为 `nullptr`：不允许留下指向已删除 `Output` 的悬垂指针 | E |
+| output 重新接入 | 全部 output 移除后，compositor 线程再 `add_headless_output()` 一个 headless output | 新 output 成为主屏；toplevel 仍然 mapped，`ownsOutput()` 指向新主屏（只重新归属、不重新摆放位置） | E |
 | 生命周期 | `zwlr_layer_surface_v1.destroy`、`zwlr_layer_shell_v1.destroy` | layer resource 与 manager 均可正常销毁，无 protocol error | P |
 
 ## 生产结果
@@ -54,6 +56,17 @@ output，走的是与 DRM 拔出、VT 切换相同的 `WBackend::outputRemoved()
 不依赖 fixture 恰好提供几个 output，服务端会回传移除前后的 output 数量，客户端据此选择
 「迁移」或「直接关闭」的预期；主屏判定也由服务端回传（wrapper 所在 container 的 output 是否
 等于 `primaryOutput()`），不靠 registry 顺序推测。
+
+全部 output 移除之后，用例再读一次仍然存活的 xdg-toplevel：它的 `ownsOutput()` 必须已被清成
+`nullptr`，不能留下指向已删除 `Output` 的悬垂指针；随后重新接入一个 headless output，toplevel
+必须被重新归属到新的主屏。这两步走的是 `OutputManager::outputRemoved()` 中 `delete o;` 之前的
+`Output::invalidate()`，以及 `RootSurfaceContainer::addOutput()` → `updateSurfaceOutputs()` 的恢复
+路径，正是 `Workspace::updateSurfaceOwnsOutput()` 读取 `ownsOutput()->output()` 的地方。
+
+需要说明的是，这个 fixture 复现不出现场那次 abort：`wlr_output_destroy()` 会同步跑完
+`outputRemoved()` 的全部清理（含 `delete o`），中间没有事件循环让某个 surface 观察到
+「`Output` 还活着、原生 output 已经没了」的窗口；上面两步因此是恢复路径的不变量覆盖，
+不是该 abort 的复现器。
 
 ## 已知边界 / 下一项结果
 

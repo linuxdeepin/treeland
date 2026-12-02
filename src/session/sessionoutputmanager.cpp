@@ -91,8 +91,9 @@ qreal SessionOutputManager::effectiveScale() const
 {
     qreal scale = 1.0;
     for (auto *output : m_hardware->outputs()) {
-        if (output->output()->isEnabled())
-            scale = qMax(scale, qreal(output->output()->scale()));
+        auto *native = output->output();
+        if (native && native->isEnabled())
+            scale = qMax(scale, qreal(native->scale()));
     }
 
     return scale;
@@ -101,8 +102,9 @@ qreal SessionOutputManager::effectiveScale() const
 qreal SessionOutputManager::scaleAt(const QPointF &position)
 {
     for (auto *output : m_hardware->outputs()) {
-        if (outputState(output)->geometry().contains(position))
-            return output->output()->scale();
+        auto *native = output->output();
+        if (native && outputState(output)->geometry().contains(position))
+            return native->scale();
     }
 
     return effectiveScale();
@@ -126,19 +128,26 @@ QString SessionOutputManager::primaryOutputName() const
 {
     const auto id = m_config->primaryOutputId();
     for (auto *output : m_hardware->outputs()) {
-        if (output->getOutputId() == id)
-            return output->output()->name();
+        auto *native = output->output();
+        if (native && output->getOutputId() == id)
+            return native->name();
     }
 
     const auto &outputs = m_hardware->outputs();
 
-    return outputs.isEmpty() ? QString() : outputs.first()->output()->name();
+    for (auto *output : outputs) {
+        if (auto *native = output->output())
+            return native->name();
+    }
+
+    return QString();
 }
 
 void SessionOutputManager::setPrimaryOutput(const QString &name)
 {
     for (auto *output : m_hardware->outputs()) {
-        if (output->output()->name() != name)
+        auto *native = output->output();
+        if (!native || native->name() != name)
             continue;
 
         m_channel->setPrimary(output);
@@ -160,7 +169,7 @@ void SessionOutputManager::publishConfiguration()
     QSet<WOutput *> seen;
     for (auto *output : m_hardware->outputs()) {
         auto *physical = output->output();
-        if (seen.contains(physical))
+        if (!physical || seen.contains(physical))
             continue;
 
         seen.insert(physical);
