@@ -49,25 +49,21 @@ Control {
         blocking: true
     }
 
-    // Left mouse button handler
+    // Left mouse button handler: a press requests the move, like a client-side
+    // title bar does. The compositor keeps the window maximized until the
+    // pointer really moves.
     TapHandler {
         acceptedButtons: Qt.LeftButton
+        onPressedChanged: {
+            if (pressed)
+                surface.moveRequested()
+        }
         onTapped: {
             WaylandServer.activateSurface(surface)
         }
         onDoubleTapped: {
             if (root.canToggleMaximize)
                 surface.toggleMaximized()
-        }
-    }
-
-    DragHandler {
-        acceptedButtons: Qt.LeftButton
-        target: null
-        dragThreshold: Qt.styleHints.startDragDistance
-        onActiveChanged: {
-            if (active)
-                surface.moveRequested()
         }
     }
 

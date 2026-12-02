@@ -409,6 +409,7 @@ private:
     void applyCurrentUserConfig(const QString &userName,
                                 TreelandUserConfig *config,
                                 SeatUserDConfig *seatConfig);
+    void applyDragThreshold();
     SurfaceWrapper *keyboardFocusSurface() const;
     void setActivatedSurface(SurfaceWrapper *newActivateSurface,
                              WSeat *seat = nullptr,
