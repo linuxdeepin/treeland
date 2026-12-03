@@ -299,7 +299,11 @@ WLayerSurface *WLayerSurface::fromSurface(WSurface *surface)
 QRect WLayerSurface::getContentGeometry() const
 {
     W_DC(WLayerSurface);
-    return QRect(0, 0, d->handle()->current.actual_width, d->handle()->current.actual_height);
+    // `current.actual_width/height` tracks the size requested in a configure,
+    // which can differ from the client's committed surface size during a resize.
+    // Use the committed size so the rounded-corner clip, blur and background
+    // match the client's content.
+    return QRect(QPoint(0, 0), d->surface->size());
 }
 
 int WLayerSurface::keyboardFocusPriority() const
