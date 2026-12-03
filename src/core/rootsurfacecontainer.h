@@ -138,9 +138,7 @@ private:
     bool filterSurfaceGeometryChanged(SurfaceWrapper *surface,
                                       QRectF &newGeometry,
                                       const QRectF &oldGeometry) override;
-    bool filterSurfaceStateChange(SurfaceWrapper *surface,
-                                  [[maybe_unused]] SurfaceWrapper::State newState,
-                                  [[maybe_unused]] SurfaceWrapper::State oldState) override;
+    void endInteractiveMoveResize(SurfaceWrapper *surface) override;
 
     void ensureCursorVisible();
     // wlr_cursor starts at (100,100), so the initial cursor is not centered.

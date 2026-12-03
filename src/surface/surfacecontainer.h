@@ -251,6 +251,7 @@ protected:
     virtual bool filterSurfaceStateChange(SurfaceWrapper *surface,
                                           SurfaceWrapper::State newState,
                                           SurfaceWrapper::State oldState);
+    virtual void endInteractiveMoveResize(SurfaceWrapper *surface);
 
     SurfaceListModel *m_model = nullptr;
 };

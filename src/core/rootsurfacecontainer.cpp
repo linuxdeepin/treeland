@@ -414,18 +414,9 @@ bool RootSurfaceContainer::filterSurfaceGeometryChanged(SurfaceWrapper *surface,
     return false;
 }
 
-bool RootSurfaceContainer::filterSurfaceStateChange(SurfaceWrapper *surface,
-                                                    [[maybe_unused]] SurfaceWrapper::State newState,
-                                                    [[maybe_unused]] SurfaceWrapper::State oldState)
+void RootSurfaceContainer::endInteractiveMoveResize(SurfaceWrapper *surface)
 {
-    // Check all per-seat containers for move/resize state
-    for (auto *container : std::as_const(m_seatContainers)) {
-        const auto &mrState = container->moveResizeState();
-        if (mrState.surface == surface && mrState.edges != 0)
-            return true;
-    }
-
-    return false;
+    cancelMoveResize(surface);
 }
 
 WOutputLayout *RootSurfaceContainer::outputLayout() const

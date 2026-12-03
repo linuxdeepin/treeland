@@ -628,11 +628,13 @@ private:
     bool applyGeometry(const QRectF &targetGeometry);
     bool applySurfaceState();
     bool checkSetSurfaceState(State newSurfaceState, bool allowRetarget = false);
+    void requestSurfaceState(State newSurfaceState, bool animate);
     bool shouldUpdateNormalGeometry() const;
     void abortGeometryAnimation();
     void resetXdgToplevelSize();
     void setSurfaceStateValue(State newSurfaceState);
     void applyShellSurfaceState();
+    void syncXWaylandShellState();
     Q_SLOT void onAnimationReady();
     Q_SLOT void onAnimationFinished();
     void syncPrelaunchMappedState();

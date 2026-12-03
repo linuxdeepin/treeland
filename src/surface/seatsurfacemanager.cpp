@@ -290,8 +290,8 @@ void SeatSurfaceManager::endMoveResize(bool alignLayerPosition, bool applyDetect
     const bool wasPreviewActive = m_moveResizeState.edgeTilePreviewActive;
     const bool previewActive = applyDetectedTile && wasPreviewActive;
 
-    // Clear state first so filterSurfaceStateChange won't intercept the
-    // subsequent setSurfaceState(Tiling) issued by SurfaceWrapper::applyTileMode.
+    // Clear state first so endInteractiveMoveResize / filterSurfaceGeometryChanged
+    // won't re-enter during the subsequent setSurfaceState(Tiling) from applyTileMode.
     m_moveResizeState.surface = nullptr;
     m_moveResizeState.edges = Qt::Edges();
     m_moveResizeState.startGeometry = QRectF();

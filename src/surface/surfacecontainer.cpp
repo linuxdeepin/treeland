@@ -293,3 +293,9 @@ bool SurfaceContainer::filterSurfaceStateChange(SurfaceWrapper *surface,
         return p->filterSurfaceStateChange(surface, newState, oldState);
     return false;
 }
+
+void SurfaceContainer::endInteractiveMoveResize(SurfaceWrapper *surface)
+{
+    if (auto p = parentContainer())
+        p->endInteractiveMoveResize(surface);
+}
