@@ -653,7 +653,14 @@ void WCursorImage::setCursorTheme(const QByteArray &name, uint32_t size)
 {
     Q_D(WCursorImage);
 
-    if (matchCursorTheme(d->manager.get(), name, size)) {
+    // `wlr_xcursor_manager_create()` with an empty theme name or a zero size
+    // resolves to wlroots' built-in 10x16 cursor. The name is empty when the
+    // cursor DConfig is unreadable, so normalise both to the XDG defaults.
+    static constexpr uint32_t kDefaultCursorSize = 24;
+    const QByteArray themeName = name.isEmpty() ? QByteArrayLiteral("default") : name;
+    const uint32_t themeSize = size > 0 ? size : kDefaultCursorSize;
+
+    if (matchCursorTheme(d->manager.get(), themeName, themeSize)) {
         return;
     }
 
@@ -662,14 +669,14 @@ void WCursorImage::setCursorTheme(const QByteArray &name, uint32_t size)
         if (dd == d)
             continue;
 
-        if (matchCursorTheme(dd->manager.get(), name, size)) {
+        if (matchCursorTheme(dd->manager.get(), themeName, themeSize)) {
             d->manager = dd->manager;
             break;
         }
     }
     if (!d->manager)
         d->manager = std::shared_ptr<wlr_xcursor_manager>(
-            wlr_xcursor_manager_create(name.constData(), size),
+            wlr_xcursor_manager_create(themeName.constData(), themeSize),
             wlr_xcursor_manager_destroy);
 
     bool theme_loaded = wlr_xcursor_manager_load(d->manager.get(), d->scale);
