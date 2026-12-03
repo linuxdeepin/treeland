@@ -9,6 +9,7 @@
 
 #include "common/treelandlogging.h"
 #include "core/qmlengine.h"
+#include "core/rootsurfacecontainer.h"
 #include "output/output.h"
 #include "core/waylandserver.h"
 #include "surface/surfacewindowtransition.h"
@@ -554,7 +555,7 @@ void SurfaceWrapper::setup()
                 &WXWaylandSurfaceItem::implicitPositionChanged,
                 this,
                 [this, xwaylandSurfaceItem]() {
-                    if (m_xwaylandPositionFromSurface)
+                    if (m_xwaylandPositionFromSurface && m_surfaceState == State::Normal)
                         moveNormalGeometryInOutput(xwaylandSurfaceItem->implicitPosition());
                 });
 
@@ -562,6 +563,9 @@ void SurfaceWrapper::setup()
                 &WXWaylandSurface::requestConfigure,
                 this,
                 [this, xwaylandSurface, xwaylandSurfaceItem]() {
+                    if (m_surfaceState != State::Normal || isAnimationRunning())
+                        return;
+
                     const auto flags = xwaylandSurface->requestConfigureFlags();
                     if (!flags.testAnyFlags(WXWaylandSurface::XCB_CONFIG_WINDOW_SIZE))
                         return;
@@ -574,7 +578,7 @@ void SurfaceWrapper::setup()
                     const QSizeF requestedSize = QSizeF(xwaylandSurface->requestConfigureGeometry().size())
                         / ratio + paddings;
 
-                    setSize(alignGeometryToPixelGrid(QRectF(position(), requestedSize)).size());
+                    resize(alignGeometryToPixelGrid(QRectF(position(), requestedSize)).size());
                 });
 
         connect(this, &QQuickItem::xChanged, xwaylandSurface, [this, xwaylandSurfaceItem]() {
@@ -1325,8 +1329,12 @@ bool SurfaceWrapper::shouldUpdateNormalGeometry() const
 
 void SurfaceWrapper::setSurfaceState(State newSurfaceState)
 {
-    if (!checkSetSurfaceState(newSurfaceState, true))
+    if (!checkSetSurfaceState(newSurfaceState, true)) {
+        syncXWaylandShellState();
         return;
+    }
+
+    WaylandServer::instance()->rootSurfaceContainer()->cancelMoveResize(this);
 
     // The exposed state changes immediately, but the shell surface is only
     // notified at the animation's first frame: the animation captures its
@@ -1347,6 +1355,8 @@ void SurfaceWrapper::setSurfaceStateDirectly(State newSurfaceState)
 {
     if (!checkSetSurfaceState(newSurfaceState))
         return;
+
+    WaylandServer::instance()->rootSurfaceContainer()->cancelMoveResize(this);
 
     abortGeometryAnimation();
     setSurfaceStateValue(newSurfaceState);
@@ -2140,6 +2150,18 @@ void SurfaceWrapper::applyShellSurfaceState()
     updateVisible();
 }
 
+void SurfaceWrapper::syncXWaylandShellState()
+{
+    if (m_type != Type::XWayland || !m_shellSurface || m_wrapperAboutToRemove)
+        return;
+
+    if ((m_surfaceState == State::Maximized) == (m_appliedSurfaceState == State::Maximized))
+        m_shellSurface->setMaximize(m_surfaceState == State::Maximized);
+    if ((m_surfaceState == State::Fullscreen) == (m_appliedSurfaceState == State::Fullscreen))
+        m_shellSurface->setFullScreen(m_surfaceState == State::Fullscreen);
+    m_shellSurface->setMinimize(m_minimized);
+}
+
 void SurfaceWrapper::onAnimationReady()
 {
     // abort change state if cannot resize
@@ -2619,12 +2641,18 @@ void SurfaceWrapper::minimize(bool onAnimation)
     if (m_wrapperAboutToRemove)
         return;
 
-    if (m_minimized)
+    if (m_minimized) {
+        syncXWaylandShellState();
         return;
+    }
 
     // The parent container may reject state changes during interactive edge resize.
-    if (container()->filterSurfaceStateChange(this, m_surfaceState, m_surfaceState))
+    if (container()->filterSurfaceStateChange(this, m_surfaceState, m_surfaceState)) {
+        syncXWaylandShellState();
         return;
+    }
+
+    WaylandServer::instance()->rootSurfaceContainer()->cancelMoveResize(this);
 
     abortGeometryAnimation();
 
@@ -2664,8 +2692,10 @@ void SurfaceWrapper::restoreFromMinimized(bool onAnimation)
     if (m_wrapperAboutToRemove)
         return;
 
-    if (!m_minimized && m_hideByshowDesk)
+    if (!m_minimized && m_hideByshowDesk) {
+        syncXWaylandShellState();
         return;
+    }
     if (!m_hideByshowDesk)
         setHideByShowDesk(true);
 
@@ -2703,8 +2733,10 @@ void SurfaceWrapper::maximize()
     }
 
     // A fullscreen window must be un-fullscreened before it can be maximized.
-    if (m_surfaceState == State::Fullscreen || !isMaximizable())
+    if (m_surfaceState == State::Fullscreen || !isMaximizable()) {
+        syncXWaylandShellState();
         return;
+    }
 
     setSurfaceState(State::Maximized);
 }
@@ -2718,8 +2750,10 @@ void SurfaceWrapper::unmaximize()
         return;
     }
 
-    if (m_surfaceState != State::Maximized)
+    if (m_surfaceState != State::Maximized) {
+        syncXWaylandShellState();
         return;
+    }
 
     setSurfaceState(State::Normal);
 }
@@ -2815,8 +2849,10 @@ void SurfaceWrapper::leaveFullscreen()
         return;
     }
 
-    if (m_surfaceState != State::Fullscreen)
+    if (m_surfaceState != State::Fullscreen) {
+        syncXWaylandShellState();
         return;
+    }
 
     setSurfaceState(m_previousSurfaceState);
 }
