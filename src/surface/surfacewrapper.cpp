@@ -555,7 +555,7 @@ void SurfaceWrapper::setup()
                 &WXWaylandSurfaceItem::implicitPositionChanged,
                 this,
                 [this, xwaylandSurfaceItem]() {
-                    if (m_xwaylandPositionFromSurface) {
+                    if (m_xwaylandPositionFromSurface && m_surfaceState == State::Normal) {
                         QScopedValueRollback<bool> guard(m_applyingXwaylandImplicitPosition, true);
                         moveNormalGeometryInOutput(xwaylandSurfaceItem->implicitPosition());
                     }
@@ -565,6 +565,9 @@ void SurfaceWrapper::setup()
                 &WXWaylandSurface::requestConfigure,
                 this,
                 [this, xwaylandSurface, xwaylandSurfaceItem]() {
+                    if (m_surfaceState != State::Normal || isAnimationRunning())
+                        return;
+
                     const auto flags = xwaylandSurface->requestConfigureFlags();
                     if (!flags.testAnyFlags(WXWaylandSurface::XCB_CONFIG_WINDOW_SIZE))
                         return;
@@ -577,7 +580,7 @@ void SurfaceWrapper::setup()
                     const QSizeF requestedSize = QSizeF(xwaylandSurface->requestConfigureGeometry().size())
                         / ratio + paddings;
 
-                    setSize(alignGeometryToPixelGrid(QRectF(position(), requestedSize)).size());
+                    resize(alignGeometryToPixelGrid(QRectF(position(), requestedSize)).size());
                 });
 
         connect(this, &QQuickItem::xChanged, xwaylandSurface, [this, xwaylandSurfaceItem]() {
@@ -1438,34 +1441,43 @@ bool SurfaceWrapper::shouldUpdateNormalGeometry() const
         && !xdgSurface->handle()->current.fullscreen;
 }
 
-void SurfaceWrapper::setSurfaceState(State newSurfaceState)
+void SurfaceWrapper::requestSurfaceState(State newSurfaceState, bool animate)
 {
-    if (!checkSetSurfaceState(newSurfaceState, true))
+    if (!checkSetSurfaceState(newSurfaceState, animate)) {
+        syncXWaylandShellState();
         return;
+    }
 
-    // The exposed state changes immediately, but the shell surface is only
-    // notified at the animation's first frame: the animation captures its
-    // snapshot of the old content there, and notifying earlier makes the
-    // client resize before that snapshot, which flickers the first frame.
+    container()->endInteractiveMoveResize(this);
+
+    // The exposed state changes immediately, but when animating the shell
+    // surface is only notified at the animation's first frame: the animation
+    // captures its snapshot of the old content there, and notifying earlier
+    // makes the client resize before that snapshot, which flickers the first
+    // frame.
     abortGeometryAnimation();
     setSurfaceStateValue(newSurfaceState);
 
-    const QRectF targetGeometry = targetGeometryForState(newSurfaceState);
-    if (targetGeometry.isValid() && isVisible() && !m_sessionVisibilityChanging
-        && geometryAnimationEnabled(newSurfaceState))
-        startStateChangeAnimation(targetGeometry);
-    else
-        applySurfaceState();
+    if (animate) {
+        const QRectF targetGeometry = targetGeometryForState(newSurfaceState);
+        if (targetGeometry.isValid() && isVisible() && !m_sessionVisibilityChanging
+            && geometryAnimationEnabled(newSurfaceState)
+            && startStateChangeAnimation(targetGeometry)) {
+            return;
+        }
+    }
+
+    applySurfaceState();
+}
+
+void SurfaceWrapper::setSurfaceState(State newSurfaceState)
+{
+    requestSurfaceState(newSurfaceState, true);
 }
 
 void SurfaceWrapper::setSurfaceStateDirectly(State newSurfaceState)
 {
-    if (!checkSetSurfaceState(newSurfaceState))
-        return;
-
-    abortGeometryAnimation();
-    setSurfaceStateValue(newSurfaceState);
-    applySurfaceState();
+    requestSurfaceState(newSurfaceState, false);
 }
 
 QRectF SurfaceWrapper::targetGeometryForState(State state) const
@@ -2202,8 +2214,13 @@ void SurfaceWrapper::setSurfaceStateValue(State newSurfaceState)
 
 void SurfaceWrapper::applyShellSurfaceState()
 {
-    if (m_wrapperAboutToRemove || m_appliedSurfaceState == m_surfaceState)
+    if (m_wrapperAboutToRemove)
         return;
+
+    if (m_appliedSurfaceState == m_surfaceState) {
+        syncXWaylandShellState();
+        return;
+    }
 
     const State newSurfaceState = m_surfaceState;
 
@@ -2251,7 +2268,23 @@ void SurfaceWrapper::applyShellSurfaceState()
     // Before recording the state, so a padding change here does not re-apply the geometry.
     updateTitleBar();
     m_appliedSurfaceState = newSurfaceState;
+    syncXWaylandShellState();
     updateVisible();
+}
+
+void SurfaceWrapper::syncXWaylandShellState()
+{
+    if (m_type != Type::XWayland || m_isProxy || !m_shellSurface || m_wrapperAboutToRemove)
+        return;
+
+    // Skip only the dimension currently in flight (applyShellSurfaceState()
+    // will write it at the animation's first frame), while still syncing
+    // unchanged dimensions and the orthogonal minimized flag immediately.
+    if ((m_surfaceState == State::Maximized) == (m_appliedSurfaceState == State::Maximized))
+        m_shellSurface->setMaximize(m_surfaceState == State::Maximized);
+    if ((m_surfaceState == State::Fullscreen) == (m_appliedSurfaceState == State::Fullscreen))
+        m_shellSurface->setFullScreen(m_surfaceState == State::Fullscreen);
+    m_shellSurface->setMinimize(m_minimized);
 }
 
 void SurfaceWrapper::onAnimationReady()
@@ -2733,12 +2766,14 @@ void SurfaceWrapper::minimize(bool onAnimation)
     if (m_wrapperAboutToRemove)
         return;
 
-    if (m_minimized)
+    if (m_minimized) {
+        syncXWaylandShellState();
         return;
+    }
 
-    // The parent container may reject state changes during interactive edge resize.
-    if (container()->filterSurfaceStateChange(this, m_surfaceState, m_surfaceState))
-        return;
+    // End any interactive move/resize before minimizing.
+    if (container())
+        container()->endInteractiveMoveResize(this);
 
     abortGeometryAnimation();
 
@@ -2778,8 +2813,10 @@ void SurfaceWrapper::restoreFromMinimized(bool onAnimation)
     if (m_wrapperAboutToRemove)
         return;
 
-    if (!m_minimized && m_hideByshowDesk)
+    if (!m_minimized && m_hideByshowDesk) {
+        syncXWaylandShellState();
         return;
+    }
     if (!m_hideByshowDesk)
         setHideByShowDesk(true);
 
@@ -2817,8 +2854,10 @@ void SurfaceWrapper::maximize()
     }
 
     // A fullscreen window must be un-fullscreened before it can be maximized.
-    if (m_surfaceState == State::Fullscreen || !isMaximizable())
+    if (m_surfaceState == State::Fullscreen || !isMaximizable()) {
+        syncXWaylandShellState();
         return;
+    }
 
     setSurfaceState(State::Maximized);
 }
@@ -2832,8 +2871,10 @@ void SurfaceWrapper::unmaximize()
         return;
     }
 
-    if (m_surfaceState != State::Maximized)
+    if (m_surfaceState != State::Maximized) {
+        syncXWaylandShellState();
         return;
+    }
 
     setSurfaceState(State::Normal);
 }
@@ -2929,8 +2970,10 @@ void SurfaceWrapper::leaveFullscreen()
         return;
     }
 
-    if (m_surfaceState != State::Fullscreen)
+    if (m_surfaceState != State::Fullscreen) {
+        syncXWaylandShellState();
         return;
+    }
 
     setSurfaceState(m_previousSurfaceState);
 }
