@@ -46,8 +46,10 @@ Item {
         sourceComponent: RenderBufferBlitter {
             id: blitter
             anchors.fill: parent
+            // Keep RenderBufferBlitter.offscreen at its default true (do not bind
+            // root.contentOffscreen); setting it false paints the raw unblurred
+            // texture over the effect output.
             smooth: true
-            offscreen: root.contentOffscreen
 
             readonly property Item effectContent: contentLoader
 
