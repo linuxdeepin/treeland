@@ -505,7 +505,7 @@ Item {
         } else if (event.modifiers === Qt.AltModifier) {
             if (event.key === Qt.Key_Minus && root.multitaskview.desktop.workspace.count > 1) {
                 root.multitaskview.desktop.workspace.removeModel(root.multitaskview.desktop.workspace.currentIndex)
-            } else if (event.key === Qt.Key_Equal && root.multitaskview.desktop.workspace.count < root.multitaskview.desktop.config.maxWorkspace) {
+            } else if ((event.key === Qt.Key_Equal || event.key === Qt.Key_Plus) && root.multitaskview.desktop.workspace.count < root.multitaskview.desktop.config.maxWorkspace) {
                 root.multitaskview.desktop.workspace.createModel()
                 root.multitaskview.desktop.workspace.switchTo(root.multitaskview.desktop.workspace.count - 1)
             }
