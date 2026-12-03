@@ -120,7 +120,7 @@ Item {
         anchors.fill: parent
 
         onClicked: {
-            root.exit()
+            root.cancel()
         }
     }
 
@@ -451,7 +451,8 @@ Item {
                 target: previewWindows
 
                 function onStartAnimations() {
-                    if (!surface || !surface.shellSurface) {
+                    if (!surface || !surface.shellSurface
+                            || (!surface.visible && surface !== root.desktop.activatedWindow)) {
                         // Do not clear the Repeater model while this signal is still being
                         // delivered to the remaining delegates.
                         Qt.callLater(function() {
@@ -610,7 +611,15 @@ Item {
         return switchView.currentItem && switchView.visible
     }
 
+    function cancel() {
+        finishExit(false)
+    }
+
     function exit() {
+        finishExit(true)
+    }
+
+    function finishExit(activate) {
         if (!root.visible) {
             root.switchOn = false
             return
@@ -641,8 +650,9 @@ Item {
                 && switchView.count > 0 && switchView.count <= 18
         const surfaceSnapshot = playSurfaceAnimation ? root.model.surfaceSnapshot() : []
 
-        const activationSurface = switchView.currentItem
-                ? switchView.currentItem.surface : null
+        const activationSurface = activate
+                ? (switchView.currentItem ? switchView.currentItem.surface : null)
+                : root.desktop.activatedWindow
 
         if (playSurfaceAnimation && surfaceSnapshot.length > 0) {
             previewWindows.reverse = false
