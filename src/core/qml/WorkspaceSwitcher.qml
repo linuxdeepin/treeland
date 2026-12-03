@@ -39,6 +39,7 @@ Item {
                         id: workspaceDelegate
                         required property WorkspaceModel workspace
                         Wallpaper {
+                            anchors.fill: parent
                             workspace: workspaceDelegate.workspace
                             output: animationDelegate.output.outputItem.output
                         }
