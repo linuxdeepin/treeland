@@ -42,8 +42,15 @@ QQuickItem *SessionSwitcher::ensureTaskSwitcher(Output *output)
             output, m_desktop->viewRoot(), m_desktop);
         m_taskSwitcher->setZ(RootSurfaceContainer::OverlayZOrder);
         connect(m_taskSwitcher, SIGNAL(switchOnChanged()), this, SLOT(close()));
+        connect(m_taskSwitcher, SIGNAL(exiting()), this, SLOT(onTaskSwitcherExiting()));
     }
     return m_taskSwitcher;
+}
+
+void SessionSwitcher::onTaskSwitcherExiting()
+{
+    if (m_runtime->currentMode() == WaylandServer::CurrentMode::WindowSwitch)
+        m_runtime->setCurrentMode(WaylandServer::CurrentMode::Normal);
 }
 
 void SessionSwitcher::close()
