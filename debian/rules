@@ -16,8 +16,14 @@ export DEB_LDFLAGS_MAINT_APPEND = -Wl,--as-needed
 %:
 	dh $@ --buildsystem=cmake+ninja
 
+# Unit tests run in CI only (see .github/workflows). BUILD_TESTING=OFF leaves no
+# `test` target, but the cmake+ninja build system runs `ninja test` without
+# checking targets first, so the test step is stubbed out here.
 override_dh_auto_configure:
-	dh_auto_configure -- -DBUILD_TREELAND_EXAMPLES=ON -DTREELAND_INSTALL_DEV=OFF
+	dh_auto_configure -- -DBUILD_TREELAND_EXAMPLES=ON -DTREELAND_INSTALL_DEV=OFF -DBUILD_TESTING=OFF
+
+override_dh_auto_test:
+	@echo "treeland: unit tests are run in CI only, deb build skips them"
 
 override_dh_installsystemd:
 	dh_installsystemd --no-start --no-stop-on-upgrade

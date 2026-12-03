@@ -150,8 +150,9 @@ jobs:
           awk '/^Build-Depends:/{f=1} f && !/^Build-Depends:/ && !/^[ \t]/{exit} f{print}' \
             debian/control
 
-          # Now install all treeland build dependencies via apt-get build-dep
-          apt-get build-dep -y .
+          # Install all treeland build dependencies, including the test-only ones
+          # attached to the pkg.treeland.check profile.
+          apt-get build-dep -y --build-profiles=pkg.treeland.check .
 
       - name: Build treeland (compile only, no packaging)
         run: |
@@ -183,6 +184,17 @@ jobs:
 
           dpkg-buildpackage -uc -us -b
           echo "✅ treeland built successfully (build only, no package artifacts)!"
+
+      - name: Build and run unit tests
+        run: |
+          set -eux
+
+          # debian/rules builds the deb without tests (BUILD_TESTING=OFF); the
+          # full suite runs here instead, in its own build tree.
+          cmake -S . -B build-ci -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+          cmake --build build-ci
+          ctest --test-dir build-ci --output-on-failure
 
       - name: Collect deb artifacts
         run: |
