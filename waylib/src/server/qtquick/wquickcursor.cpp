@@ -141,7 +141,11 @@ public:
     void setHotSpot(const QPoint &newHotSpot);
 
     inline quint32 getCursorSize() const {
-        return qMax(cursorSize.width(), cursorSize.height());
+        // A zero size (e.g. the cursor DConfig could not be read for the
+        // session user) makes wlroots hand back its built-in 10x16 fallback
+        // cursor, which is unusable on a scaled output. Never forward it.
+        const int size = qMax(cursorSize.width(), cursorSize.height());
+        return size > 0 ? quint32(size) : 24u;
     }
 
     Q_DECLARE_PUBLIC(WQuickCursor)
