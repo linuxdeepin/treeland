@@ -698,6 +698,17 @@ void Output::addSurface(SurfaceWrapper *surface)
                 // Reposition should ignore positionAutomatic
                 arrangePopupSurface(surface);
             });
+            if (auto *xdgPopup = qobject_cast<WXdgPopupSurface *>(surface->shellSurface())) {
+                connect(xdgPopup, &WXdgPopupSurface::reposition, this, [surface, this] {
+                    unconstrainPopupSurface(surface);
+                });
+                if (auto *wSurface = xdgPopup->surface()) {
+                    connect(wSurface, &WSurface::commit, this, [surface, xdgPopup, this] {
+                        if (xdgPopup->isInitialCommit())
+                            unconstrainPopupSurface(surface);
+                    });
+                }
+            }
         } else if (surface->type() == SurfaceWrapper::Type::InputPopup) {
             auto inputPopupSurfaceItem = qobject_cast<WInputPopupSurfaceItem *>(surface->surfaceItem());
             connect(inputPopupSurfaceItem, &WInputPopupSurfaceItem::referenceRectChanged, this, [surface, this] {
@@ -718,9 +729,13 @@ void Output::removeSurface(SurfaceWrapper *surface)
         desktop->outputs()->outputState(this)->removeSurface(surface);
     surface->disconnect(this);
 
+    if (auto *shell = surface->shellSurface()) {
+        shell->disconnect(this);
+        if (auto *wSurface = shell->surface())
+            wSurface->disconnect(this);
+    }
+
     if (surface->type() == SurfaceWrapper::Type::Layer) {
-        if (auto *shell = surface->shellSurface())
-            shell->disconnect(this);
         arrangeLayerSurfaces();
     }
 }
@@ -1136,12 +1151,12 @@ std::optional<QPointF> popupDPos(SurfaceWrapper *surface)
 }
 } // namespace
 
-QPointF Output::calculateBasePosition(SurfaceWrapper *surface, const QPointF &dPos) const
+std::optional<QPointF> Output::calculateBasePosition(SurfaceWrapper *surface, const QPointF &dPos) const
 {
     auto parent = surface->parentSurface();
     if (!parent || !parent->surfaceItem()) {
         qCWarning(lcTlOutput) << " Invalid parent surface or surface item!";
-        return QPointF();
+        return std::nullopt;
     }
 
     // dPos is expressed in the parent's surface coordinates: xdg-shell positions
@@ -1162,6 +1177,33 @@ QPointF Output::calculateBasePosition(SurfaceWrapper *surface, const QPointF &dP
 
     return QPointF(parent->x() + parentContentPos.x() + ownContentOffset.x(),
                    parent->y() + parentContentPos.y() + ownContentOffset.y());
+}
+
+void Output::unconstrainPopupSurface(SurfaceWrapper *surface)
+{
+    auto *xdgPopup = qobject_cast<WXdgPopupSurface *>(surface->shellSurface());
+    if (!xdgPopup || !xdgPopup->isInitialized())
+        return;
+
+    // Walk up the popup chain to its non-popup root (Layer or XdgToplevel).
+    SurfaceWrapper *root = surface->parentSurface();
+    while (root && root->type() == SurfaceWrapper::Type::XdgPopup)
+        root = root->parentSurface();
+    if (!root) {
+        qCWarning(lcTlOutput) << "Skip unconstraining popup: missing root surface"
+                              << "surface=" << surface;
+        return;
+    }
+
+    const Output *targetOutput = (root->type() == SurfaceWrapper::Type::Layer && root->ownsOutput())
+        ? root->ownsOutput()
+        : this;
+    if (targetOutput->geometry().isEmpty())
+        return;
+    // Convert the output rect into coordinates relative to the root surface.
+    const QPointF rootOrigin = root->position() + root->mapFromSurface(QPointF(0, 0));
+    const QRectF localOutput = targetOutput->geometry().translated(-rootOrigin);
+    xdgPopup->unconstrainFromBox(localOutput.toRect());
 }
 
 void Output::adjustToOutputBounds(QPointF &pos, const QRectF &normalGeo, const QRectF &outputRect) const
@@ -1188,18 +1230,20 @@ void Output::handleLayerShellPopup(SurfaceWrapper *surface, const QRectF &normal
         return;
     }
 
-    auto parentOutput = surface->parentSurface()->ownsOutput()->outputItem();
     auto dPos = popupDPos(surface);
     if (!dPos.has_value())
         return;
 
-    QPointF pos = calculateBasePosition(surface, dPos.value());
-    if (pos.isNull()) {
+    auto basePos = calculateBasePosition(surface, dPos.value());
+    if (!basePos.has_value())
         return;
-    }
 
-    QRectF outputRect(parentOutput->position(), parentOutput->size());
-    adjustToOutputBounds(pos, normalGeo, outputRect);
+    QPointF pos = basePos.value();
+    if (surface->type() != SurfaceWrapper::Type::XdgPopup) {
+        auto parentOutput = surface->parentSurface()->ownsOutput()->outputItem();
+        QRectF outputRect(parentOutput->position(), parentOutput->size());
+        adjustToOutputBounds(pos, normalGeo, outputRect);
+    }
     surface->moveNormalGeometryInOutput(pos);
 }
 
@@ -1213,22 +1257,22 @@ void Output::handleRegularPopup(SurfaceWrapper *surface, const QRectF &normalGeo
     if (!dPos.has_value())
         return;
 
-    QPointF pos = calculateBasePosition(surface, dPos.value());
-    if (pos.isNull()) {
+    auto basePos = calculateBasePosition(surface, dPos.value());
+    if (!basePos.has_value())
         return;
-    }
 
-    QRectF outputRect(targetOutput->position(), targetOutput->size());
+    QPointF pos = basePos.value();
+    if (surface->type() != SurfaceWrapper::Type::XdgPopup && targetOutput) {
+        QRectF outputRect(targetOutput->position(), targetOutput->size());
+        if (pos.x() < outputRect.left()) {
+            pos.setX(outputRect.left());
+        }
+        if (pos.x() + normalGeo.width() > outputRect.right()) {
+            pos.setX(outputRect.right() - normalGeo.width());
+        }
 
-    // TODO: Use xdg_positioner::constraint_adjustment to properly respect client's positioning constraints
-    if (pos.x() < outputRect.left()) {
-        pos.setX(outputRect.left());
+        adjustToOutputBounds(pos, normalGeo, outputRect);
     }
-    if (pos.x() + normalGeo.width() > outputRect.right()) {
-        pos.setX(outputRect.right() - normalGeo.width());
-    }
-
-    adjustToOutputBounds(pos, normalGeo, outputRect);
 
     QRectF newGeo = normalGeo;
     newGeo.moveTopLeft(pos);
@@ -1263,28 +1307,26 @@ void Output::arrangePopupSurface(SurfaceWrapper *surface)
         return;
     }
 
-    WOutputItem *targetOutput = nullptr;
-    // TODO： Consider determining the targetOutput based on the upper left corner or overlapping area
-    if (surface->type() == SurfaceWrapper::Type::XdgPopup) {
-        auto *outputAtCursor = WaylandServer::instance()->getOutputAtCursor();
-        targetOutput = outputAtCursor ? outputAtCursor->outputItem() : nullptr;
-    } else if (surface->isInputPopupLike()) {
-        auto *parentOutput = parentSurfaceWrapper->ownsOutput();
-        targetOutput = parentOutput ? parentOutput->outputItem() : nullptr;
-    }
-
-    if (!targetOutput) {
-        qCInfo(lcTlSurface) << "[popup] skip arrangePopupSurface: missing target output"
-                                << "surface=" << surface
-                                << "parentSurface=" << parentSurfaceWrapper;
+    if (parentSurfaceWrapper->type() == SurfaceWrapper::Type::Layer) {
+        handleLayerShellPopup(surface, normalGeo);
         return;
     }
 
-    if (parentSurfaceWrapper->type() == SurfaceWrapper::Type::Layer) {
-        handleLayerShellPopup(surface, normalGeo);
-    } else {
-        handleRegularPopup(surface, normalGeo, targetOutput);
+    WOutputItem *targetOutput = nullptr;
+    if (surface->type() != SurfaceWrapper::Type::XdgPopup) {
+        if (surface->isInputPopupLike()) {
+            auto *parentOutput = parentSurfaceWrapper->ownsOutput();
+            targetOutput = parentOutput ? parentOutput->outputItem() : nullptr;
+        }
+        if (!targetOutput) {
+            qCInfo(lcTlSurface) << "[popup] skip arrangePopupSurface: missing target output"
+                                << "surface=" << surface
+                                << "parentSurface=" << parentSurfaceWrapper;
+            return;
+        }
     }
+
+    handleRegularPopup(surface, normalGeo, targetOutput);
 }
 
 void Output::arrangeNonLayerSurfaces(ArrangeReason reason, bool outputGeometryChanged)

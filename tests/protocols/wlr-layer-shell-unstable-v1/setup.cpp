@@ -16,17 +16,44 @@
 
 namespace {
 QPointer<SurfaceWrapper> g_wrapper;
+QPointer<SurfaceWrapper> g_parent_popup;
+QPointer<SurfaceWrapper> g_child_popup;
 QPointer<SurfaceWrapper> g_window;
+
+void onSurfaceWrapperAdded(SurfaceWrapper *wrapper)
+{
+    if (wrapper->type() == SurfaceWrapper::Type::Layer) {
+        if (!g_wrapper)
+            g_wrapper = wrapper;
+    } else if (wrapper->type() == SurfaceWrapper::Type::XdgPopup) {
+        auto *parent = wrapper->parentSurface();
+        if (parent && parent->type() == SurfaceWrapper::Type::Layer)
+            g_parent_popup = wrapper;
+        else if (parent && parent->type() == SurfaceWrapper::Type::XdgPopup)
+            g_child_popup = wrapper;
+    } else {
+        g_window = wrapper;
+    }
+}
+
+void onSurfaceWrapperAboutToRemove(SurfaceWrapper *wrapper)
+{
+    if (wrapper == g_wrapper)
+        g_wrapper = nullptr;
+    if (wrapper == g_parent_popup)
+        g_parent_popup = nullptr;
+    if (wrapper == g_child_popup)
+        g_child_popup = nullptr;
+    if (wrapper == g_window)
+        g_window = nullptr;
+}
 }
 void protocol_test_setup(WaylandServer *server) {
     add_headless_output(server->backend(), false);
     QObject::connect(server->shellHandler(), &ShellHandler::surfaceWrapperAdded, server,
-        [](SurfaceWrapper *wrapper) {
-            if (wrapper->type() == SurfaceWrapper::Type::Layer)
-                g_wrapper = wrapper;
-            else
-                g_window = wrapper;
-        });
+                     onSurfaceWrapperAdded);
+    QObject::connect(server->shellHandler(), &ShellHandler::surfaceWrapperAboutToRemove, server,
+                     onSurfaceWrapperAboutToRemove);
 }
 extern "C" void layer_shell_read_state(void *data) {
     layer_shell_server_state state {};
@@ -114,4 +141,33 @@ extern "C" void layer_shell_simulate_drag_near_top(void *data) {
     }
     if (data)
         layer_shell_read_exclusive_zone_state(data);
+}
+extern "C" void layer_shell_read_popup_state(void *data) {
+    layer_shell_popup_state state {};
+    auto *layer = g_parent_popup ? g_parent_popup->parentSurface() : nullptr;
+    auto *output = layer ? layer->ownsOutput() : nullptr;
+    if (output && layer && g_parent_popup && g_child_popup) {
+        const QRectF outGeo = output->geometry();
+        const QRectF layerGeo = layer->geometry();
+        const QRectF parentGeo = g_parent_popup->normalGeometry();
+        const QRectF childGeo = g_child_popup->normalGeometry();
+        state.ready = 1;
+        state.output_x = qRound(outGeo.x());
+        state.output_y = qRound(outGeo.y());
+        state.output_w = qRound(outGeo.width());
+        state.output_h = qRound(outGeo.height());
+        state.layer_x = qRound(layerGeo.x());
+        state.layer_y = qRound(layerGeo.y());
+        state.layer_w = qRound(layerGeo.width());
+        state.layer_h = qRound(layerGeo.height());
+        state.parent_x = qRound(parentGeo.x());
+        state.parent_y = qRound(parentGeo.y());
+        state.parent_w = qRound(parentGeo.width());
+        state.parent_h = qRound(parentGeo.height());
+        state.child_x = qRound(childGeo.x());
+        state.child_y = qRound(childGeo.y());
+        state.child_w = qRound(childGeo.width());
+        state.child_h = qRound(childGeo.height());
+    }
+    *static_cast<layer_shell_popup_state *>(data) = state;
 }

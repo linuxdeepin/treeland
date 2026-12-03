@@ -21,6 +21,7 @@ waylib 发布版本由 v4 修正为 v5，故 XML 的 `set_exclusive_edge` 已可
 | exclusive keyboard | 映射 top-layer exclusive surface | 默认 seat container 的真实 `keyboardFocusSurface()` 是该 layer wrapper | E |
 | layer 变更 | `set_layer(overlay)` 后 commit | 同一 production wrapper 从 top container 迁移到 overlay container，`WLayerSurface::layer()` 为 overlay | E |
 | 独占区域扩大与拖拽窗口避让 | 将 CSD xdg-toplevel 拖到顶部 40px 面板内后调用 `ensureSurfaceNormalPositionValid()`；随后通过 `set_size` + `set_exclusive_zone` 把顶部独占区扩到 100px，再切换为角锚定（`TOP|LEFT`）+ v5 `set_exclusive_edge(TOP)` 扩到 140px | 拖拽释放后 CSD 窗口顶部被夹到 `>= 40`；独占区扩到 100px 与 140px 后，output `exclusiveZone().top()` 同步更新，拖拽后的窗口顶部下移至新独占区下方 | E |
+| 右侧任务栏嵌套子菜单翻转 | 创建锚定在屏幕右侧的 layer surface；经 `get_popup` 挂载左侧父菜单，再在父菜单右侧创建带 `FLIP_X` 的子菜单并触发 `xdg_popup.reposition` | 子菜单初始 configure 与 `reposition` configure 的 `x` 均被 wlroots 约束翻转为 `-200`（父菜单左侧），服务端真实几何满足 `child.right <= parent.left` 且完整落在 output 内，不覆盖父菜单 | E |
 | output 移除（迁移） | 再创建一个 `get_layer_surface(output=NULL)` 的浮动 layer surface 与一个 mapped xdg-toplevel；compositor 线程 `wlr_output_destroy()` 当前主屏 | 主屏切到剩余 output；带显式 output 的 surface 收到 `closed`；浮动 surface 不被关闭（迁移到新主屏）；toplevel 的 `ownsOutput()` 仍非空且其几何中心落在该 output 内 | E |
 | output 移除（全部） | 继续销毁剩下的 output，直到没有 output | `primaryOutput()` 变为 `nullptr`，浮动 layer surface 收到 `closed`；compositor 不 abort（本用例回归 `Q_ASSERT(container)`） | E |
 | output 移除后所有权清理 | 全部 output 移除后读取仍然存活的 xdg-toplevel | toplevel 的 `ownsOutput()` 为 `nullptr`：不允许留下指向已删除 `Output` 的悬垂指针 | E |
@@ -71,7 +72,7 @@ output，走的是与 DRM 拔出、VT 切换相同的 `WBackend::outputRemoved()
 
 ## 已知边界 / 下一项结果
 
-- 未创建 xdg-popup，故未覆盖 `get_popup` 的 parent 关联。
+- 已覆盖 `get_popup` 挂载父菜单与嵌套子菜单的 `xdg_positioner` 约束翻转及 `reposition`；尚未覆盖 `popup_done` 关闭链路。
 - 未在独立失败连接覆盖 role、invalid layer、already constructed、invalid size/anchor/keyboard
   interactivity/exclusive edge 等 protocol error。
 - 未验证多个 layer surface 的 z-order、exclusive-zone 对 maximized toplevel usable area 的最终
