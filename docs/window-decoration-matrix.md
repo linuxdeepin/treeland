@@ -46,7 +46,7 @@
 | Type | 装饰器（边框+阴影） | 标题栏 | 默认圆角 | 说明 |
 | --- | --- | --- | --- | --- |
 | `XdgToplevel` | 取决于 xdg-decoration（见 §3） | 取决于 personalization / decoration 协议 | DConfig `windowRadius`（12） | 唯一常规「有标题栏」的类型 |
-| `XdgPopup` | 跟随 parent；treeland-decoration 调用后强制有 | ❌ 无 | **8**（硬编码） | 无尺寸调整 MouseArea |
+| `XdgPopup` | ❌ 默认无（不跟随 parent）；treeland-decoration 调用后有 | ❌ 无 | **0**（默认无圆角；协议设置后生效） | 无尺寸调整 MouseArea |
 | `XWayland` | 取决于 X11 装饰 hints | 取决于 X11 装饰 hints | DConfig `windowRadius`（12） | 默认有边框 + 标题栏 |
 | `Layer` | ❌ 无（默认 `true`）；treeland-decoration 调用后强制有 | ❌ 无 | **0** | 不参与 DConfig 圆角回退；quick-launchpad 有兼容特判 |
 | `InputPopup` | ❌ 无 | ❌ 无 | **0** | `isInputPopupLike()` |
@@ -119,7 +119,7 @@ setNoCornerRadius(Maximized || Fullscreen || Tiling);     // 非 Normal 无圆�
 
 | # | 特判 | 代码位置 | 行为 |
 | --- | --- | --- | --- |
-| 1 | `XdgPopup` | `surfaceprotocolcontroller.cpp` popup 分支 | `setNoTitleBar(true)`；装饰器跟随 parent（`parentSurface()->noDecoration()`），treeland-decoration 调用后强制有。圆角固定 8 |
+| 1 | `XdgPopup` | `surfaceprotocolcontroller.cpp` popup 分支 | `setNoTitleBar(true)` + `setNoDecoration(true)`；默认无装饰、无圆角、不跟随 parent。treeland-decoration 调用后 `applyContext` 启用装饰器，圆角仅在客户端 `set_corner_radius` 后生效 |
 | 2 | **quick-launchpad 兼容**（COMPAT） | `surfaceprotocolcontroller.cpp` | 旧 personalization 协议仍驱动 quick-launchpad；`isQuickLaunchpad() && noTitlebar()` 时 `setNoDecoration(false)` 恢复边框。**TODO：dde-shell 迁移到新 decoration 协议后连同旧协议一起删** |
 | 3 | 大启动器 cover | `surfaceprotocolcontroller.cpp` | `isLaunchpad()` → `setCoverEnabled(true)`（`LaunchpadCover.qml` 壁纸背景） |
 | 4 | 启动器层级 | `shellhandler.cpp` | layer Top 的 `isLaunchpad() \|\| isQuickLaunchpad()` → `setZ(-1)` |
@@ -130,11 +130,11 @@ setNoCornerRadius(Maximized || Fullscreen || Tiling);     // 非 Normal 无圆�
 | 9 | 锁屏面 | `lockscreen.cpp` | `setNoDecoration(true)` + skip switcher/multitask |
 | 10 | prelaunch splash | `surfacewrapper.cpp` 构造函数 | `setNoDecoration(false)` 给启动画面画边框阴影；`updateDecoration()` 对 SplashScreen 跳过标题栏 |
 | 11 | 全屏/最大化/平铺 | `applySurfaceState()` | 隐藏装饰器 + 无圆角（见 §3.3） |
-| 12 | treeland-decoration 强制装饰器 | `decorationmanagerinterfacev1.cpp` | 非 toplevel（popup/layer）一旦调用 decoration 协议任意接口，即 `setNoDecoration(false)` 启用合成器边框，**不可撤销**（popup 的 parent 跟随需在 Decoration 之前完成，见下方注）；其 `set_titlebar_mode` 被忽略 |
+| 12 | treeland-decoration 强制装饰器 | `decorationmanagerinterfacev1.cpp` | 非 toplevel（popup/layer）一旦调用 decoration 协议任意接口，即 `setNoDecoration(false)` 启用合成器边框，**不可撤销**（popup 的默认无装饰需在 Decoration 之前写入，见下方注）；其 `set_titlebar_mode` 被忽略 |
 
-> 注（顺序敏感）：`onSurfaceWrapperAdded` 里 popup 的「跟随 parent 装饰状态」分支必须
-> 在 `new Decoration(...)` 之前执行。`Decoration` 构造会应用已存在的 decoration context，
-> 该 opt-in 必须覆盖 popup 的 parent 跟随默认值。不要把 popup 分支移到 Decoration 之后。
+> 注（顺序敏感）：`onSurfaceWrapperAdded` 里 popup 的「默认无装饰」分支必须在
+> `new Decoration(...)` 之前执行。`Decoration` 构造会应用已存在的 decoration context，
+> 该 opt-in 必须覆盖 popup 的无装饰默认值。不要把 popup 分支移到 Decoration 之后。
 
 ---
 
@@ -143,18 +143,21 @@ setNoCornerRadius(Maximized || Fullscreen || Tiling);     // 非 Normal 无圆�
 `SurfaceWrapper::radius()`：
 
 ```cpp
-if (isInputPopupLike()) return 0;      // InputPopup / IM 候选面板
-if (m_type == Type::XdgPopup) return 8; // popup 固定 8
-qreal radius = m_radius;
-if (radius < 1 && m_type != Type::Layer)
-    radius = ...windowRadius();        // DConfig，默认 12
-return radius;
+if (!cornerRadiusEnabled() || isInputPopupLike()) return 0;  // 特效关闭 / InputPopup
+qreal radius = m_radius;                       // 默认 -1：无 per-window 覆盖
+if (radius < 0 && m_type != Type::Layer && m_type != Type::XdgPopup && !m_isProxy)
+    radius = ...windowRadius();                // DConfig，默认 12
+return radius < 0 ? 0 : radius;
 ```
 
-- `m_radius >= 1` 表示有 per-window 显式覆盖（旧 personalization `set_corner_radius` 或新
-  decoration `set_corner_radius`），直接使用（`radius < 1` 时才回退到 DConfig）。
-- `Type::Layer` 被**排除**在 DConfig 回退之外 → layer（含启动器）默认圆角 0，compositor 不
-  给 layer 画圆角；如需合成器圆角，layer 必须显式请求，不能依赖用户配置回退。
+- `m_radius < 0`（默认）表示无 per-window 覆盖，可回退 DConfig；`>= 0` 是显式值（旧
+  personalization 或新 decoration 的 `set_corner_radius`），按原值使用，其中 0 表示直角，
+  不再回退。
+- `Type::Layer`、`Type::XdgPopup` 与代理面（`m_isProxy`）被**排除**在 DConfig 回退之外 →
+  layer（含启动器）和 popup 默认圆角 0，compositor 不给它们画圆角；如需合成器圆角，必须
+  显式请求，不能依赖用户配置回退。popup 由 treeland-decoration 的 `set_corner_radius`
+  提供半径。
+- 全局圆角特效关闭（`cornerRadiusEnabled()` 为 false）时一律返回 0。
 - 两种协议的 corner radius 写入**未仲裁**（见代码 NOTE：客户端只应使用其中一种，后到的
   signal 覆盖先到的）。
 
