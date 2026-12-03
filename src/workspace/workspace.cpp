@@ -14,6 +14,8 @@
 #include "treelanduserconfig.hpp"
 #include "workspaceanimationcontroller.h"
 
+#include <QRectF>
+
 Workspace::Workspace(SurfaceContainer *parent, TreelandUserConfig *config)
     : SurfaceContainer(parent)
     , m_config(config)
@@ -341,34 +343,88 @@ WorkspaceListModel *Workspace::models()
     return m_models;
 }
 
+namespace {
+
+// Copy-mode proxies mirror a real output, and a disabled output reports stale
+// geometry: neither may own a window.
+bool canOwnWindow(Output *candidate)
+{
+    return candidate && candidate->isSource() && candidate->output()
+        && candidate->output()->isEnabled();
+}
+
+// Zero means "no overlap", which must never win: the caller then keeps the
+// cursor/primary fallback for a window that is entirely off screen.
+qreal windowOverlapArea(Output *candidate, const QRectF &windowGeometry)
+{
+    const QRectF intersection = candidate->geometry() & windowGeometry;
+    return intersection.isEmpty() ? 0.0 : intersection.width() * intersection.height();
+}
+
+Output *outputWithLargestOverlap(Output *current, const QList<WOutput *> &outputs,
+                                 const QRectF &windowGeometry)
+{
+    // The current output is tried first, so a window split exactly in half stays
+    // put instead of hopping between screens on every pixel moved.
+    Output *best = nullptr;
+    qreal bestArea = 0.0;
+    if (canOwnWindow(current)) {
+        const qreal area = windowOverlapArea(current, windowGeometry);
+        if (area > 0.0) {
+            bestArea = area;
+            best = current;
+        }
+    }
+
+    auto *server = WaylandServer::instance();
+    for (WOutput *woutput : outputs) {
+        Output *candidate = server->getOutput(woutput);
+        if (!canOwnWindow(candidate))
+            continue;
+        const qreal area = windowOverlapArea(candidate, windowGeometry);
+        if (area > bestArea) {
+            bestArea = area;
+            best = candidate;
+        }
+    }
+    return best;
+}
+
+} // namespace
+
 void Workspace::updateSurfaceOwnsOutput(SurfaceWrapper *surface)
 {
     auto outputs = surface->outputs();
-    auto *owns = surface->ownsOutput();
+    auto *server = WaylandServer::instance();
+    auto *current = surface->ownsOutput();
+
+    Output *output = nullptr;
+    if (!surface->positionAutomatic())
+        output = outputWithLargestOverlap(current, outputs, surface->geometry());
+
     // ownsOutput() is only ever cleared by invalidate() (WOutput gone), so a
     // non-null native output is exactly "the output this surface points at is
     // still usable".
-    WOutput *ownsOutput = owns ? owns->output() : nullptr;
-    if (ownsOutput && outputs.contains(ownsOutput))
+    if (!output && canOwnWindow(current) && outputs.contains(current->output()))
         return;
 
-    Output *output = nullptr;
-    if (!outputs.isEmpty())
-        output = WaylandServer::instance()->getOutput(outputs.first());
-    if (!output)
-        output = rootContainer()->cursorOutput();
-    if (!output)
-        output = rootContainer()->primaryOutput();
+    if (!output && !outputs.isEmpty()) {
+        auto *first = server->getOutput(outputs.first());
+        if (canOwnWindow(first))
+            output = first;
+    }
+    if (!output) {
+        auto *cursor = rootContainer()->cursorOutput();
+        if (canOwnWindow(cursor))
+            output = cursor;
+    }
+    if (!output) {
+        auto *primary = rootContainer()->primaryOutput();
+        if (canOwnWindow(primary))
+            output = primary;
+    }
     if (output)
         surface->setOwnsOutput(output);
-}
-
-void Workspace::updateSurfacesOwnsOutput()
-{
-    const auto surfaces = this->surfaces();
-    for (auto surface : surfaces) {
-        updateSurfaceOwnsOutput(surface);
-    }
 }
 
 void Workspace::createSwitcher()

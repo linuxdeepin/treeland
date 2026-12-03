@@ -96,7 +96,6 @@ public:
     WorkspaceAnimationController *animationController() const;
     void createSwitcher();
     void updateSurfaceOwnsOutput(SurfaceWrapper *surface);
-    void updateSurfacesOwnsOutput();
 
 Q_SIGNALS:
     void currentChanged();
