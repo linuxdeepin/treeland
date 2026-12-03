@@ -5,3 +5,10 @@ struct layer_shell_server_state { int wrapper; int container; int layer; int anc
 struct layer_shell_output_removal_state { int primary_before; int primary_after; int outputs_before; int outputs_after; };
 struct layer_shell_window_state { int mapped; int owns_primary; int owns_output; int inside_own_output; };
 struct layer_shell_exclusive_zone_state { int output_top_exclusive; int valid_top; int normal_y; };
+struct layer_shell_popup_state {
+    int ready;
+    int output_x, output_y, output_w, output_h;
+    int layer_x, layer_y, layer_w, layer_h;
+    int parent_x, parent_y, parent_w, parent_h;
+    int child_x, child_y, child_w, child_h;
+};

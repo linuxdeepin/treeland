@@ -17,12 +17,338 @@ extern void layer_shell_add_output(void *data);
 extern void layer_shell_read_window_state(void *data);
 extern void layer_shell_simulate_drag_near_top(void *data);
 extern void layer_shell_read_exclusive_zone_state(void *data);
+extern void layer_shell_read_popup_state(void *data);
 struct events { uint32_t serial, width, height; unsigned int configure, closed; };
 static void configure(void *d, struct zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t width, uint32_t height) { (void)s; struct events *e=d; e->serial=serial; e->width=width; e->height=height; e->configure++; }
 static void closed(void *d, struct zwlr_layer_surface_v1 *s) { (void)s; ((struct events*)d)->closed++; }
 static const struct zwlr_layer_surface_v1_listener listener = { .configure=configure, .closed=closed };
+
+struct xdg_surface_events {
+    uint32_t serial;
+    unsigned int configure;
+};
+
+static void on_xdg_surface_configure(void *d, struct xdg_surface *s, uint32_t serial) {
+    (void)s;
+    struct xdg_surface_events *e = d;
+    e->serial = serial;
+    e->configure++;
+}
+
+static const struct xdg_surface_listener xdg_surface_cb = {
+    .configure = on_xdg_surface_configure,
+};
+
+struct popup_events {
+    int32_t x, y, width, height;
+    unsigned int configure;
+    unsigned int repositioned;
+    uint32_t reposition_token;
+};
+
+static void on_popup_configure(void *d, struct xdg_popup *p,
+                               int32_t x, int32_t y, int32_t width, int32_t height) {
+    (void)p;
+    struct popup_events *e = d;
+    e->x = x;
+    e->y = y;
+    e->width = width;
+    e->height = height;
+    e->configure++;
+}
+
+static void on_popup_done(void *d, struct xdg_popup *p) {
+    (void)d;
+    (void)p;
+}
+
+static void on_popup_repositioned(void *d, struct xdg_popup *p, uint32_t token) {
+    (void)p;
+    struct popup_events *e = d;
+    e->repositioned++;
+    e->reposition_token = token;
+}
+
+static const struct xdg_popup_listener popup_cb = {
+    .configure = on_popup_configure,
+    .popup_done = on_popup_done,
+    .repositioned = on_popup_repositioned,
+};
+
+static void on_wm_base_ping(void *d, struct xdg_wm_base *base, uint32_t serial) {
+    (void)d;
+    xdg_wm_base_pong(base, serial);
+}
+
+static const struct xdg_wm_base_listener wm_base_cb = {
+    .ping = on_wm_base_ping,
+};
+
+static int make_sized_buffer(struct wl_shm *shm, int w, int h, struct wl_buffer **buffer) {
+    char name[] = "/treeland-layer-XXXXXX";
+    int fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+    if (fd < 0)
+        return 0;
+    shm_unlink(name);
+    const int stride = w * 4;
+    const int size = stride * h;
+    if (ftruncate(fd, size) < 0) {
+        close(fd);
+        return 0;
+    }
+    void *p = mmap(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED) {
+        close(fd);
+        return 0;
+    }
+    memset(p, 0xff, (size_t)size);
+    struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
+    *buffer = pool ? wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_ARGB8888) : NULL;
+    if (pool)
+        wl_shm_pool_destroy(pool);
+    munmap(p, (size_t)size);
+    close(fd);
+    return *buffer != NULL;
+}
+
 static int make_buffer(struct wl_shm *shm, struct wl_buffer **buffer) {
-    char name[]="/treeland-layer-XXXXXX"; int fd=shm_open(name,O_RDWR|O_CREAT|O_EXCL,0600); if(fd<0)return 0; shm_unlink(name); const int w=1920,h=40,stride=w*4,size=stride*h; if(ftruncate(fd,size)<0){close(fd);return 0;} void *p=mmap(NULL,size,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0); if(p==MAP_FAILED){close(fd);return 0;} memset(p,0xff,size); struct wl_shm_pool *pool=wl_shm_create_pool(shm,fd,size); *buffer=pool?wl_shm_pool_create_buffer(pool,0,w,h,stride,WL_SHM_FORMAT_ARGB8888):NULL; if(pool)wl_shm_pool_destroy(pool); munmap(p,size); close(fd); return *buffer!=NULL;
+    return make_sized_buffer(shm, 1920, 40, buffer);
+}
+
+static int test_right_dock_submenu_flip(struct client_connection *c,
+                                        struct wl_compositor *compositor,
+                                        struct wl_shm *shm,
+                                        struct wl_output *output,
+                                        struct zwlr_layer_shell_v1 *shell) {
+    int ok = 0;
+    struct xdg_wm_base *wm_base = client_bind(c, "xdg_wm_base", &xdg_wm_base_interface, 3);
+    struct wl_surface *dock_surface = NULL;
+    struct zwlr_layer_surface_v1 *dock_layer = NULL;
+    struct wl_buffer *dock_buffer = NULL;
+    struct wl_surface *parent_surface = NULL;
+    struct xdg_surface *parent_xdg = NULL;
+    struct xdg_popup *parent_popup = NULL;
+    struct wl_buffer *parent_buffer = NULL;
+    struct wl_surface *child_surface = NULL;
+    struct xdg_surface *child_xdg = NULL;
+    struct xdg_popup *child_popup = NULL;
+    struct wl_buffer *child_buffer = NULL;
+    struct xdg_positioner *pos1 = NULL;
+    struct xdg_positioner *pos2 = NULL;
+    struct xdg_positioner *pos3 = NULL;
+    struct events dock_ev = {0};
+    struct xdg_surface_events parent_xdg_ev = {0};
+    struct popup_events parent_pop_ev = {0};
+    struct xdg_surface_events child_xdg_ev = {0};
+    struct popup_events child_pop_ev = {0};
+    struct layer_shell_popup_state ps = {0};
+
+    if (!wm_base) {
+        fprintf(stderr, "right-dock-submenu: missing xdg_wm_base v3\n");
+        goto cleanup;
+    }
+    xdg_wm_base_add_listener(wm_base, &wm_base_cb, NULL);
+
+    // 1. Right-anchored dock layer surface (60px wide, full height).
+    dock_surface = wl_compositor_create_surface(compositor);
+    dock_layer = dock_surface
+        ? zwlr_layer_shell_v1_get_layer_surface(shell, dock_surface, output,
+                                                ZWLR_LAYER_SHELL_V1_LAYER_TOP,
+                                                "protocol-test-right-dock")
+        : NULL;
+    if (!dock_layer)
+        goto cleanup;
+    zwlr_layer_surface_v1_add_listener(dock_layer, &listener, &dock_ev);
+    zwlr_layer_surface_v1_set_size(dock_layer, 60, 0);
+    zwlr_layer_surface_v1_set_anchor(dock_layer,
+                                     ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT
+                                         | ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
+                                         | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM);
+    zwlr_layer_surface_v1_set_exclusive_zone(dock_layer, 60);
+    wl_surface_commit(dock_surface);
+    if (wl_display_roundtrip(c->display) < 0 || !dock_ev.configure || !dock_ev.width || !dock_ev.height)
+        goto cleanup;
+    zwlr_layer_surface_v1_ack_configure(dock_layer, dock_ev.serial);
+    if (!make_sized_buffer(shm, (int)dock_ev.width, (int)dock_ev.height, &dock_buffer))
+        goto cleanup;
+    wl_surface_attach(dock_surface, dock_buffer, 0, 0);
+    wl_surface_damage(dock_surface, 0, 0, (int)dock_ev.width, (int)dock_ev.height);
+    wl_surface_commit(dock_surface);
+    if (wl_display_roundtrip(c->display) < 0)
+        goto cleanup;
+
+    // 2. Parent menu attached to the right dock, placed on the left of the dock.
+    pos1 = xdg_wm_base_create_positioner(wm_base);
+    if (!pos1)
+        goto cleanup;
+    xdg_positioner_set_size(pos1, 200, 300);
+    xdg_positioner_set_anchor_rect(pos1, 0, 100, 60, 40);
+    xdg_positioner_set_anchor(pos1, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+    xdg_positioner_set_gravity(pos1, XDG_POSITIONER_GRAVITY_BOTTOM_LEFT);
+    xdg_positioner_set_constraint_adjustment(
+        pos1,
+        XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X
+            | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X
+            | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y
+            | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+
+    parent_surface = wl_compositor_create_surface(compositor);
+    parent_xdg = parent_surface ? xdg_wm_base_get_xdg_surface(wm_base, parent_surface) : NULL;
+    parent_popup = parent_xdg ? xdg_surface_get_popup(parent_xdg, NULL, pos1) : NULL;
+    if (!parent_popup)
+        goto cleanup;
+    xdg_surface_add_listener(parent_xdg, &xdg_surface_cb, &parent_xdg_ev);
+    xdg_popup_add_listener(parent_popup, &popup_cb, &parent_pop_ev);
+    zwlr_layer_surface_v1_get_popup(dock_layer, parent_popup);
+    wl_surface_commit(parent_surface);
+    if (wl_display_roundtrip(c->display) < 0 || !parent_xdg_ev.configure || !parent_pop_ev.configure)
+        goto cleanup;
+    if (parent_pop_ev.x != -200 || parent_pop_ev.y != 100) {
+        fprintf(stderr, "right-dock-submenu: unexpected parent popup configure (%d,%d)\n",
+                parent_pop_ev.x, parent_pop_ev.y);
+        goto cleanup;
+    }
+    xdg_surface_ack_configure(parent_xdg, parent_xdg_ev.serial);
+    if (!make_sized_buffer(shm, 200, 300, &parent_buffer))
+        goto cleanup;
+    wl_surface_attach(parent_surface, parent_buffer, 0, 0);
+    wl_surface_damage(parent_surface, 0, 0, 200, 300);
+    wl_surface_commit(parent_surface);
+    if (wl_display_roundtrip(c->display) < 0)
+        goto cleanup;
+
+    // 3. Submenu anchored to the right side of the parent menu with FLIP_X.
+    // Because the parent menu sits beside the right dock, placing the 200px
+    // submenu on the right overflows the output; the compositor must flip it to
+    // the left of the parent menu (x == -200) instead of clamping it on top.
+    pos2 = xdg_wm_base_create_positioner(wm_base);
+    if (!pos2)
+        goto cleanup;
+    xdg_positioner_set_size(pos2, 200, 150);
+    xdg_positioner_set_anchor_rect(pos2, 0, 20, 200, 30);
+    xdg_positioner_set_anchor(pos2, XDG_POSITIONER_ANCHOR_TOP_RIGHT);
+    xdg_positioner_set_gravity(pos2, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+    xdg_positioner_set_constraint_adjustment(
+        pos2,
+        XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X
+            | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X
+            | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y
+            | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+
+    child_surface = wl_compositor_create_surface(compositor);
+    child_xdg = child_surface ? xdg_wm_base_get_xdg_surface(wm_base, child_surface) : NULL;
+    child_popup = child_xdg ? xdg_surface_get_popup(child_xdg, parent_xdg, pos2) : NULL;
+    if (!child_popup)
+        goto cleanup;
+    xdg_surface_add_listener(child_xdg, &xdg_surface_cb, &child_xdg_ev);
+    xdg_popup_add_listener(child_popup, &popup_cb, &child_pop_ev);
+    wl_surface_commit(child_surface);
+    if (wl_display_roundtrip(c->display) < 0 || !child_xdg_ev.configure || !child_pop_ev.configure)
+        goto cleanup;
+    if (child_pop_ev.x != -200 || child_pop_ev.y != 20) {
+        fprintf(stderr, "right-dock-submenu: submenu was not flipped to left: configure=(%d,%d)\n",
+                child_pop_ev.x, child_pop_ev.y);
+        goto cleanup;
+    }
+    xdg_surface_ack_configure(child_xdg, child_xdg_ev.serial);
+    if (!make_sized_buffer(shm, 200, 150, &child_buffer))
+        goto cleanup;
+    wl_surface_attach(child_surface, child_buffer, 0, 0);
+    wl_surface_damage(child_surface, 0, 0, 200, 150);
+    wl_surface_commit(child_surface);
+    if (wl_display_roundtrip(c->display) < 0)
+        goto cleanup;
+
+    if (!invoke_on_server_thread(layer_shell_read_popup_state, &ps) || !ps.ready
+        || ps.child_x < ps.output_x
+        || ps.child_x + ps.child_w > ps.output_x + ps.output_w
+        || ps.child_x + ps.child_w > ps.parent_x
+        || ps.child_y != ps.parent_y + 20) {
+        fprintf(stderr,
+                "right-dock-submenu: server geometry overlap/out-of-bounds: "
+                "ready=%d out=(%d,%d %dx%d) layer=(%d,%d %dx%d) parent=(%d,%d %dx%d) child=(%d,%d %dx%d)\n",
+                ps.ready, ps.output_x, ps.output_y, ps.output_w, ps.output_h,
+                ps.layer_x, ps.layer_y, ps.layer_w, ps.layer_h,
+                ps.parent_x, ps.parent_y, ps.parent_w, ps.parent_h,
+                ps.child_x, ps.child_y, ps.child_w, ps.child_h);
+        goto cleanup;
+    }
+
+    // 4. Repositioning the submenu to another parent menu item with FLIP_X must
+    // re-run unconstraining and keep it flipped to the left of the parent.
+    pos3 = xdg_wm_base_create_positioner(wm_base);
+    if (!pos3)
+        goto cleanup;
+    xdg_positioner_set_size(pos3, 200, 150);
+    xdg_positioner_set_anchor_rect(pos3, 0, 60, 200, 30);
+    xdg_positioner_set_anchor(pos3, XDG_POSITIONER_ANCHOR_TOP_RIGHT);
+    xdg_positioner_set_gravity(pos3, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+    xdg_positioner_set_constraint_adjustment(
+        pos3,
+        XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X
+            | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X
+            | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y
+            | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+    const unsigned int prev_cfg = child_pop_ev.configure;
+    xdg_popup_reposition(child_popup, pos3, 42);
+    if (wl_display_roundtrip(c->display) < 0
+        || child_pop_ev.repositioned != 1 || child_pop_ev.reposition_token != 42
+        || child_pop_ev.configure <= prev_cfg
+        || child_pop_ev.x != -200 || child_pop_ev.y != 60) {
+        fprintf(stderr,
+                "right-dock-submenu: reposition failed: repos=%u token=%u cfg=(%d,%d)\n",
+                child_pop_ev.repositioned, child_pop_ev.reposition_token,
+                child_pop_ev.x, child_pop_ev.y);
+        goto cleanup;
+    }
+    xdg_surface_ack_configure(child_xdg, child_xdg_ev.serial);
+    wl_surface_commit(child_surface);
+    if (wl_display_roundtrip(c->display) < 0)
+        goto cleanup;
+    if (!invoke_on_server_thread(layer_shell_read_popup_state, &ps) || !ps.ready
+        || ps.child_x + ps.child_w > ps.parent_x
+        || ps.child_y != ps.parent_y + 60) {
+        fprintf(stderr,
+                "right-dock-submenu: repositioned server geometry mismatch: parent=(%d,%d) child=(%d,%d %dx%d)\n",
+                ps.parent_x, ps.parent_y, ps.child_x, ps.child_y, ps.child_w, ps.child_h);
+        goto cleanup;
+    }
+
+    ok = 1;
+
+cleanup:
+    if (pos3)
+        xdg_positioner_destroy(pos3);
+    if (pos2)
+        xdg_positioner_destroy(pos2);
+    if (pos1)
+        xdg_positioner_destroy(pos1);
+    if (child_popup)
+        xdg_popup_destroy(child_popup);
+    if (child_xdg)
+        xdg_surface_destroy(child_xdg);
+    if (child_buffer)
+        wl_buffer_destroy(child_buffer);
+    if (child_surface)
+        wl_surface_destroy(child_surface);
+    if (parent_popup)
+        xdg_popup_destroy(parent_popup);
+    if (parent_xdg)
+        xdg_surface_destroy(parent_xdg);
+    if (parent_buffer)
+        wl_buffer_destroy(parent_buffer);
+    if (parent_surface)
+        wl_surface_destroy(parent_surface);
+    if (dock_layer)
+        zwlr_layer_surface_v1_destroy(dock_layer);
+    if (dock_buffer)
+        wl_buffer_destroy(dock_buffer);
+    if (dock_surface)
+        wl_surface_destroy(dock_surface);
+    if (wm_base)
+        xdg_wm_base_destroy(wm_base);
+    (void)wl_display_roundtrip(c->display);
+    return ok;
 }
 int protocol_test_run(const char *socket) {
     struct client_connection c; struct wl_surface *surface=NULL; struct wl_buffer *buffer=NULL; unsigned int stage = 0; if(!client_connect(&c,socket))return 1;
@@ -41,6 +367,10 @@ int protocol_test_run(const char *socket) {
     stage = 2; if(wl_display_roundtrip(c.display)<0||!e.configure||!e.serial)goto fail_layer; zwlr_layer_surface_v1_ack_configure(layer,e.serial); if(!make_buffer(shm,&buffer))goto fail_layer; wl_surface_attach(surface,buffer,0,0); wl_surface_damage(surface,0,0,1920,40); wl_surface_commit(surface); stage = 3; if(wl_display_roundtrip(c.display)<0)goto fail_layer;
     struct layer_shell_server_state state={0}; stage = 4; if(!invoke_on_server_thread(layer_shell_read_state,&state)||!state.wrapper||!state.container||state.layer!=ZWLR_LAYER_SHELL_V1_LAYER_TOP||state.anchor!=(ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP|ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT|ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT)||state.exclusive_zone!=40||state.top_margin!=2||!state.keyboard_exclusive||!state.focused||!state.on_primary)goto fail_layer;
     zwlr_layer_surface_v1_set_layer(layer,ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY); wl_surface_commit(surface); stage = 5; if(wl_display_roundtrip(c.display)<0||!invoke_on_server_thread(layer_shell_read_state,&state)||state.layer!=ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY)goto fail_layer;
+
+    stage = 51;
+    if (!test_right_dock_submenu_flip(&c, compositor, shm, output, shell))
+        goto fail_layer;
 
     // A layer surface created without an output keeps WLayerSurface::output() == NULL,
     // which is the condition LayerSurfaceContainer::removeOutput() uses to re-home

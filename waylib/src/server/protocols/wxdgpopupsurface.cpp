@@ -167,6 +167,12 @@ bool WXdgPopupSurface::isInitialized() const
     return d->handle()->base->initialized;
 }
 
+bool WXdgPopupSurface::isInitialCommit() const
+{
+    W_DC(WXdgPopupSurface);
+    return d->handle()->base->initial_commit;
+}
+
 WSurface *WXdgPopupSurface::parentSurface() const
 {
     W_DC(WXdgPopupSurface);
@@ -195,6 +201,23 @@ QPointF WXdgPopupSurface::getPopupPosition() const
     }
     return {static_cast<qreal>(wpopup->current.geometry.x),
             static_cast<qreal>(wpopup->current.geometry.y)};
+}
+
+void WXdgPopupSurface::unconstrainFromBox(const QRect &box)
+{
+    W_D(WXdgPopupSurface);
+    auto *wpopup = d->handle();
+    Q_ASSERT(wpopup);
+    if (!wpopup->base->initialized)
+        return;
+
+    const wlr_box wlrBox {
+        .x = box.x(),
+        .y = box.y(),
+        .width = box.width(),
+        .height = box.height(),
+    };
+    wlr_xdg_popup_unconstrain_from_box(wpopup, &wlrBox);
 }
 
 WAYLIB_SERVER_END_NAMESPACE

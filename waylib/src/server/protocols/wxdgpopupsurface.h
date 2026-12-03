@@ -32,11 +32,13 @@ public:
 
     WSurface *parentSurface() const override;
     QPointF getPopupPosition() const;
+    void unconstrainFromBox(const QRect &box);
 
     QRect getContentGeometry() const override;
     bool checkNewSize(const QSize &size, QSize *clipedSize = nullptr) override;
 
     bool isInitialized() const override;
+    bool isInitialCommit() const;
 
 public Q_SLOTS:
     void resize(const QSize &size) override;
