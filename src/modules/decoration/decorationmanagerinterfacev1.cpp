@@ -420,9 +420,9 @@ void Decoration::applyContext(DecorationContextV1 *context)
 
     // Non-toplevel roles (popup / layer shell) have no xdg-decoration
     // negotiation of their own: any decoration request opts them into a
-    // compositor frame, one-way. Callers must not later call
-    // setNoDecoration(true) on these wrappers (see the popup parent-follow
-    // ordering in onSurfaceWrapperAdded).
+    // compositor frame, one-way. onSurfaceWrapperAdded sets its defaults
+    // before this adapter, so this opt-in always wins; do not call
+    // setNoDecoration(true) on these wrappers afterwards.
     if (wrapper->type() != SurfaceWrapper::Type::XdgToplevel) {
         wrapper->setNoDecoration(false);
     }

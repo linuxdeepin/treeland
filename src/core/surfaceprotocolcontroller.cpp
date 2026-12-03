@@ -208,14 +208,13 @@ void SurfaceProtocolController::onSurfaceWrapperAdded(SurfaceWrapper *wrapper)
         // customization for the new protocol is applied via Decoration.
         //
         // An xdg popup negotiates no xdg-decoration and has no titlebar of its
-        // own: its frame follows the parent's decoration state. This must run
-        // BEFORE the Decoration adapter below — its constructor applies an
-        // existing decoration context, and that opt-in must win over the
-        // parent-following default.
+        // own: it defaults to no decoration and square corners, independent of
+        // the parent. This must run BEFORE the Decoration adapter below — its
+        // constructor applies an existing decoration context, and that explicit
+        // protocol opt-in must win over this default.
         if (isXdgPopup) {
             wrapper->setNoTitleBar(true);
-            wrapper->setNoDecoration(wrapper->parentSurface()
-                                     && wrapper->parentSurface()->noDecoration());
+            wrapper->setNoDecoration(true);
         }
 
         auto *decoration =

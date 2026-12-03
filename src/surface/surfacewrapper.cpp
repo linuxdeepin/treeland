@@ -2509,14 +2509,14 @@ qreal SurfaceWrapper::radius() const
 {
     if (!cornerRadiusEnabled() || isInputPopupLike())
         return 0;
-    if (m_type == Type::XdgPopup)
-        return 8;
 
     qreal radius = m_radius;
     // A negative m_radius means no per-window override, so fall back to DConfig.
     // Every non-negative value is explicit and applied as sent, including 0 which
     // means square corners (treeland-decoration set_corner_radius(0)).
-    if (radius < 0 && m_type != Type::Layer && !m_isProxy) {
+    // Popups and layers have no compositor frame by default, so they never fall
+    // back: they only round when a decoration protocol explicitly set a radius.
+    if (radius < 0 && m_type != Type::Layer && m_type != Type::XdgPopup && !m_isProxy) {
         const auto *owner = desktop();
         const auto *config = owner ? owner->config() : nullptr;
         radius = config ? config->windowRadius() : 0;
