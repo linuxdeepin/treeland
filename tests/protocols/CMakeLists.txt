@@ -71,6 +71,9 @@ add_subdirectory(treeland-region-watch-unstable-v1)
 add_subdirectory(treeland-window-transition-unstable-v1)
 add_subdirectory(treeland-wine-window-state-unstable-v1)
 add_subdirectory(treeland-wine-window-management-unstable-v1)
+# No protocol XML: drives Workspace::updateSurfaceOwnsOutput() through the
+# production geometry-change path with two headless outputs.
+add_subdirectory(treeland-workspace-owns-output)
 
 # --- Standard wayland-protocols (1.49) served by Treeland ---
 add_subdirectory(wayland-alpha-modifier-v1)
