@@ -80,6 +80,9 @@ public:
     QSGTextureProvider *textureProvider() const override;
     WSGTextureProvider *wTextureProvider() const;
 
+    // True when the sources have changed since they were last rendered together.
+    bool isSceneDirty() const;
+
     bool beginRender(wlr_buffer *renderTarget,
                      qreal devicePixelRatio,
                      RenderFlags flags = { },
@@ -120,6 +123,7 @@ private:
     QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *data) override;
 
     Q_SLOT void invalidateSceneGraph();
+    Q_SLOT void markSceneDirty();
     void releaseResources() override;
     void cleanTextureProvider();
 
@@ -162,6 +166,7 @@ private:
     WDamageRing m_damageRing;
     mutable std::unique_ptr<WSGTextureProvider> m_textureProvider;
     QColor m_clearColor = Qt::transparent;
+    bool m_sceneDirty = true;
     QList<QObject*> m_cacheBufferLocker;
 
     uint m_cacheBuffer:1;
