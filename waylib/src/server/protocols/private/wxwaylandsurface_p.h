@@ -44,6 +44,7 @@ public:
     void updateParent();
     void updateSizeHints();
     void updateWindowTypes();
+    void updateWindowState();
     void updateClipShape();
     // Called by the owner (WXWayland) while the native parent surface is
     // being destroyed, before the parent wrapper is deleted: the child's
@@ -64,6 +65,9 @@ public:
     QRect lastRequestConfigureGeometry;
     WXWaylandSurface::ConfigureFlags lastRequestConfigureFlags = {0};
     WXWaylandSurface::WindowTypes windowTypes = {0};
+    QList<xcb_atom_t> wmState;
+    bool skipTaskbar = false;
+    bool pendingActivate = false;
     QRegion clipShapeRegion;
     QVariantList clipShape;
     bool hasClipShape = false;

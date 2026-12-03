@@ -7,6 +7,7 @@
 #include <WSurface>
 #include <wtoplevelsurface.h>
 
+#include <QList>
 #include <QVariantList>
 
 #include <xcb/xcb.h>
@@ -69,6 +70,9 @@ public:
         NET_WM_WINDOW_TYPE_NOTIFICATION = 256,
         NET_WM_WINDOW_TYPE_SPLASH = 512,
         NET_WM_WINDOW_TYPE_DIALOG = 1024,
+        NET_WM_WINDOW_TYPE_DESKTOP = 2048,
+        NET_WM_WINDOW_TYPE_DOCK = 4096,
+        NET_WM_WINDOW_TYPE_TOOLBAR = 8192,
     };
     Q_ENUM(WindowType)
     Q_DECLARE_FLAGS(WindowTypes, WindowType)
@@ -124,6 +128,9 @@ public:
     bool isAbove() const;
     bool isBelow() const;
     bool isModal() const;
+    QList<xcb_atom_t> wmState() const;
+    bool hasWmState(xcb_atom_t state) const;
+    bool isSkipTaskbar() const;
     WindowTypes windowTypes() const;
     bool isPopupLike() const;
     DecorationsFlags decorationsFlags() const;
@@ -157,10 +164,15 @@ Q_SIGNALS:
     void inputShapeChanged();
     void clipShapeChanged();
     void windowTypesChanged();
+    void windowStateChanged();
+    void skipTaskbarChanged();
     void decorationsFlagsChanged();
 
     void requestConfigure(QRect geometry, ConfigureFlags flags);
     void requestActivate();
+
+private Q_SLOTS:
+    void onWindowPropertyChanged(WXWaylandSurface *surface, xcb_atom_t atom);
 };
 
 WAYLIB_SERVER_END_NAMESPACE
