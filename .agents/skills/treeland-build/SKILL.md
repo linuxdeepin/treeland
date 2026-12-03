@@ -48,7 +48,7 @@ cmake --preset default -DCMAKE_BUILD_TYPE=Debug
 | 选项 | 默认 | 说明 |
 |------|------|------|
 | `WITH_SUBMODULE_WAYLIB` | `ON` | `ON` 用仓库内的 `waylib/` 源码；`OFF` 用系统已安装的 waylib |
-| `BUILD_TESTING` | `ON` | 整个 `tests/` 树的开关（CMake/CTest 标准选项）；`OFF` 时不配置任何测试（包括仓内 waylib 的测试）。`debian/rules` 不传这个选项，默认打包会编译并运行全部测试；只有 `DEB_BUILD_OPTIONS` 含 `nocheck` 时 debhelper 才传 `-DBUILD_TESTING=OFF` |
+| `BUILD_TESTING` | `ON` | 整个 `tests/` 树的开关（CMake/CTest 标准选项）；`OFF` 时不配置任何测试（包括仓内 waylib 的测试），且 `cmake+ninja` 不探测 `test` 目标、必须用 `override_dh_auto_test` 跳过。`debian/rules` 固定传 `-DBUILD_TESTING=OFF`，deb 构建既不编译也不运行测试；测试在 CI 里跑：deepin CI 用 `apt-get build-dep --build-profiles=pkg.treeland.check .` 装齐测试依赖后 `cmake -DBUILD_TESTING=ON` + `ctest`，Arch CI 跑 `ctest --preset ci` |
 | `BUILD_TREELAND_DEBUG` | `ON` | `treeland-debug` 客户端（定义在 `tools/treeland-debug/CMakeLists.txt`） |
 | `ADDRESS_SANITIZER` | `OFF` | 加 `-fsanitize=address`；报告去向由 `ASAN_OPTIONS` 决定，本地直跑在 stderr，通过 `treeland.service` 启动才写到 `/tmp/treeland-asan*` |
 | `BUILD_TREELAND_EXAMPLES` | `OFF` | 示例客户端 |

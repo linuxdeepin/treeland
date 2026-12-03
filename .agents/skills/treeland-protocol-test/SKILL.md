@@ -79,7 +79,7 @@ void protocol_test_setup(WaylandServer *server)
 - 覆盖范围或剩余边界变化时，更新该协议目录的 `README.md` 与 `tests/protocols/INDEX.md`。
 
 ## 验证
-`tests/protocols/` 整棵树只在 `BUILD_TESTING`（默认 `ON`）时构建。`TREELAND_ENABLE_GPU_PROTOCOL_TESTS`（DMA-BUF 渲染器）和 `TREELAND_ENABLE_UINPUT_PROTOCOL_TESTS` 默认 `OFF`，对应可选用例不注册到 CTest；开启 uinput 测试后，没有 `/dev/uinput` 写权限或可用 `dde-seatd` 时运行时 skip。`DISABLE_XWAYLAND=ON` 时不构建或注册 xwindow-control 测试。
+`tests/protocols/` 整棵树只在 `BUILD_TESTING`（默认 `ON`）时构建。`debian/rules` 固定传 `-DBUILD_TESTING=OFF` 并用 `override_dh_auto_test` 跳过测试步骤，所以 deb 构建不编译也不运行协议测试；测试在 CI 里跑：`.github/workflows/treeland-deepin-build.yml` 用 `pkg.treeland.check` profile 装齐 `dbus-daemon`、`dde-dconfig-daemon` 等依赖后 `cmake -DBUILD_TESTING=ON` + `ctest`，`.github/workflows/treeland-archlinux-build.yml` 跑 `ctest --preset ci`。`TREELAND_ENABLE_GPU_PROTOCOL_TESTS`（DMA-BUF 渲染器）和 `TREELAND_ENABLE_UINPUT_PROTOCOL_TESTS` 默认 `OFF`，对应可选用例不注册到 CTest；开启 uinput 测试后，没有 `/dev/uinput` 写权限或可用 `dde-seatd` 时运行时 skip。`DISABLE_XWAYLAND=ON` 时不构建或注册 xwindow-control 测试。
 
 新增目录或修改 preset 后重新 configure：
 
