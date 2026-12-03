@@ -45,6 +45,7 @@ Q_SIGNALS:
     void maximumSizeChanged();
 
 private:
+    void itemChange(ItemChange change, const ItemChangeData &data) override;
     Q_SLOT void onSurfaceCommit() override;
     void initSurface() override;
     bool doResizeSurface(const QSize &newSize) override;

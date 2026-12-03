@@ -714,6 +714,8 @@ private:
     uint m_skipDockPreView : 1;
     uint m_skipMutiTaskView : 1;
     uint m_isDdeShellSurface : 1;
+    // Inbound gate: when true, honor XWayland client implicitPositionChanged updates
+    // (disabled during interactive move/resize, state animations, and IM candidate panels).
     uint m_xwaylandPositionFromSurface : 1;
     uint m_wrapperAboutToRemove : 1;
     uint m_isProxy : 1;
@@ -742,6 +744,11 @@ private:
     bool m_sessionVisibilityChanging{ false };
     bool m_liveSuppressed{ false };
     bool m_windowAnimationEnabled{ true };
+#ifndef DISABLE_XWAYLAND
+    // Outbound gate: true while applying client-driven implicitPosition so xChanged/yChanged
+    // updates WXWaylandSurfaceItem::surfacePosition without echoing configure back to X11.
+    bool m_applyingXwaylandImplicitPosition{ false };
+#endif
 
     QPointer<WSeat> m_pendingActivationSeat;
     std::unique_ptr<SurfaceWindowTransition> m_windowTransition;
