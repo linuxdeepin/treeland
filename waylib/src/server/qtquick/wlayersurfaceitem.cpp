@@ -39,9 +39,4 @@ void WLayerSurfaceItem::initSurface()
             this, &WLayerSurfaceItem::releaseResources);
 }
 
-QRectF WLayerSurfaceItem::getContentGeometry() const
-{
-   return layerSurface()->getContentGeometry();
-}
-
 WAYLIB_SERVER_END_NAMESPACE

@@ -26,7 +26,6 @@ public:
 private:
     Q_SLOT void onSurfaceCommit() override;
     void initSurface() override;
-    QRectF getContentGeometry() const override;
 };
 
 WAYLIB_SERVER_END_NAMESPACE
