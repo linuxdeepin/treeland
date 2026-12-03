@@ -268,5 +268,8 @@ private:
     uint m_titleBarState:2;
     uint m_noCornerRadius:1;
     uint m_alwaysOnTop:1;
+    // Inbound gate: honor XWayland client implicitPositionChanged updates.
     uint m_xwaylandPositionFromSurface:1;
+    // Outbound gate: true while applying implicitPosition to avoid echoing configure back.
+    bool m_applyingXwaylandImplicitPosition = false;
 };

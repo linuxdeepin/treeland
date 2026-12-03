@@ -15,6 +15,8 @@
 #include <woutputitem.h>
 #include <woutputrenderwindow.h>
 
+#include <QScopedValueRollback>
+
 SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine, WToplevelSurface *shellSurface, Type type, QQuickItem *parent)
     : QQuickItem(parent)
     , m_engine(qmlEngine)
@@ -99,21 +101,24 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine, WToplevelSurface *shellSurf
         auto xwaylandSurfaceItem = qobject_cast<WXWaylandSurfaceItem*>(m_surfaceItem);
 
         connect(xwaylandSurfaceItem, &WXWaylandSurfaceItem::implicitPositionChanged, this, [this, xwaylandSurfaceItem]() {
-            if (m_xwaylandPositionFromSurface)
+            if (m_xwaylandPositionFromSurface) {
+                QScopedValueRollback<bool> guard(m_applyingXwaylandImplicitPosition, true);
                 moveNormalGeometryInOutput(xwaylandSurfaceItem->implicitPosition());
+            }
         });
 
         connect(this, &QQuickItem::xChanged, xwaylandSurface, [this, xwaylandSurfaceItem]() {
-            xwaylandSurfaceItem->moveTo(position(), !m_xwaylandPositionFromSurface);
+            xwaylandSurfaceItem->moveTo(position(), !m_applyingXwaylandImplicitPosition);
         });
 
         connect(this, &QQuickItem::yChanged, xwaylandSurface, [this, xwaylandSurfaceItem]() {
-            xwaylandSurfaceItem->moveTo(position(), !m_xwaylandPositionFromSurface);
+            xwaylandSurfaceItem->moveTo(position(), !m_applyingXwaylandImplicitPosition);
         });
 
         auto requestPos = xwaylandSurface->requestConfigureGeometry().topLeft();
         if (!requestPos.isNull()) {
             m_positionAutomatic = false;
+            QScopedValueRollback<bool> guard(m_applyingXwaylandImplicitPosition, true);
             moveNormalGeometryInOutput(xwaylandSurfaceItem->implicitPosition());
         }
     }

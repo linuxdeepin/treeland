@@ -12,9 +12,10 @@ class Q_DECL_HIDDEN WXWaylandSurfaceItemPrivate : public WSurfaceItemPrivate
 {
     Q_DECLARE_PUBLIC(WXWaylandSurfaceItem)
 public:
-    void configureSurface(const QRect &newGeometry);
+    void configureSurface(const QRect &newGeometry, bool hasExplicitSize = false);
     QSize expectSurfaceSize() const;
     QPoint explicitSurfacePosition() const;
+    QPoint configurePosition() const;
     static inline WXWaylandSurfaceItemPrivate *get(WXWaylandSurfaceItem *qq) {
         return qq->d_func();
     }
@@ -22,17 +23,35 @@ public:
 public:
     QPointF surfacePosition;
     bool positionConfigured = false;
+    bool pendingConfigure = false;
+    QSize pendingConfigureSize;
 
     QPointer<WXWaylandSurfaceItem> parentSurfaceItem;
     QSize minimumSize;
     QSize maximumSize;
 };
 
-void WXWaylandSurfaceItemPrivate::configureSurface(const QRect &newGeometry)
+void WXWaylandSurfaceItemPrivate::configureSurface(const QRect &newGeometry, bool hasExplicitSize)
 {
     Q_Q(WXWaylandSurfaceItem);
-    if (!q->isVisible())
+    if (!q->xwaylandSurface())
         return;
+    if (!q->isVisible()) {
+        if (positionConfigured || hasExplicitSize) {
+            pendingConfigure = true;
+            if (hasExplicitSize) {
+                pendingConfigureSize = newGeometry.size();
+            } else if (q->resizeMode() != WXWaylandSurfaceItem::ManualResize) {
+                // In ManualResize, expectSurfaceSize() falls back to the last X11
+                // geometry, so a position-only update must keep any pending explicit
+                // resize; other resize modes recompute the latest size on replay.
+                pendingConfigureSize = QSize();
+            }
+        }
+        return;
+    }
+    pendingConfigure = false;
+    pendingConfigureSize = QSize();
     q->xwaylandSurface()->configure(newGeometry);
     q->updateSurfaceState();
 }
@@ -65,6 +84,14 @@ QPoint WXWaylandSurfaceItemPrivate::explicitSurfacePosition() const
     const qreal ssr = surfaceSizeRatio;
 
     return (pos * ssr + QPointF(q->leftPadding(), q->topPadding()) * ssr).toPoint();
+}
+
+QPoint WXWaylandSurfaceItemPrivate::configurePosition() const
+{
+    const Q_Q(WXWaylandSurfaceItem);
+    if (positionConfigured)
+        return explicitSurfacePosition();
+    return q->xwaylandSurface()->geometry().topLeft();
 }
 
 WXWaylandSurfaceItem::WXWaylandSurfaceItem(QQuickItem *parent)
@@ -171,13 +198,13 @@ QSize WXWaylandSurfaceItem::minimumSize() const
 void WXWaylandSurfaceItem::moveTo(const QPointF &pos, bool configSurface)
 {
     Q_D(WXWaylandSurfaceItem);
-    if (d->surfacePosition == pos)
+    if (d->surfacePosition == pos && (!configSurface || d->positionConfigured))
         return;
     d->surfacePosition = pos;
 
     if (configSurface) {
-        updatePosition();
         d->positionConfigured = true;
+        updatePosition();
     }
 }
 
@@ -231,7 +258,9 @@ void WXWaylandSurfaceItem::initSurface()
 bool WXWaylandSurfaceItem::doResizeSurface(const QSize &newSize)
 {
     Q_D(WXWaylandSurfaceItem);
-    d->configureSurface(QRect(d->explicitSurfacePosition(), newSize));
+    if (!xwaylandSurface())
+        return false;
+    d->configureSurface(QRect(d->configurePosition(), newSize), true);
     return true;
 }
 
@@ -260,6 +289,21 @@ void WXWaylandSurfaceItem::surfaceSizeRatioChange()
         updatePosition();
     } else {
         Q_EMIT implicitPositionChanged();
+    }
+}
+
+void WXWaylandSurfaceItem::itemChange(ItemChange change, const ItemChangeData &data)
+{
+    WSurfaceItem::itemChange(change, data);
+    if (change == ItemVisibleHasChanged && data.boolValue) {
+        Q_D(WXWaylandSurfaceItem);
+        if (d->pendingConfigure && xwaylandSurface()) {
+            const QSize size = d->pendingConfigureSize.isValid()
+                ? d->pendingConfigureSize
+                : d->expectSurfaceSize();
+            d->configureSurface(QRect(d->configurePosition(), size),
+                                d->pendingConfigureSize.isValid());
+        }
     }
 }
 

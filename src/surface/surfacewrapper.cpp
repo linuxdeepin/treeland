@@ -554,8 +554,10 @@ void SurfaceWrapper::setup()
                 &WXWaylandSurfaceItem::implicitPositionChanged,
                 this,
                 [this, xwaylandSurfaceItem]() {
-                    if (m_xwaylandPositionFromSurface)
+                    if (m_xwaylandPositionFromSurface) {
+                        QScopedValueRollback<bool> guard(m_applyingXwaylandImplicitPosition, true);
                         moveNormalGeometryInOutput(xwaylandSurfaceItem->implicitPosition());
+                    }
                 });
 
         connect(xwaylandSurface,
@@ -578,17 +580,18 @@ void SurfaceWrapper::setup()
                 });
 
         connect(this, &QQuickItem::xChanged, xwaylandSurface, [this, xwaylandSurfaceItem]() {
-            xwaylandSurfaceItem->moveTo(position(), !m_xwaylandPositionFromSurface);
+            xwaylandSurfaceItem->moveTo(position(), !m_applyingXwaylandImplicitPosition);
         });
 
         connect(this, &QQuickItem::yChanged, xwaylandSurface, [this, xwaylandSurfaceItem]() {
-            xwaylandSurfaceItem->moveTo(position(), !m_xwaylandPositionFromSurface);
+            xwaylandSurfaceItem->moveTo(position(), !m_applyingXwaylandImplicitPosition);
         });
 
         auto requestPos = xwaylandSurface->requestConfigureGeometry().topLeft();
         if (!requestPos.isNull()) {
             // NOTE: need a better check whether set positionAutomatic, WindowTypes?
             m_positionAutomatic = false;
+            QScopedValueRollback<bool> guard(m_applyingXwaylandImplicitPosition, true);
             moveNormalGeometryInOutput(xwaylandSurfaceItem->implicitPosition());
         }
 
@@ -998,8 +1001,8 @@ QString SurfaceWrapper::appId() const
 
 bool SurfaceWrapper::resize(const QSizeF &size, bool tryExec)
 {
-    // No surfaceItem in prelaunch mode -> return false
-    if (!m_surfaceItem)
+    // No surfaceItem in prelaunch mode, and proxy wrappers must not resize the shared surface
+    if (!m_surfaceItem || m_isProxy)
         return false;
 
     return m_surfaceItem->resizeSurface(size, tryExec);
