@@ -79,6 +79,12 @@ WOutput *add_headless_output(WBackend *backend, bool startBackend, int width, in
     auto *woutput = WOutput::fromHandle(output);
     if (!woutput)
         return nullptr;
-    wlr_output_create_global(output, woutput->server()->handle());
+    // When attached to a running WaylandServer (startBackend == false),
+    // OutputManager registers the output in RootSurfaceContainer and
+    // WOutputLayout once its DConfig finishes; exposing a wl_output global
+    // before then lets clients target an output unknown to OutputManager and
+    // LayerSurfaceContainer.
+    if (startBackend)
+        wlr_output_create_global(output, woutput->server()->handle());
     return woutput;
 }
