@@ -36,6 +36,9 @@ public:
 public Q_SLOTS:
     void close();
 
+private Q_SLOTS:
+    void onTaskSwitcherExiting();
+
 private:
     Workspace *const m_workspace = nullptr;
     QmlEngine *const m_engine = nullptr;

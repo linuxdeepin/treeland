@@ -12,8 +12,8 @@ Item {
     id: root
     visible: false
 
+    signal exiting()
     property bool switchOn: true
-    property double lastSwitchTimestamp: 0
     property int focusReason: Qt.TabFocusReason
     required property DesktopEnvironment desktop
     readonly property QtObject workspace: desktop.workspace
@@ -29,7 +29,6 @@ Item {
                                    && (WaylandServer.config?.animationTaskSwitcher ?? true)
     readonly property int leftpreferredMargin: 20
     readonly property int rightpreferredMargin: 20
-    readonly property int mouseExitInterval: 400
     readonly property real radius: enableRadius ? 18 : 0
 
     x: output.outputItem.x + output.validRect.x
@@ -121,7 +120,7 @@ Item {
         anchors.fill: parent
 
         onClicked: {
-            root.exitByMouse()
+            root.exit()
         }
     }
 
@@ -142,6 +141,7 @@ Item {
 
             TaskWindowPreview {
                 id: previewContext
+                enabled: false
                 visible: previewWindows.count === 0
 
                 anchors.centerIn: previewItem
@@ -157,7 +157,7 @@ Item {
                 sourceComponent: undefined
 
                 onClicked: {
-                    root.exitByMouse()
+                    root.exit()
                 }
             }
         }
@@ -523,10 +523,7 @@ Item {
         }
     }
 
-    function prejudgment(updateTimestamp) {
-        if (updateTimestamp)
-            root.lastSwitchTimestamp = Date.now()
-
+    function prejudgment() {
         cancelExitAnimation()
 
         if (switchView.count <= 1) {
@@ -552,7 +549,7 @@ Item {
 
     function previous(sameApp) {
         applyAppFilter(sameApp)
-        if (!prejudgment(true))
+        if (!prejudgment())
             return;
 
         var nextIndex = (switchView.currentIndex - 1 + switchView.count) % switchView.count
@@ -567,7 +564,7 @@ Item {
 
     function next(sameApp) {
         applyAppFilter(sameApp)
-        if (!prejudgment(true))
+        if (!prejudgment())
             return;
 
         var nextIndex = (switchView.currentIndex + 1) % switchView.count
@@ -613,11 +610,6 @@ Item {
         return switchView.currentItem && switchView.visible
     }
 
-    function exitByMouse() {
-        if (Date.now() - root.lastSwitchTimestamp >= root.mouseExitInterval)
-            exit()
-    }
-
     function exit() {
         if (!root.visible) {
             root.switchOn = false
@@ -625,9 +617,12 @@ Item {
         }
 
         if (previewWindows.animationRunning) {
-            prejudgment(false)
+            cancelExitAnimation()
+            root.switchOn = false
             return
         }
+
+        root.exiting()
 
         if (root.enableAnimation) {
             previewContext.loaderStatus = -1
@@ -659,7 +654,7 @@ Item {
             // Skipping the animation must not skip the selection: beginAnimation()
             // activates the chosen window, so the direct path does the same.
             if (activationSurface)
-                WaylandServer.forceActivateSurface(activationSurface, focusReason)
+                root.desktop.activateWindow(activationSurface, focusReason)
             showTask(false)
             root.switchOn = false
         }
