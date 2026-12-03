@@ -478,8 +478,18 @@ void MultitaskviewSurfaceModel::calcDisplayPos(const QList<ModelDataPtr> &rawDat
             window->pendingGeometry.moveLeft(curX);
             window->pendingGeometry.moveTop(curY);
             window->pendingGeometry.setHeight(m_rowHeight - 2 * cellPadding);
-            window->pendingLeftIndex = rawData.indexOf(row[(j - 1 + row.size()) % row.size()]);
-            window->pendingRightIndex = rawData.indexOf(row[(j + 1) % row.size()]);
+            if (j == 0) {
+                int prevRow = (i > 0) ? i - 1 : static_cast<int>(m_rows.size()) - 1;
+                window->pendingLeftIndex = rawData.indexOf(m_rows[prevRow].last());
+            } else {
+                window->pendingLeftIndex = rawData.indexOf(row[j - 1]);
+            }
+            if (j == static_cast<int>(row.size()) - 1) {
+                int nextRow = (i < static_cast<int>(m_rows.size()) - 1) ? i + 1 : 0;
+                window->pendingRightIndex = rawData.indexOf(m_rows[nextRow].first());
+            } else {
+                window->pendingRightIndex = rawData.indexOf(row[j + 1]);
+            }
             auto lastRow = m_rows[std::max(0, i - 1)];
             auto lastRowIndex = std::min(static_cast<int>(lastRow.size()) - 1, j);
             window->pendingUpIndex = rawData.indexOf(lastRow[lastRowIndex]);
