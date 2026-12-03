@@ -13,6 +13,7 @@
 #include "utils/cmdline.h"
 #include "lockscreen/lockscreen.h"
 #include "lockscreen/lockscreenmanager.h"
+#include "treelandconfig.hpp"
 
 // DDM
 #include <Login1Manager.h>
@@ -311,6 +312,15 @@ void GreeterProxy::login(const QString &user, const QString &password, const int
 
     // send command to the daemon
     QString name = sessionModel()->data(index, SessionModel::FileRole).toString();
+    if (!WaylandServer::instance()->globalConfig()->showSessionSelection()) {
+        for (int row = 0; row < sessionModel()->rowCount(); ++row) {
+            const auto candidate = sessionModel()->index(row, 0);
+            if (sessionModel()->data(candidate, SessionModel::NameRole).toString() == QStringLiteral("Treeland")) {
+                name = sessionModel()->data(candidate, SessionModel::FileRole).toString();
+                break;
+            }
+        }
+    }
     qCInfo(lcTlGreeter) << "Logging user" << user << "in with session" << name;
     beginAuthentication(user);
     SocketWriter(m_socket) << quint32(GreeterMessages::Login) << user << password << name;

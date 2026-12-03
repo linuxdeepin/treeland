@@ -68,6 +68,17 @@
             "permissions": "readwrite",
             "visibility": "public"
         },
+        "showSessionSelection": {
+            "value": false,
+            "serial": 0,
+            "flags": ["global"],
+            "name": "Show Session Selection",
+            "name[zh_CN]": "显示会话选择",
+            "description": "Show the session selector on the login screen when there is no active session. Changes take effect immediately.",
+            "description[zh_CN]": "没有活动会话时在登录界面显示会话选择入口。配置变更即时生效。",
+            "permissions": "readwrite",
+            "visibility": "public"
+        },
         "primaryOutputId": {
             "value": "",
             "serial": 1,

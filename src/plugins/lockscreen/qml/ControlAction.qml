@@ -35,7 +35,12 @@ RowLayout {
     Button {
         id: sessionItem
         Layout.alignment: Qt.AlignHCenter
-        visible: !GreeterProxy.hasActiveSession
+        visible: WaylandServer.globalConfig.showSessionSelection && !GreeterProxy.hasActiveSession
+
+        onVisibleChanged: {
+            if (!visible)
+                sessionList.close()
+        }
 
         contentItem: D.IconLabel {
             text: SessionModel.data(SessionModel.index(SessionModel.currentIndex, 0), SessionModel.NameRole)
