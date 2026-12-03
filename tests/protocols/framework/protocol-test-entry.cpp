@@ -5,6 +5,7 @@
 #include "core/treeland.h"
 #include "core/treelandinit.h"
 #include "core/rootsurfacecontainer.h"
+#include "output/outputmanager.h"
 #include "test-accounts-service.h"
 #include "server-bridge-api.h"
 #include "test-dconfig-service.h"
@@ -94,7 +95,7 @@ private Q_SLOTS:
                 }
             }
 
-            if (!output->isEnabled())
+            if (!output->isEnabled() || !m_server->getOutput(output))
                 return;
 
             auto *layout = m_server->rootSurfaceContainer()->outputLayout();
@@ -163,8 +164,26 @@ private:
 
     bool fixtureReady() const
     {
-        return !m_server->rootSurfaceContainer()->outputs().isEmpty()
-            && (!protocol_test_ready || protocol_test_ready(m_server));
+        auto *outputManager = m_server->outputHardware();
+        auto *root = m_server->rootSurfaceContainer();
+        auto *layout = root ? root->outputLayout() : nullptr;
+        if (!outputManager || !outputManager->initialOutputScanFinished() || !layout)
+            return false;
+
+        const auto backendOutputs = m_server->backend()->outputList();
+        const auto &rootOutputs = root->outputs();
+        if (backendOutputs.isEmpty() || rootOutputs.size() < backendOutputs.size())
+            return false;
+
+        for (auto *woutput : backendOutputs) {
+            auto *output = m_server->getOutput(woutput);
+            if (!output || !rootOutputs.contains(output))
+                return false;
+            if (woutput->isEnabled() && !layout->outputs().contains(woutput))
+                return false;
+        }
+
+        return !protocol_test_ready || protocol_test_ready(m_server);
     }
 
     WaylandServer *m_server = nullptr;
