@@ -34,6 +34,8 @@
 #include <drm_fourcc.h>
 #include <xf86drm.h>
 
+#include <algorithm>
+
 using QSGAbsSoftRenderer_NodesMap = QHash<QSGNode*, QSGSoftwareRenderableNode*>;
 W_DECLARE_PRIVATE_MEMBER(QSGAbsSoftRenderer_m_nodes_tag, QSGAbstractSoftwareRenderer, m_nodes, QSGAbsSoftRenderer_NodesMap);
 W_DECLARE_PRIVATE_MEMBER(QSGAbsSoftRenderer_m_background_tag, QSGAbstractSoftwareRenderer, m_background, QSGSimpleRectNode*);
@@ -116,7 +118,7 @@ void WBufferRenderer::setOutput(WOutput *output)
     if (m_output == output)
         return;
     m_output = output;
-    Q_EMIT sceneGraphChanged();
+    markSceneDirty();
 }
 
 int WBufferRenderer::sourceCount() const
@@ -165,12 +167,24 @@ void WBufferRenderer::setSourceList(QList<QQuickItem*> sources, bool hideSource)
             // destroySource accesses m_sourceList[index], so must be called before removeAt
             destroySource(index);
             m_sourceList.removeAt(index);
+            markSceneDirty();
         });
 
         auto d = QQuickItemPrivate::get(s);
         d->refFromEffectItem(m_hideSource);
     }
 
+    markSceneDirty();
+}
+
+bool WBufferRenderer::isSceneDirty() const
+{
+    return m_sceneDirty;
+}
+
+void WBufferRenderer::markSceneDirty()
+{
+    m_sceneDirty = true;
     Q_EMIT sceneGraphChanged();
 }
 
@@ -459,6 +473,8 @@ bool WBufferRenderer::beginRenderImpl(wlr_buffer *buffer, const QSize &pixelSize
     state.buffer.reset(buffer);
     state.renderTarget = rt;
     state.sgRenderTarget = sgRT;
+    for (Data &source : m_sourceList)
+        source.rendered = false;
 
     return true;
 }
@@ -473,7 +489,8 @@ void WBufferRenderer::render(int sourceIndex, const QMatrix4x4 &renderMatrix,
 {
     Q_ASSERT(state.buffer);
 
-    const auto &source = m_sourceList.at(sourceIndex);
+    auto &source = m_sourceList[sourceIndex];
+    source.rendered = true;
     QSGRenderer *renderer = ensureRenderer(sourceIndex, state.context);
     auto wd = QQuickWindowPrivate::get(window());
 
@@ -669,6 +686,10 @@ void WBufferRenderer::render(int sourceIndex, const QMatrix4x4 &renderMatrix,
 void WBufferRenderer::endRender()
 {
     Q_ASSERT(state.buffer.get());
+    if (m_sceneDirty && !m_sourceList.isEmpty()
+        && std::ranges::all_of(std::as_const(m_sourceList), &Data::rendered)) {
+        m_sceneDirty = false;
+    }
     {
         WBufferUnlockPtr buffer;
         buffer.swap(state.buffer);
@@ -830,7 +851,7 @@ QSGRenderer *WBufferRenderer::ensureRenderer(int sourceIndex, QSGRenderContext *
     d.renderer = rc->createRenderer(renderMode);
     d.renderer->setRootNode(rootNode);
     QObject::connect(d.renderer, &QSGRenderer::sceneGraphChanged,
-                     this, &WBufferRenderer::sceneGraphChanged);
+                     this, &WBufferRenderer::markSceneDirty);
 
     d.renderer->setClearColor(m_clearColor);
 
