@@ -342,7 +342,11 @@ void Workspace::updateSurfaceOwnsOutput(SurfaceWrapper *surface)
 {
     auto outputs = surface->outputs();
     auto *owns = surface->ownsOutput();
-    if (owns && owns->output() && outputs.contains(owns->output()))
+    // ownsOutput() is only ever cleared by invalidate() (WOutput gone), so a
+    // non-null native output is exactly "the output this surface points at is
+    // still usable".
+    WOutput *ownsOutput = owns ? owns->output() : nullptr;
+    if (ownsOutput && outputs.contains(ownsOutput))
         return;
 
     Output *output = nullptr;
