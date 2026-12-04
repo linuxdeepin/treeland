@@ -55,6 +55,17 @@ void WXWaylandSurfacePrivate::init()
         surface = new WSurface(handle()->surface);
         surface->setAttachedData<WXWaylandSurface>(q);
         Q_EMIT q->surfaceChanged();
+        updateWindowState();
+        QObject::connect(surface, &WSurface::mappedChanged, q, [this, q] {
+            if (surface && surface->mapped() && pendingActivate) {
+                pendingActivate = false;
+                q->setActivate(true);
+            }
+        });
+        if (surface->mapped() && pendingActivate) {
+            pendingActivate = false;
+            q->setActivate(true);
+        }
         Q_EMIT q->associated();
     });
     q->listeners()->add(&m_handle->events.dissociate, this, [this, q] (void *) {
@@ -121,11 +132,33 @@ void WXWaylandSurfacePrivate::init()
     q->listeners()->add(&m_handle->events.set_decorations, q, &WXWaylandSurface::decorationsFlagsChanged);
     q->listeners()->add(&m_handle->events.set_title, q, &WXWaylandSurface::titleChanged);
     q->listeners()->add(&m_handle->events.set_class, q, &WXWaylandSurface::appIdChanged);
+    q->listeners()->add(&m_handle->events.map_request, this,
+                         &WXWaylandSurfacePrivate::updateWindowState);
     updateChildren();
     updateParent();
     updateSizeHints();
     updateWindowTypes();
     updateClipShape();
+    updateWindowState();
+
+    if (xwayland) {
+        QObject::connect(xwayland,
+                         &WXWayland::windowPropertyChanged,
+                         q,
+                         &WXWaylandSurface::onWindowPropertyChanged);
+    }
+}
+
+void WXWaylandSurface::onWindowPropertyChanged(WXWaylandSurface *surface, xcb_atom_t atom)
+{
+    W_D(WXWaylandSurface);
+
+    if (surface != this || !d->xwayland
+        || atom != d->xwayland->atom(WXWayland::_NET_WM_STATE)) {
+        return;
+    }
+
+    d->updateWindowState();
 }
 
 void WXWaylandSurfacePrivate::updateSizeHints()
@@ -249,6 +282,15 @@ void WXWaylandSurfacePrivate::updateWindowTypes()
         case WXWayland::_NET_WM_WINDOW_TYPE_DIALOG:
             types |= WXWaylandSurface::NET_WM_WINDOW_TYPE_DIALOG;
             break;
+        case WXWayland::_NET_WM_WINDOW_TYPE_DESKTOP:
+            types |= WXWaylandSurface::NET_WM_WINDOW_TYPE_DESKTOP;
+            break;
+        case WXWayland::_NET_WM_WINDOW_TYPE_DOCK:
+            types |= WXWaylandSurface::NET_WM_WINDOW_TYPE_DOCK;
+            break;
+        case WXWayland::_NET_WM_WINDOW_TYPE_TOOLBAR:
+            types |= WXWaylandSurface::NET_WM_WINDOW_TYPE_TOOLBAR;
+            break;
         default:
             break;
         }
@@ -259,6 +301,43 @@ void WXWaylandSurfacePrivate::updateWindowTypes()
 
     windowTypes = types;
     Q_EMIT q_func()->windowTypesChanged();
+}
+
+void WXWaylandSurfacePrivate::updateWindowState()
+{
+    W_Q(WXWaylandSurface);
+
+    // A missing/dead XWM connection is not a state change: keep the last
+    // known state instead of clearing the taskbar opt-out.
+    if (!xwayland || !xwayland->xcbConnection()
+        || xcb_connection_has_error(xwayland->xcbConnection())) {
+        return;
+    }
+
+    const QList<xcb_atom_t> states =
+        xwayland->windowPropertyAtoms(handle()->window_id,
+                                      xwayland->atom(WXWayland::_NET_WM_STATE));
+
+    const bool stateChanged = wmState != states;
+    if (stateChanged)
+        wmState = states;
+
+    const bool skip = xwayland
+        && wmState.contains(xwayland->atom(WXWayland::_NET_WM_STATE_SKIP_TASKBAR));
+    const bool skipChanged = skipTaskbar != skip;
+
+    // Keep the native flag in sync even when the property itself did not
+    // change (e.g. wlroots reset it while rewriting _NET_WM_STATE).
+    if (handle()->skip_taskbar != skip)
+        wlr_xwayland_surface_set_skip_taskbar(handle(), skip);
+
+    skipTaskbar = skip;
+
+    QPointer<WXWaylandSurface> guard(q);
+    if (stateChanged)
+        Q_EMIT q->windowStateChanged();
+    if (guard && skipChanged)
+        Q_EMIT q->skipTaskbarChanged();
 }
 
 WXWaylandSurface::WXWaylandSurface(wlr_xwayland_surface *handle, WXWayland *xwayland)
@@ -577,6 +656,24 @@ bool WXWaylandSurface::isModal() const
     return d->handle()->modal;
 }
 
+QList<xcb_atom_t> WXWaylandSurface::wmState() const
+{
+    W_DC(WXWaylandSurface);
+    return d->wmState;
+}
+
+bool WXWaylandSurface::hasWmState(xcb_atom_t state) const
+{
+    W_DC(WXWaylandSurface);
+    return d->wmState.contains(state);
+}
+
+bool WXWaylandSurface::isSkipTaskbar() const
+{
+    W_DC(WXWaylandSurface);
+    return d->skipTaskbar;
+}
+
 WXWaylandSurface::WindowTypes WXWaylandSurface::windowTypes() const
 {
     W_DC(WXWaylandSurface);
@@ -700,6 +797,17 @@ void WXWaylandSurface::setFullScreen(bool on)
 void WXWaylandSurface::setActivate(bool on)
 {
     W_D(WXWaylandSurface);
+
+    if (!on)
+        d->pendingActivate = false;
+
+    if (on && (!d->surface || !d->surface->mapped())) {
+        d->pendingActivate = true;
+        return;
+    }
+
+    if (on)
+        d->updateWindowState();
 
     if (d->activated == on)
         return;

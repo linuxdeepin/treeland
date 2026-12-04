@@ -88,16 +88,15 @@ bool xwayland_user_event_handler(wlr_xwayland *xwayland, xcb_generic_event_t *ev
     if (!event)
         return false;
 
+    auto *self = WXWayland::fromHandle(xwayland);
+    if (!self)
+        return false;
+
     const uint8_t response_type = event->response_type & ~0x80;
     if (response_type != XCB_PROPERTY_NOTIFY)
         return false;
 
     auto *pe = reinterpret_cast<const xcb_property_notify_event_t *>(event);
-    auto *self = WXWayland::fromHandle(xwayland);
-
-    if (!self)
-        return false;
-
     auto *d = self->d_func();
 
     // Trigger async property reading infrastructure if this window is being tracked.
@@ -279,26 +278,12 @@ WXWayland::XcbAtom WXWayland::atomType(xcb_atom_t atom) const
 
 QVarLengthArray<xcb_atom_t> WXWayland::supportedAtoms() const
 {
-    auto xcb_conn = xcbConnection();
     auto *screen = xcbScreen();
-    if (!xcb_conn || !screen)
+    if (!xcbConnection() || !screen)
         return {};
-    auto root = screen->root;
 
-    auto cookie = xcb_get_property(xcb_conn, 0, root, atom(_NET_SUPPORTED), XCB_ATOM_ATOM, 0, 4096);
-    auto reply = xcb_get_property_reply(xcb_conn, cookie, nullptr);
-    if (!reply) {
-        return {};
-    }
-
-    xcb_atom_t *atoms = reinterpret_cast<xcb_atom_t*>(xcb_get_property_value(reply));
-    size_t atoms_len = reply->value_len;
-
-    QVarLengthArray<xcb_atom_t> atomList;
-    atomList.append(atoms, atoms_len);
-    free(reply);
-
-    return atomList;
+    const auto atoms = windowPropertyAtoms(screen->root, atom(_NET_SUPPORTED));
+    return QVarLengthArray<xcb_atom_t>(atoms.cbegin(), atoms.cend());
 }
 
 void WXWayland::setSupportedAtoms(const QVarLengthArray<xcb_atom_t> &atoms)
@@ -615,6 +600,10 @@ QByteArray WXWayland::windowProperty(xcb_window_t window,
     if (!connection || xcb_connection_has_error(connection) || atom == XCB_ATOM_NONE)
         return {};
 
+    // Properties here are 32-bit typed (ATOM/CARDINAL); long_offset is in
+    // 32-bit units while the reply length is reported in bytes.
+    constexpr uint32_t MaxPropertyBytes = 1 << 20;
+
     QByteArray data;
     uint32_t offset = 0;
     uint32_t remaining = 0;
@@ -629,15 +618,26 @@ QByteArray WXWayland::windowProperty(xcb_window_t window,
         remaining = 0;
         if (reply->type == type) {
             const int length = xcb_get_property_value_length(reply);
+            if (qsizetype(data.size()) + length > qsizetype(MaxPropertyBytes)) {
+                data.clear();
+                break;
+            }
             data.append(static_cast<const char *>(xcb_get_property_value(reply)), length);
             remaining = reply->bytes_after;
-            offset += length;
+            offset += static_cast<uint32_t>(length) / sizeof(uint32_t);
         }
 
         free(reply);
     } while (remaining > 0);
 
     return data;
+}
+
+QList<xcb_atom_t> WXWayland::windowPropertyAtoms(xcb_window_t window, xcb_atom_t atom) const
+{
+    const QByteArray data = windowProperty(window, atom, XCB_ATOM_ATOM);
+    const auto *atoms = reinterpret_cast<const xcb_atom_t *>(data.constData());
+    return QList<xcb_atom_t>(atoms, atoms + data.size() / qsizetype(sizeof(xcb_atom_t)));
 }
 
 void WXWayland::readAsyncProperties(

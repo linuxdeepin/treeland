@@ -28,6 +28,7 @@
 #include <wxdgpopupsurfaceitem.h>
 #include <wxdgtoplevelsurfaceitem.h>
 #ifndef DISABLE_XWAYLAND
+#include <wxwayland.h>
 #include <wxwaylandsurface.h>
 #include <wxwaylandsurfaceitem.h>
 #endif
@@ -595,47 +596,11 @@ void SurfaceWrapper::setup()
             moveNormalGeometryInOutput(xwaylandSurfaceItem->implicitPosition());
         }
 
-        auto updateX11SkipFlags = [this]() {
-            // TODO: support missing type in waylib
-            // https://github.com/linuxdeepin/dde-shell/blob/b94a3cec4e01cba64f56e040e74419248985d03d/panels/dock/taskmanager/x11window.cpp#L81-L107
-            auto xwaylandSurface = qobject_cast<WXWaylandSurface *>(this->shellSurface());
-            if (!xwaylandSurface)
-                return;
-            auto atoms = xwaylandSurface->windowTypes();
-            bool skipDock = false;
-            skipDock |= xwaylandSurface->isBypassManager();
-            // skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::_NET_WM_WINDOW_TYPE_DIALOG)
-            // && !isActionMinimizeAllowed();
-            skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_UTILITY);
-            skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_COMBO);
-            // skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DESKTOP);
-            skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DND);
-            // skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DOCK);
-            skipDock |=
-                atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DROPDOWN_MENU);
-            skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_MENU);
-            skipDock |=
-                atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_NOTIFICATION);
-            skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_POPUP_MENU);
-            skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_SPLASH);
-            // skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_TOOLBAR);
-            skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_TOOLTIP);
-            setSkipDockPreView(skipDock);
-
-            bool notSkipSwitcher = false;
-            notSkipSwitcher |=
-                atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_NORMAL);
-            notSkipSwitcher |=
-                atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DIALOG);
-            setSkipSwitcher(!notSkipSwitcher);
-            setSkipMutiTaskView(!notSkipSwitcher);
-        };
-
         connect(xwaylandSurface,
                 &WXWaylandSurface::bypassManagerChanged,
                 this,
-                [this, updateX11SkipFlags]() {
-                    updateX11SkipFlags();
+                [this]() {
+                    updateXWaylandWindowFlags();
                     updateSizeCapabilities();
                     updateActivateCapability();
                     updateFocusCapability();
@@ -643,10 +608,26 @@ void SurfaceWrapper::setup()
         connect(xwaylandSurface,
                 &WXWaylandSurface::windowTypesChanged,
                 this,
-                [this, updateX11SkipFlags]() {
-                    updateX11SkipFlags();
+                [this]() {
+                    updateXWaylandWindowFlags();
                     updateSizeCapabilities();
                 });
+        connect(xwaylandSurface,
+                &WXWaylandSurface::skipTaskbarChanged,
+                this,
+                &SurfaceWrapper::updateXWaylandWindowFlags);
+        if (auto *xwayland = xwaylandSurface->xwayland()) {
+            const auto minimizeActionsAtom = xwayland->atom(WXWayland::_NET_WM_ALLOWED_ACTIONS);
+            connect(xwayland,
+                    &WXWayland::windowPropertyChanged,
+                    this,
+                    [this, xwaylandSurface, minimizeActionsAtom](
+                        WXWaylandSurface *surface,
+                        xcb_atom_t atom) {
+                        if (surface == xwaylandSurface && atom == minimizeActionsAtom)
+                            updateXWaylandWindowFlags();
+                    });
+        }
         connect(xwaylandSurface,
                 &WXWaylandSurface::aboveChanged,
                 this,
@@ -655,7 +636,7 @@ void SurfaceWrapper::setup()
                 &WXWaylandSurface::belowChanged,
                 this,
                 &SurfaceWrapper::updateXWaylandStackingState);
-        updateX11SkipFlags();
+        updateXWaylandWindowFlags();
         updateXWaylandStackingState();
     }
 #endif
@@ -3428,6 +3409,52 @@ void SurfaceWrapper::updateStackingLayer()
 }
 
 #ifndef DISABLE_XWAYLAND
+void SurfaceWrapper::updateXWaylandWindowFlags()
+{
+    auto *xwaylandSurface = qobject_cast<WXWaylandSurface *>(shellSurface());
+    if (!xwaylandSurface)
+        return;
+
+    auto atoms = xwaylandSurface->windowTypes();
+    bool skipDock = false;
+    skipDock |= xwaylandSurface->isBypassManager();
+    skipDock |= xwaylandSurface->isSkipTaskbar();
+    if (atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DIALOG)) {
+        auto *xwayland = xwaylandSurface->xwayland();
+        const auto allowedActions =
+            xwayland ? xwayland->windowPropertyAtoms(
+                           xwaylandSurface->handle()->window_id,
+                           xwayland->atom(WXWayland::_NET_WM_ALLOWED_ACTIONS))
+                     : QList<xcb_atom_t>{};
+        if (!xwayland
+            || !allowedActions.contains(
+                xwayland->atom(WXWayland::_NET_WM_ACTION_MINIMIZE))) {
+            skipDock = true;
+        }
+    }
+    constexpr auto skippedTypes =
+        WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_UTILITY
+        | WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_COMBO
+        | WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DESKTOP
+        | WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DND
+        | WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DOCK
+        | WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DROPDOWN_MENU
+        | WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_MENU
+        | WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_NOTIFICATION
+        | WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_POPUP_MENU
+        | WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_SPLASH
+        | WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_TOOLBAR
+        | WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_TOOLTIP;
+    skipDock |= atoms.testAnyFlags(skippedTypes);
+    setSkipDockPreView(skipDock);
+
+    bool notSkipSwitcher = false;
+    notSkipSwitcher |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_NORMAL);
+    notSkipSwitcher |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DIALOG);
+    setSkipSwitcher(!notSkipSwitcher);
+    setSkipMutiTaskView(!notSkipSwitcher);
+}
+
 void SurfaceWrapper::updateXWaylandStackingState()
 {
     auto *xwaylandSurface = qobject_cast<WXWaylandSurface *>(m_shellSurface.data());

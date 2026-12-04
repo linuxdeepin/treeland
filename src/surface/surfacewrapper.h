@@ -603,6 +603,7 @@ private:
     void updateStackingLayer();
 #ifndef DISABLE_XWAYLAND
     void updateXWaylandStackingState();
+    void updateXWaylandWindowFlags();
 #endif
     void updateSizeCapabilities();
     void setModal(bool modal);

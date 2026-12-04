@@ -202,6 +202,7 @@ class NativeHandlesTest : public QObject
                  &surface->events.request_resize,
                  &surface->events.request_above,
                  &surface->events.request_below,
+                 &surface->events.map_request,
                  &surface->events.set_override_redirect,
                  &surface->events.set_geometry,
                  &surface->events.set_input_shape,
