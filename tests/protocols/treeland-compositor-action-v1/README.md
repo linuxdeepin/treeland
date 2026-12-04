@@ -15,6 +15,8 @@
 | prev/next | `trigger(prev_workspace)` / `trigger(next_workspace)` | 生产索引在 0/1 间正确移动 |
 | 越界工作区 | `trigger(workspace_12)`（fixture 仅 2 个工作区） | 索引保持不变，`switchTo()` 忽略越界索引，对应协议 "无法执行即忽略" |
 | show desktop | `trigger(show_desktop)` ×2 | 生产 `WaylandServer::showDesktopState()` 在 SHOW ↔ NORMAL 间切换 |
+| 桌面焦点交接与恢复 | 创建普通窗口和 Background/OnDemand 桌面层，切换 show desktop | 客户端收到键盘 leave/enter，桌面获得焦点且旧窗口取消激活；退出后原窗口恢复激活和键盘焦点 |
+| 激活新窗口退出 | 显示桌面期间创建并激活第二个普通窗口 | 退出 SHOW，第二个窗口保持激活并收到键盘 enter，原窗口不会抢回焦点 |
 | 不支持的动作 | `trigger(zoom_in)` | 动作被忽略；连接保持可用（无协议错误） |
 | 未知动作 | `trigger(999)` | 同上 |
 | 销毁 | `destroy` + roundtrip | 对象销毁后连接仍可用 |
@@ -40,3 +42,4 @@ waylib 全局过滤器，与其它 `dde/` 特权协议一致）。测试通过 s
 - 特权拒绝路径：需要 `DDM_DISPLAY_MANAGER` 环境与非会话 socket 的第二客户端，
   过滤行为由 waylib 全局过滤器承担，与其它特权协议一致。
 - FPS 覆盖层：无渲染级断言。
+- 启动器自动聚焦、焦点优先级拒绝、多 seat 和保存窗口销毁后的恢复。
