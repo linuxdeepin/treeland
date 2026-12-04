@@ -200,6 +200,17 @@
             "permissions": "readwrite",
             "visibility": "private"
         },
+        "taskSwitchOnlyCurrentOutput": {
+            "value": false,
+            "serial": 0,
+            "flags": ["user-public"],
+            "name": "Switch Windows on Current Screen Only",
+            "name[zh_CN]": "仅切换当前屏幕上的窗口",
+            "description": "When enabled, Alt+Tab only switches among windows on the screen under the mouse cursor of the device that triggered it, and windows on other screens are left untouched. When disabled, all windows are switched. Takes effect immediately.",
+            "description[zh_CN]": "启用后，Alt+Tab 只在触发该动作的设备光标所在屏幕的窗口之间切换，其他屏幕的窗口保持不变。关闭时在全部窗口之间切换。修改后立即生效。",
+            "permissions": "readwrite",
+            "visibility": "public"
+        },
         "activeColor": {
             "value": "#1F6EE7",
             "serial": 0,
