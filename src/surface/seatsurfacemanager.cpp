@@ -26,6 +26,8 @@
 #include <wlr_all.h>
 
 #include <QDateTime>
+#include <QGuiApplication>
+#include <QStyleHints>
 #include <QTimer>
 
 WAYLIB_SERVER_USE_NAMESPACE
@@ -214,22 +216,20 @@ void SeatSurfaceManager::beginMoveResize(SurfaceWrapper *surface, Qt::Edges edge
         return;
     if (m_moveResizeState.surface)
         endMoveResize();
-    // Move of a tiled/maximized window: instantly de-tile to Normal BEFORE
-    // recording startGeometry, so startGeometry captures normalGeometry and no
-    // state-change animation contends with doMoveResize's setPosition.
-    if (edges == Qt::Edges()) {
-        const auto st = surface->surfaceState();
-        if (st == SurfaceWrapper::State::Tiling || st == SurfaceWrapper::State::Maximized)
-            surface->setSurfaceStateDirectly(SurfaceWrapper::State::Normal);
-    }
+    // Move of a tiled/maximized window de-tiles to Normal only on a real drag
+    // motion (see doMoveResize): a plain click on a title bar also requests a
+    // move, and must not restore the window.
+    const auto state = surface->surfaceState();
+    const bool detileOnDrag = edges == Qt::Edges()
+        && (state == SurfaceWrapper::State::Tiling || state == SurfaceWrapper::State::Maximized);
 
-    if (surface->surfaceState() != SurfaceWrapper::State::Normal ||
-        surface->isAnimationRunning())
+    if ((!detileOnDrag && state != SurfaceWrapper::State::Normal) || surface->isAnimationRunning())
         return;
 
     m_moveResizeState.surface = surface;
     m_moveResizeState.edges = edges;
     m_moveResizeState.startGeometry = surface->geometry();
+    m_moveResizeState.detileOnDrag = detileOnDrag;
     m_moveResizeState.settingPositionFlag = false;
     m_moveResizeState.detectedTileMode = SurfaceWrapper::TileMode::None;
     m_moveResizeState.edgeTilePreviewActive = false;
@@ -271,6 +271,33 @@ void SeatSurfaceManager::doMoveResize(const QPointF &delta)
             targetSize = applyResizeClamp(targetSize);
         surface->resize(targetSize);
     } else {
+        if (m_moveResizeState.detileOnDrag) {
+            // A click on a title bar also requests a move, so ignore the pointer
+            // jitter: the drag only starts once it travelled the user's drag
+            // distance, counted per axis.
+            const qreal threshold = QGuiApplication::styleHints()->startDragDistance();
+            if (qAbs(delta.x()) <= threshold && qAbs(delta.y()) <= threshold)
+                return;
+
+            // Only a move that really changes the window geometry after pixel
+            // grid alignment and the move constraints leaves the maximized or
+            // tiled state; a move resolved back onto the current geometry
+            // keeps it.
+            const QPointF target = surface->alignToPixelGrid(
+                m_moveResizeState.startGeometry.topLeft() + delta);
+            if (target == surface->position())
+                return;
+
+            m_moveResizeState.detileOnDrag = false;
+            if (surface->surfaceState() == SurfaceWrapper::State::Tiling
+                || surface->surfaceState() == SurfaceWrapper::State::Maximized) {
+                surface->setSurfaceStateDirectly(SurfaceWrapper::State::Normal);
+            } else {
+                // The surface left its tiled state on its own meanwhile.
+                m_moveResizeState.startGeometry = QRectF(surface->position(), surface->size());
+            }
+        }
+
         auto newPos = m_moveResizeState.startGeometry.topLeft() + delta;
         QPointF alignedPos = surface->alignToPixelGrid(newPos);
         surface->setPosition(alignedPos);
@@ -288,6 +315,8 @@ void SeatSurfaceManager::endMoveResize(bool alignLayerPosition)
         && surface->type() == SurfaceWrapper::Type::Layer && surface->ownsOutput();
     const auto detectedMode = m_moveResizeState.detectedTileMode;
     const bool previewActive = m_moveResizeState.edgeTilePreviewActive;
+    // A still-tiled surface never moved, so its normal geometry must stay untouched.
+    const bool detilePending = m_moveResizeState.detileOnDrag;
 
     // Clear state first so filterSurfaceStateChange won't intercept the
     // subsequent setSurfaceState(Tiling) issued by SurfaceWrapper::applyTileMode.
@@ -296,6 +325,7 @@ void SeatSurfaceManager::endMoveResize(bool alignLayerPosition)
     m_moveResizeState.startGeometry = QRectF();
     m_moveResizeState.initialPosition = QPointF();
     m_moveResizeState.settingPositionFlag = false;
+    m_moveResizeState.detileOnDrag = false;
     m_moveResizeState.detectedTileMode = SurfaceWrapper::TileMode::None;
     m_moveResizeState.edgeTilePreviewActive = false;
     m_moveResizeState.edgeTileInnerBorder = false;
@@ -319,7 +349,7 @@ void SeatSurfaceManager::endMoveResize(bool alignLayerPosition)
     }
     if (!previewActive || detectedMode == SurfaceWrapper::TileMode::None) {
         // Ensure window is still visible on screen after a plain move/resize.
-        if (m_rootContainer)
+        if (m_rootContainer && !detilePending)
             m_rootContainer->ensureSurfaceNormalPositionValid(surface);
     } else {
         Output *out = nullptr;
@@ -350,11 +380,12 @@ void SeatSurfaceManager::cancelMoveResize()
     m_moveResizeState.edgeTilePreviewActive = false;
     m_moveResizeState.edgeTileInnerBorder = false;
 
-    // Restore original geometry before ending
-    if (m_moveResizeState.edges != Qt::Edges()) {
-        surface->resize(surface->alignGeometryToPixelGrid(startGeo).size());
-    } else {
-        surface->setPosition(surface->alignToPixelGrid(startGeo.topLeft()));
+    // Restore original geometry before ending. A still-tiled surface never moved.
+    if (!m_moveResizeState.detileOnDrag) {
+        if (m_moveResizeState.edges != Qt::Edges())
+            surface->resize(surface->alignGeometryToPixelGrid(startGeo).size());
+        else
+            surface->setPosition(surface->alignToPixelGrid(startGeo.topLeft()));
     }
 
     endMoveResize();

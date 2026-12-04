@@ -986,21 +986,23 @@ bool RootSurfaceContainer::beginMoveResizeForSeat(WSeat *seat, SurfaceWrapper *s
     const bool hasCursor = actualSeat && actualSeat->cursor();
     const QPointF cursor = hasCursor ? actualSeat->cursor()->position() : QPointF();
 
-    // De-tile: restore saved size, reposition so the cursor stays at the same
-    // relative grab ratio within the window
-    if (wasTiled && !tiledGeo.isEmpty() && hasCursor) {
-        const QSizeF restoredSize = surface->normalGeometry().isValid()
-            ? surface->normalGeometry().size()
-            : tiledGeo.size();
-        const qreal fx =
-            tiledGeo.width() > 0 ? (cursor.x() - tiledGeo.left()) / tiledGeo.width() : 0;
-        const qreal fy =
-            tiledGeo.height() > 0 ? (cursor.y() - tiledGeo.top()) / tiledGeo.height() : 0;
-        QPointF newPos(cursor.x() - fx * restoredSize.width(),
-                       cursor.y() - fy * restoredSize.height());
-        newPos = surface->alignToPixelGrid(newPos);
-        surface->setPosition(newPos);
-        container->moveResizeState().startGeometry = QRectF(newPos, restoredSize);
+    // De-tile: restore saved size and reposition so the cursor keeps the same
+    // relative grab ratio within the window. doMoveResize applies this on the
+    // first drag motion, so a plain click does not restore the window.
+    if (wasTiled && !tiledGeo.isEmpty()) {
+        const QRectF normalGeo = surface->normalGeometry();
+        const QSizeF restoredSize = normalGeo.isValid() ? normalGeo.size() : tiledGeo.size();
+        QPointF newPos = normalGeo.isValid() ? normalGeo.topLeft() : tiledGeo.topLeft();
+        if (hasCursor) {
+            const qreal fx =
+                tiledGeo.width() > 0 ? (cursor.x() - tiledGeo.left()) / tiledGeo.width() : 0;
+            const qreal fy =
+                tiledGeo.height() > 0 ? (cursor.y() - tiledGeo.top()) / tiledGeo.height() : 0;
+            newPos = QPointF(cursor.x() - fx * restoredSize.width(),
+                             cursor.y() - fy * restoredSize.height());
+        }
+        container->moveResizeState().startGeometry =
+            QRectF(surface->alignToPixelGrid(newPos), restoredSize);
     }
 
     if (actualSeat && actualSeat->cursor())
@@ -1073,6 +1075,10 @@ void RootSurfaceContainer::detectEdgeTilingForSeat(WSeat *seat)
     const qreal topTrigger = cfg ? qreal(cfg->edgeTopTriggerDistance()) : 5.0;
     const qreal quadRatio = cfg ? qBound<qreal>(0.0, qreal(cfg->edgeQuadrantZoneRatio()), 0.5) : 0.25;
     auto &mrState = container->moveResizeState();
+    // A tiled surface still waiting for the pointer to really drag must not run
+    // edge detection, previews or snapping: threshold jitter stays inert.
+    if (mrState.surface && mrState.detileOnDrag)
+        return;
     SurfaceWrapper::TileMode mode = SurfaceWrapper::TileMode::None;
     Output *out = nullptr;
     bool innerBorder = false;
