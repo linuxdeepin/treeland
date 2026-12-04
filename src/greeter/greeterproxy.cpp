@@ -41,6 +41,7 @@
 #include <security/pam_appl.h>
 #include <systemd/sd-login.h>
 #include <pwd.h>
+#include <unistd.h>
 
 #include <QTimer>
 
@@ -479,6 +480,34 @@ void GreeterProxy::onPrepareForSleep(bool preparing)
         m_preparingForSleep = preparing;
         Q_EMIT preparingForSleepChanged(preparing);
     }
+}
+
+void GreeterProxy::activateRunningUserSession()
+{
+    QString sessionId = qEnvironmentVariable("XDG_SESSION_ID");
+    if (sessionId.isEmpty()) {
+        char *display = nullptr;
+        if (sd_uid_get_display(getuid(), &display) >= 0)
+            sessionId = QString::fromLocal8Bit(display);
+        free(display);
+    }
+    const auto account = userModel()->getUser(getuid());
+    if (sessionId.isEmpty() || !account) {
+        qCWarning(lcTlGreeter) << "Cannot find the logind session of the running user";
+        return;
+    }
+
+    const QString user = account->userName();
+    if (!WaylandServer::instance()->activateUserSession(user, sessionId)) {
+        qCWarning(lcTlGreeter) << "Failed to activate desktop for user" << user << "session"
+                               << sessionId;
+        return;
+    }
+
+    userModel()->updateUserLoginState(user, true);
+    restoreLogindPath(sessionId);
+    qCInfo(lcTlGreeter) << "Activated running user session:" << user << sessionId;
+    syncHasActiveSession();
 }
 
 bool GreeterProxy::currentUserHasSession() const
