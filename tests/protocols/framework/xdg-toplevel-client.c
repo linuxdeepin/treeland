@@ -97,6 +97,10 @@ static int map_toplevel(struct client_connection *connection,
 {
     if (width <= 0 || height <= 0)
         return 0;
+    if (toplevel->buffer) {
+        wl_buffer_destroy(toplevel->buffer);
+        toplevel->buffer = NULL;
+    }
     const int stride = width * 4;
     const size_t size = (size_t)stride * height;
     char name[64];
@@ -225,6 +229,26 @@ int xdg_toplevel_client_create_with_surface_setup(
 {
     return xdg_toplevel_client_create_internal(
         connection, toplevel, setup, data, 1, 1, 0xffffffffu);
+}
+
+int xdg_toplevel_client_attach_buffer(struct client_connection *connection,
+                                      struct xdg_toplevel_client *toplevel,
+                                      int width,
+                                      int height)
+{
+    return map_toplevel(connection, toplevel, width, height, 0xffffffffu);
+}
+
+int xdg_toplevel_client_create_with_surface_setup_and_buffer(
+    struct client_connection *connection,
+    struct xdg_toplevel_client *toplevel,
+    xdg_surface_setup_callback setup,
+    void *data,
+    int width,
+    int height)
+{
+    return xdg_toplevel_client_create_internal(
+        connection, toplevel, setup, data, width, height, 0xffffffffu);
 }
 
 int xdg_toplevel_client_create(struct client_connection *connection,

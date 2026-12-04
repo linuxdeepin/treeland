@@ -3,7 +3,9 @@
 #include "modules/dde-shell/ddeshellmanagerinterfacev2.h"
 #include "server-bridge.h"
 #include "core/rootsurfacecontainer.h"
+#include "output/output.h"
 #include "surface/surfacewrapper.h"
+#include "treelanduserconfig.hpp"
 #include "core/waylandserver.h"
 #include "treeland-dde-shell-v2.h"
 
@@ -64,6 +66,40 @@ extern "C" void dde_shell_v2_query_surface_state(void *data)
         state->cursor_y = cursor->y();
     }
     state->duplicate_errors = g_manager ? g_manager->alreadyShellSurfaceErrorCount() : 0;
+}
+
+extern "C" void dde_shell_v2_query_placement(void *data)
+{
+    auto *state = static_cast<dde_shell_placement_v2_state *>(data);
+    *state = {};
+    if (!g_shellSurface)
+        return;
+
+    auto *wrapper =
+        WaylandServer::instance()->rootSurfaceContainer()->getSurface(g_shellSurface->wSurface());
+    if (!wrapper || !wrapper->ownsOutput())
+        return;
+
+    state->wrapper_found = 1;
+    const QRectF placed = wrapper->normalGeometry();
+    state->placed_x = qRound(placed.x());
+    state->placed_y = qRound(placed.y());
+    state->placed_w = qRound(placed.width());
+    state->placed_h = qRound(placed.height());
+
+    // Report the space the compositor reserves above the client area, the same way
+    // Output::placeClientRequstPos() computes it: the titlebar may only be created
+    // after the window was placed.
+    const QRectF titlebar = wrapper->titlebarGeometry();
+    state->titlebar_h = titlebar.isValid()
+            ? qRound(titlebar.height())
+            : int(WaylandServer::instance()->config()->windowTitlebarHeight());
+
+    const QRectF valid = wrapper->ownsOutput()->validGeometry();
+    state->valid_x = qRound(valid.x());
+    state->valid_y = qRound(valid.y());
+    state->valid_w = qRound(valid.width());
+    state->valid_h = qRound(valid.height());
 }
 
 extern "C" void dde_shell_v2_user_set_always_on_top(void *data)

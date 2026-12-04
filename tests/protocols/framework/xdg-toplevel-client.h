@@ -51,6 +51,20 @@ int xdg_toplevel_client_create_with_surface_setup(
     struct xdg_toplevel_client *toplevel,
     xdg_surface_setup_callback setup,
     void *data);
+// Same as above, but maps the toplevel with a buffer of the given size.
+int xdg_toplevel_client_create_with_surface_setup_and_buffer(
+    struct client_connection *connection,
+    struct xdg_toplevel_client *toplevel,
+    xdg_surface_setup_callback setup,
+    void *data,
+    int width,
+    int height);
+
+// Replaces the mapped buffer and commits, i.e. a client-driven resize.
+int xdg_toplevel_client_attach_buffer(struct client_connection *connection,
+                                      struct xdg_toplevel_client *toplevel,
+                                      int width,
+                                      int height);
 
 int xdg_toplevel_client_ack_latest_configure(
     struct client_connection *connection,

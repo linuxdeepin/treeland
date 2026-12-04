@@ -31,6 +31,10 @@ v2 适配期间 v1 全局对象保留并行注册；本测试只覆盖
 | 定位 hint | `set_position_hint(output, 42, 24)` | 服务端解析为全局坐标 `positionHint == (42,24)`，cursor hint 为空 |
 | 定位 hint（空 output） | `set_position_hint(NULL, 7, 9)` | 以主屏原点为锚点解析，`positionHint == (7,9)` |
 | 定位 hint（0,0） | `set_position_hint(NULL, 0, 0)` | `(0,0)` 是合法固定位置，position hint 存在且 cursor hint 为空 |
+| 定位 hint 初始摆放 | mapped 800x600 toplevel + `set_position_hint(NULL, 5000, 5000)` | 整窗（含标题栏）被夹回可用区域右下角：客户区右下角 == `(valid.right, valid.bottom - titlebar)`，标题栏仍在可用区域内 |
+| 定位 hint 初始摆放（尺寸超屏） | mapped 3000x2000 toplevel + `set_position_hint(NULL, 5000, 5000)` | 按维度夹紧尺寸，宽等于可用区域宽、高等于可用区域高减标题栏 |
+| 未指定初始位置（居中） | 同一连接上两个 mapped 800x600 toplevel，不调用 `set_position_hint` | 两个窗口都居中于可用区域，且位置完全一致（不做级联偏移） |
+| 定位 hint 只生效一次 | 初始摆放后再 attach 一个 400x300 buffer | placement 只决定初始摆放，resize 后窗口位置保持，不回到 hint 位置 |
 | 光标 hint | `set_cursor_placement_hint(11, 5)` | `cursorPlacementHint == (11,5)`，且 position hint 被清空（后发请求决定模式） |
 | 模式切回 | 再次 `set_position_hint(NULL, 3, 4)` | `positionHint == (3,4)`，cursor hint 清空 |
 | skip 位域 | `set_skip_flags(0x7)` 后 `set_skip_flags(0)` | 服务端 skipFlags 依次为 7、0 |
@@ -48,14 +52,13 @@ Treeland 的窗口菜单将 Overlay 窗口的「总在最上」显示为已勾�
 
 服务端不在 wl_surface 销毁时自动回收 shell surface（本质是设置 SurfaceWrapper
 的协议对象，生命周期随 SurfaceWrapper 走）；`ShellHandler::onXdgToplevelSurfaceRemoved`
-统一清理未创建 wrapper 场景下残留的 dde-shell 对象。角色、用户置顶状态及真实 z 层级已通过 mapped XDG 窗口验证；skip 布尔量和
-`clientRequstPos`/光标放置的 wrapper 集成仍未覆盖。
+统一清理未创建 wrapper 场景下残留的 dde-shell 对象。角色、用户置顶状态及真实 z 层级已通过 mapped XDG 窗口验证；`clientRequstPos`
+的初始摆放夹紧已通过 mapped XDG 窗口验证，光标放置的 wrapper 集成仍未覆盖。
 
 ## TODO
 
 - TODO: 增加非原点第二 headless 输出，并断言 `set_position_hint(output, x, y)` 换算后的
   全局坐标（包括 (0,0) 固定位置），以覆盖多输出布局下 `WOutput::position()` / 主屏原点
   的坐标转换路径；当前单输出 (0,0) fixture 无法捕获相关回归。
-- TODO: 增加 mapped XDG toplevel fixture，断言 `ShellHandler::handleDdeShellSurfaceV2Added()`
-  与 `Output` 实际摆放后的真实全局几何（position/cursor 两种模式及其运行时切换）；当前用例
-  仅在未映射的普通 `wl_surface` 上读取服务端 hint 状态，未覆盖 wrapper 集成与摆放逻辑。
+- TODO: 增加 cursor 放置（`set_cursor_placement_hint`）模式的 mapped XDG fixture，断言
+  `Output::placeUnderCursor()` 的摆放结果；当前 mapped fixture 只覆盖 position hint。

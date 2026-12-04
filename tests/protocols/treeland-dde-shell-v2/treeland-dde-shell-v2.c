@@ -121,10 +121,9 @@ static int set_surface_role_normal(struct test_ctx *ctx)
 
 static int set_position_hint(struct test_ctx *ctx)
 {
-    // TODO: this asserts only the stored hint on an unmapped wl_surface; add a
-    // mapped XDG fixture asserting the actual global geometry produced by
-    // ShellHandler::handleDdeShellSurfaceV2Added() and Output placement, and a
-    // non-origin second output to cover WOutput::position() conversion.
+    // The real placement is covered by test_initial_placement_clamped().
+    // TODO: add a non-origin second output to cover the WOutput::position()
+    // conversion of the hint.
     struct dde_shell_surface_v2_state state;
     treeland_dde_shell_surface_v2_set_position_hint(ctx->shell_surface, ctx->output, 42, 24);
     return read_shell_surface_state(ctx, &state)
@@ -391,9 +390,285 @@ cleanup:
 #undef CHECK_ROLE_CASE
 }
 
+// A toplevel that fits the test output asks for a position far outside it: the
+// placement must clamp the requested position so the whole window stays inside
+// the output's valid area, not just its titlebar.
+struct placement_client {
+    struct treeland_dde_shell_manager_v2 *manager;
+    struct treeland_dde_shell_surface_v2 *surface;
+};
+
+static int setup_placement_surface(struct wl_surface *surface, void *data)
+{
+    struct placement_client *client = data;
+    client->surface = treeland_dde_shell_manager_v2_get_shell_surface(client->manager, surface);
+    if (!client->surface)
+        return 0;
+    // Far outside any test output: the requested position has to be clamped.
+    treeland_dde_shell_surface_v2_set_position_hint(client->surface, NULL, 5000, 5000);
+    return 1;
+}
+
+static int test_initial_placement_clamped(const char *socket_name)
+{
+    struct client_connection connection = {0};
+    struct xdg_toplevel_client toplevel = {0};
+    struct placement_client client = {0};
+    struct dde_shell_placement_v2_state state = {0};
+    int success = 0;
+
+    if (!client_connect(&connection, socket_name))
+        goto cleanup;
+    client.manager = client_bind(&connection, "treeland_dde_shell_manager_v2",
+                                &treeland_dde_shell_manager_v2_interface, 2);
+    if (!client.manager)
+        goto cleanup;
+    if (!xdg_toplevel_client_create_with_surface_setup_and_buffer(
+            &connection, &toplevel, setup_placement_surface, &client, 800, 600))
+        goto cleanup;
+    if (wl_display_roundtrip(connection.display) < 0
+        || !invoke_on_server_thread(dde_shell_v2_query_placement, &state))
+        goto cleanup;
+
+    // The window is clamped as a whole: its titlebar sits above the client area.
+    const int expected_x = state.valid_x + state.valid_w - state.placed_w;
+    const int expected_y = state.valid_y + state.valid_h - state.placed_h - state.titlebar_h;
+    const int success_case = state.wrapper_found
+        && state.placed_x == expected_x && state.placed_y == expected_y
+        && state.placed_x >= state.valid_x
+        && state.placed_y - state.titlebar_h >= state.valid_y
+        && state.placed_x + state.placed_w <= state.valid_x + state.valid_w
+        && state.placed_y + state.placed_h <= state.valid_y + state.valid_h;
+    if (!success_case) {
+        fprintf(stderr,
+                "[FAIL] placement.clamped: placed=(%d,%d %dx%d) titlebar=%d valid=(%d,%d %dx%d)\n",
+                state.placed_x, state.placed_y, state.placed_w, state.placed_h,
+                state.titlebar_h,
+                state.valid_x, state.valid_y, state.valid_w, state.valid_h);
+        goto cleanup;
+    }
+    // The hint decides the initial placement only: a later client resize keeps
+    // the window where it is instead of moving it back to the requested spot.
+    struct dde_shell_placement_v2_state resized = {0};
+    if (!xdg_toplevel_client_attach_buffer(&connection, &toplevel, 400, 300)
+        || wl_display_roundtrip(connection.display) < 0
+        || !invoke_on_server_thread(dde_shell_v2_query_placement, &resized))
+        goto cleanup;
+    if (resized.placed_x != state.placed_x || resized.placed_y != state.placed_y
+        || resized.placed_w != 400 || resized.placed_h != 300) {
+        fprintf(stderr,
+                "[FAIL] placement.hint_applied_once: placed=(%d,%d %dx%d) resized=(%d,%d %dx%d)\n",
+                state.placed_x, state.placed_y, state.placed_w, state.placed_h,
+                resized.placed_x, resized.placed_y, resized.placed_w, resized.placed_h);
+        goto cleanup;
+    }
+    printf("[PASS] placement.hint_applied_once\n");
+    printf("[PASS] placement.clamped\n");
+    success = 1;
+
+cleanup:
+    if (client.surface)
+        treeland_dde_shell_surface_v2_destroy(client.surface);
+    xdg_toplevel_client_destroy(&toplevel);
+    if (client.manager)
+        treeland_dde_shell_manager_v2_destroy(client.manager);
+    if (connection.display)
+        wl_display_roundtrip(connection.display);
+    client_disconnect(&connection);
+    return success;
+}
+
+// A toplevel bigger than any test output is shrunk to the output's valid area on
+// its first placement; the compositor configure carries the clamped size.
+static int test_initial_placement_oversized(const char *socket_name)
+{
+    struct client_connection connection = {0};
+    struct xdg_toplevel_client toplevel = {0};
+    struct placement_client client = {0};
+    struct dde_shell_placement_v2_state state = {0};
+    int success = 0;
+
+    if (!client_connect(&connection, socket_name))
+        goto cleanup;
+    client.manager = client_bind(&connection, "treeland_dde_shell_manager_v2",
+                                &treeland_dde_shell_manager_v2_interface, 2);
+    if (!client.manager)
+        goto cleanup;
+    if (!xdg_toplevel_client_create_with_surface_setup_and_buffer(
+            &connection, &toplevel, setup_placement_surface, &client, 3000, 2000))
+        goto cleanup;
+    if (wl_display_roundtrip(connection.display) < 0
+        || !invoke_on_server_thread(dde_shell_v2_query_placement, &state))
+        goto cleanup;
+
+    // The titlebar is reserved above the client area, so the client itself is
+    // clamped to the valid height minus the titlebar.
+    const int success_case = state.wrapper_found
+        && toplevel.configure_width == state.valid_w
+        && toplevel.configure_height == state.valid_h - state.titlebar_h;
+    if (!success_case) {
+        fprintf(stderr,
+                "[FAIL] placement.oversized_clamped: configure=(%dx%d) valid=(%dx%d)\n",
+                toplevel.configure_width, toplevel.configure_height,
+                state.valid_w, state.valid_h);
+        goto cleanup;
+    }
+    printf("[PASS] placement.oversized_clamped\n");
+    success = 1;
+
+cleanup:
+    if (client.surface)
+        treeland_dde_shell_surface_v2_destroy(client.surface);
+    xdg_toplevel_client_destroy(&toplevel);
+    if (client.manager)
+        treeland_dde_shell_manager_v2_destroy(client.manager);
+    if (connection.display)
+        wl_display_roundtrip(connection.display);
+    client_disconnect(&connection);
+    return success;
+}
+
+// A toplevel that does not ask for a position is centered on the output, and the
+// placement does not cascade: a second one lands on the same spot.
+static int setup_plain_surface(struct wl_surface *surface, void *data)
+{
+    struct placement_client *client = data;
+    client->surface = treeland_dde_shell_manager_v2_get_shell_surface(client->manager, surface);
+    return client->surface != NULL;
+}
+
+// A window that asks for no position and does not fit is clamped per dimension
+// before it is centered.
+static int test_initial_placement_oversized_centered(const char *socket_name)
+{
+    struct client_connection connection = {0};
+    struct xdg_toplevel_client toplevel = {0};
+    struct placement_client placement = {0};
+    struct dde_shell_placement_v2_state state = {0};
+    struct treeland_dde_shell_manager_v2 *manager = NULL;
+    int success = 0;
+
+    if (!client_connect(&connection, socket_name))
+        goto cleanup;
+    manager = client_bind(&connection, "treeland_dde_shell_manager_v2",
+                          &treeland_dde_shell_manager_v2_interface, 2);
+    if (!manager)
+        goto cleanup;
+
+    placement.manager = manager;
+    if (!xdg_toplevel_client_create_with_surface_setup_and_buffer(
+            &connection, &toplevel, setup_plain_surface, &placement, 3000, 2000))
+        goto cleanup;
+    if (wl_display_roundtrip(connection.display) < 0
+        || !invoke_on_server_thread(dde_shell_v2_query_placement, &state))
+        goto cleanup;
+
+    // The client is clamped to the valid size minus the space reserved for the
+    // titlebar, which the compositor only creates after the placement.
+    const int success_case = state.wrapper_found
+        && toplevel.configure_width == state.valid_w
+        && toplevel.configure_height == state.valid_h - state.titlebar_h;
+    if (!success_case) {
+        fprintf(stderr,
+                "[FAIL] placement.oversized_centered: configure=(%dx%d) titlebar=%d "
+                "valid=(%d,%d %dx%d)\n",
+                toplevel.configure_width, toplevel.configure_height, state.titlebar_h,
+                state.valid_x, state.valid_y, state.valid_w, state.valid_h);
+        goto cleanup;
+    }
+    printf("[PASS] placement.oversized_centered\n");
+    success = 1;
+
+cleanup:
+    if (placement.surface)
+        treeland_dde_shell_surface_v2_destroy(placement.surface);
+    xdg_toplevel_client_destroy(&toplevel);
+    if (manager)
+        treeland_dde_shell_manager_v2_destroy(manager);
+    if (connection.display)
+        wl_display_roundtrip(connection.display);
+    client_disconnect(&connection);
+    return success;
+}
+
+static int test_initial_placement_centered(const char *socket_name)
+{
+    struct client_connection connection = {0};
+    struct xdg_toplevel_client first = {0};
+    struct xdg_toplevel_client second = {0};
+    struct placement_client first_client = {0};
+    struct placement_client second_client = {0};
+    struct dde_shell_placement_v2_state first_state = {0};
+    struct dde_shell_placement_v2_state second_state = {0};
+    struct treeland_dde_shell_manager_v2 *manager = NULL;
+    int success = 0;
+
+    if (!client_connect(&connection, socket_name))
+        goto cleanup;
+    manager = client_bind(&connection, "treeland_dde_shell_manager_v2",
+                          &treeland_dde_shell_manager_v2_interface, 2);
+    if (!manager)
+        goto cleanup;
+
+    first_client.manager = manager;
+    if (!xdg_toplevel_client_create_with_surface_setup_and_buffer(
+            &connection, &first, setup_plain_surface, &first_client, 800, 600))
+        goto cleanup;
+    if (wl_display_roundtrip(connection.display) < 0
+        || !invoke_on_server_thread(dde_shell_v2_query_placement, &first_state))
+        goto cleanup;
+
+    second_client.manager = manager;
+    if (!xdg_toplevel_client_create_with_surface_setup_and_buffer(
+            &connection, &second, setup_plain_surface, &second_client, 800, 600))
+        goto cleanup;
+    if (wl_display_roundtrip(connection.display) < 0
+        || !invoke_on_server_thread(dde_shell_v2_query_placement, &second_state))
+        goto cleanup;
+
+    // Same rounding as Output::placeCentered(): moveCenter() on the valid area.
+    const int expected_x = first_state.valid_x + (first_state.valid_w - first_state.placed_w) / 2;
+    const int expected_y = first_state.valid_y + (first_state.valid_h - first_state.placed_h) / 2;
+    const int center_case = first_state.wrapper_found && second_state.wrapper_found
+        && first_state.placed_x == expected_x && first_state.placed_y == expected_y
+        && second_state.placed_x == first_state.placed_x
+        && second_state.placed_y == first_state.placed_y;
+    if (!center_case) {
+        fprintf(stderr,
+                "[FAIL] placement.centered: first=(%d,%d %dx%d) second=(%d,%d %dx%d) "
+                "expected=(%d,%d) valid=(%d,%d %dx%d)\n",
+                first_state.placed_x, first_state.placed_y, first_state.placed_w,
+                first_state.placed_h, second_state.placed_x, second_state.placed_y,
+                second_state.placed_w, second_state.placed_h, expected_x, expected_y,
+                first_state.valid_x, first_state.valid_y, first_state.valid_w,
+                first_state.valid_h);
+        goto cleanup;
+    }
+    printf("[PASS] placement.centered\n");
+    success = 1;
+
+cleanup:
+    if (first_client.surface)
+        treeland_dde_shell_surface_v2_destroy(first_client.surface);
+    if (second_client.surface)
+        treeland_dde_shell_surface_v2_destroy(second_client.surface);
+    xdg_toplevel_client_destroy(&first);
+    xdg_toplevel_client_destroy(&second);
+    if (manager)
+        treeland_dde_shell_manager_v2_destroy(manager);
+    if (connection.display)
+        wl_display_roundtrip(connection.display);
+    client_disconnect(&connection);
+    return success;
+}
+
 int protocol_test_run(const char *socket_name)
 {
-    if (!test_role_sync(socket_name))
+    if (!test_initial_placement_clamped(socket_name)
+        || !test_initial_placement_oversized(socket_name)
+        || !test_initial_placement_centered(socket_name)
+        || !test_initial_placement_oversized_centered(socket_name)
+        || !test_role_sync(socket_name))
         return 1;
     struct test_ctx ctx = {0};
     test_init(&ctx);
