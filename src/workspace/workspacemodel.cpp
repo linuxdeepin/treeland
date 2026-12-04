@@ -110,6 +110,26 @@ SurfaceWrapper *WorkspaceModel::activePenultimateWindow() const
     return *second;
 }
 
+SurfaceWrapper *WorkspaceModel::latestActiveSurfaceOfApp(const QString &appId,
+                                                        SurfaceWrapper *exclude) const
+{
+    // An empty appId means "unknown" (an X11 window without WM_CLASS, or a client
+    // that has not set app_id yet), not one shared app: two such windows are
+    // unrelated, so there is no sibling to place next to.
+    if (appId.isEmpty())
+        return nullptr;
+
+    for (auto *s : m_activedSurfaceHistory) {
+        if (s == exclude)
+            continue;
+        if (s->isMinimized())
+            continue;
+        if (s->appId() == appId)
+            return s;
+    }
+    return nullptr;
+}
+
 SurfaceWrapper *WorkspaceModel::findNextActivedSurface() const
 {
     auto it = m_activedSurfaceHistory.begin();
@@ -148,4 +168,9 @@ bool WorkspaceModel::laterActiveThan(SurfaceWrapper *a, SurfaceWrapper *b)
 Workspace *WorkspaceModel::workspaceManager() const
 {
     return qobject_cast<Workspace *>(parent());
+}
+
+Placement::CascadeSequencer &WorkspaceModel::cascadeSequencer()
+{
+    return m_cascadeSequencer;
 }

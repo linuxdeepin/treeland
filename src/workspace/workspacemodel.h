@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "placement/cascadesequencer.h"
 #include "surface/surfacecontainer.h"
 
 #include <forward_list>
@@ -48,12 +49,25 @@ public:
     Q_INVOKABLE SurfaceWrapper *latestActiveSurface() const;
     Q_INVOKABLE SurfaceWrapper *activePenultimateWindow() const;
     Q_INVOKABLE SurfaceWrapper *findNextActivedSurface() const;
+
+    // Most recently active, currently-visible (non-minimized) window with
+    // the given appId, excluding `exclude`. Returns nullptr when no such
+    // sibling exists -- used to decide whether a new window should cascade
+    // from a sibling of its own app, or simply be centered (no sibling to
+    // offset from, i.e. a standalone launch).
+    SurfaceWrapper *latestActiveSurfaceOfApp(const QString &appId,
+                                             SurfaceWrapper *exclude = nullptr) const;
     void pushActivedSurface(SurfaceWrapper *surface);
     void removeActivedSurface(SurfaceWrapper *surface);
     void clearActivedSurface();
 
     int activeHistoryIndex(SurfaceWrapper *surface) const;
     bool laterActiveThan(SurfaceWrapper *a, SurfaceWrapper *b);
+
+    // The automatic-placement cascade sequence for this workspace. Callers
+    // (Output::placeSmartCascaded) read/advance it via Placement::cascaded();
+    // it resets naturally when this WorkspaceModel is destroyed.
+    Placement::CascadeSequencer &cascadeSequencer();
 
 Q_SIGNALS:
     void nameChanged();
@@ -67,4 +81,5 @@ private:
     bool m_visible = false;
     bool m_opaque = true;
     std::forward_list<SurfaceWrapper *> m_activedSurfaceHistory;
+    Placement::CascadeSequencer m_cascadeSequencer;
 };
