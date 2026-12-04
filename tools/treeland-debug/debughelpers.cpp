@@ -238,6 +238,8 @@ QStringList debugCommandNames()
         QStringLiteral("top"),
         QStringLiteral("events"),
         QStringLiteral("watch"),
+        QStringLiteral("login"),
+        QStringLiteral("unlock"),
         QStringLiteral("no-auth"),
         QStringLiteral("listen"),
         // REPL-only words: `debug` is a one-shot command (it may need polkit),
@@ -389,6 +391,29 @@ ParseResult parseCommand(const QString &command, const QStringList &args)
     if (command == QLatin1String("no-auth")) {
         r.ok = true;
         r.command = DebugCommand::NoAuth;
+        return r;
+    }
+
+    // ---- login credentials must never be accepted as arguments ----
+    if (command == QLatin1String("login")) {
+        const QString usage = QStringLiteral("login: usage: login <user> --password-stdin");
+        if (args.size() != 2 || args[1] != QLatin1String("--password-stdin")
+            || args[0].isEmpty()) {
+            r.error = usage;
+            return r;
+        }
+        r.ok = true;
+        r.command = DebugCommand::Login;
+        r.target = args[0];
+        return r;
+    }
+    if (command == QLatin1String("unlock")) {
+        if (!args.isEmpty()) {
+            r.error = QStringLiteral("unlock: takes no arguments");
+            return r;
+        }
+        r.ok = true;
+        r.command = DebugCommand::Unlock;
         return r;
     }
 
@@ -567,6 +592,92 @@ ParseResult parseCommand(const QString &command, const QStringList &args)
             return r;
         }
         r.error = QStringLiteral("screenshot: unknown target '%1'").arg(sub);
+        return r;
+    }
+
+    // ---- damage diagnostics ----
+    if (command == QLatin1String("damage")) {
+        if (args.isEmpty()) {
+            r.error = QStringLiteral(
+                "damage: usage: damage highlight on|off | record <output> <directory> | stop");
+            return r;
+        }
+        const QString sub = args[0];
+        if (sub == QLatin1String("highlight")) {
+            if (args.size() == 2
+                && (args[1] == QLatin1String("on") || args[1] == QLatin1String("off"))) {
+                r.ok = true;
+                r.command = DebugCommand::DamageHighlight;
+                r.action = args[1];
+                return r;
+            }
+            if (args.size() == 3
+                && (args[1] == QLatin1String("color")
+                    || args[1] == QLatin1String("outline-color"))) {
+                QColor color(args[2]);
+                if (!color.isValid())
+                    color = QColor::fromString(args[2]);
+                if (!color.isValid()) {
+                    r.error = QStringLiteral(
+                        "damage highlight %1: invalid color '%2' (use #aarrggbb or a name)")
+                                    .arg(args[1], args[2]);
+                    return r;
+                }
+                r.ok = true;
+                r.command = args[1] == QLatin1String("color")
+                    ? DebugCommand::DamageHighlightColor
+                    : DebugCommand::DamageHighlightOutlineColor;
+                r.color = color;
+                return r;
+            }
+            if (args.size() == 3 && args[1] == QLatin1String("fade")) {
+                bool ok = false;
+                const int ms = args[2].toInt(&ok);
+                if (!ok || ms <= 0) {
+                    r.error = QStringLiteral(
+                        "damage highlight fade: invalid duration '%1' (positive milliseconds)")
+                                    .arg(args[2]);
+                    return r;
+                }
+                r.ok = true;
+                r.command = DebugCommand::DamageHighlightFadeMs;
+                r.fadeMs = ms;
+                return r;
+            }
+            r.error = QStringLiteral(
+                "damage highlight: usage: damage highlight on|off"
+                " | color <#aarrggbb|name> | outline-color <#aarrggbb|name> | fade <ms>");
+            return r;
+        }
+        if (sub == QLatin1String("tracking")) {
+            if (args.size() != 2
+                || (args[1] != QLatin1String("on") && args[1] != QLatin1String("off"))) {
+                r.error = QStringLiteral("damage tracking: usage: damage tracking on|off");
+                return r;
+            }
+            r.ok = true;
+            r.command = DebugCommand::DamageTracking;
+            r.action = args[1];
+            return r;
+        }
+        if (sub == QLatin1String("record")) {
+            if (args.size() != 3 || args[1].isEmpty() || args[2].isEmpty()) {
+                r.error = QStringLiteral(
+                    "damage record: usage: damage record <output> <directory>");
+                return r;
+            }
+            r.ok = true;
+            r.command = DebugCommand::DamageRecord;
+            r.outputName = args[1];
+            r.filePath = args[2];
+            return r;
+        }
+        if (sub == QLatin1String("stop") && args.size() == 1) {
+            r.ok = true;
+            r.command = DebugCommand::DamageStop;
+            return r;
+        }
+        r.error = QStringLiteral("damage: unknown subcommand '%1'").arg(sub);
         return r;
     }
 

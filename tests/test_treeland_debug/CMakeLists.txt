@@ -6,6 +6,7 @@ set(debug_helpers_dir "${PROJECT_SOURCE_DIR}/tools/treeland-debug")
 add_executable(test_treeland_debug
     main.cpp
     "${debug_helpers_dir}/debughelpers.cpp"
+    "${debug_helpers_dir}/terminationsignals.cpp"
     "${PROJECT_SOURCE_DIR}/src/modules/resource/treelanddebugsocket.cpp"
 )
 

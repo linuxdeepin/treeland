@@ -8,9 +8,13 @@
 #include <QPointer>
 #include <QImage>
 #include <QSGDynamicTexture>
+#include <QMatrix4x4>
+#include <QMargins>
+#include <QString>
 
 QT_BEGIN_NAMESPACE
 class QQuickItem;
+class QQuickWindow;
 class QSGTexture;
 QT_END_NAMESPACE
 
@@ -26,6 +30,9 @@ public:
 
     static WRenderBufferNode *createRhiNode(QQuickItem *item);
     static WRenderBufferNode *createSoftwareNode(QQuickItem *item);
+    // Drop window-parented blit managers while the imported GL context is still
+    // alive. Call after QQuickRenderControl::invalidate() and before deleting it.
+    static void destroyWindowDataManagers(QQuickWindow *window);
 
     QRectF rect() const override;
     RenderingFlags flags() const override;
@@ -45,6 +52,15 @@ public:
     WOutputRenderWindow *renderWindow() const;
     qreal effectiveDevicePixelRatio() const;
 
+    // QML id / objectName chain plus type, for damage logs (passwordField, …).
+    QString debugLabel() const;
+
+    // Blur kernel spread, in item pixels. Copied onto the damage graph
+    // GeometryNode (needsBackdrop) so flush accumulate can dilate.
+    void setDamageExpansion(const QMargins &margins);
+    void setDamageExpansion(int px);
+    QMargins damageExpansion() const { return m_damageExpansion; }
+
 protected:
     WRenderBufferNode(QQuickItem *item, QSGTexture *texture);
 
@@ -52,6 +68,8 @@ protected:
     QPointer<QQuickItem> m_content;
     QSizeF m_size;
     QRectF m_rect;
+    QMatrix4x4 m_sceneMatrix;
+    QMargins m_damageExpansion;
     QScopedPointer<QSGTexture> m_texture;
     TextureChangedNotifer m_renderCallback = nullptr;
     void *m_callbackData = nullptr;

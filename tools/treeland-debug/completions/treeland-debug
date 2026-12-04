@@ -13,7 +13,7 @@
 # offered for a command line that rejects them (the REPL completes those itself).
 _treeland_debug_commands='tree cursor windows window clients idle shortcuts scene
     activate close minimize maximize fullscreen move resize workspace move-cursor
-    event screenshot top events watch no-auth listen debug help shell'
+    event screenshot top events watch login unlock no-auth listen debug help shell'
 
 # The fixed first argument of the commands that have one; every other command
 # takes a window id, a coordinate or a path, which the shell already completes.
