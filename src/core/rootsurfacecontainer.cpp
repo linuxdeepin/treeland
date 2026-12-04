@@ -8,6 +8,7 @@
 #include "output/output.h"
 #include "output/outputmanager.h"
 #include "core/waylandserver.h"
+#include "placement/placement.h"
 #include "seat/seatmanager.h"
 #include "surface/surfacewrapper.h"
 #include "treelandconfig.hpp"
@@ -620,50 +621,6 @@ void RootSurfaceContainer::updateSurfaceOutputs(SurfaceWrapper *surface,
         ws->updateSurfaceOwnsOutput(surface);
 }
 
-static qreal pointToRectMinDistance(const QPointF &pos, const QRectF &rect)
-{
-    if (rect.contains(pos))
-        return 0;
-    return std::min({ std::abs(rect.x() - pos.x()),
-                      std::abs(rect.y() - pos.y()),
-                      std::abs(rect.right() - pos.x()),
-                      std::abs(rect.bottom() - pos.y()) });
-}
-
-static QRectF adjustRectToMakePointVisible(const QRectF &inputRect,
-                                           const QPointF &absolutePoint,
-                                           const QList<QRectF> &visibleAreas)
-{
-    Q_ASSERT(inputRect.contains(absolutePoint));
-    QRectF adjustedRect = inputRect;
-
-    QRectF targetRect;
-    qreal distanceToTargetRect = std::numeric_limits<qreal>::max();
-    for (const QRectF &area : visibleAreas) {
-        Q_ASSERT(!area.isEmpty());
-        if (area.contains(absolutePoint))
-            return adjustedRect;
-        const auto distance = pointToRectMinDistance(absolutePoint, area);
-        if (distance < distanceToTargetRect) {
-            distanceToTargetRect = distance;
-            targetRect = area;
-        }
-    }
-    Q_ASSERT(!targetRect.isEmpty());
-
-    if (absolutePoint.x() < targetRect.x())
-        adjustedRect.moveLeft(adjustedRect.x() + targetRect.x() - absolutePoint.x());
-    else if (absolutePoint.x() > targetRect.right())
-        adjustedRect.moveRight(adjustedRect.right() + targetRect.right() - absolutePoint.x());
-
-    if (absolutePoint.y() < targetRect.y())
-        adjustedRect.moveTop(adjustedRect.y() + targetRect.y() - absolutePoint.y());
-    else if (absolutePoint.y() > targetRect.bottom())
-        adjustedRect.moveBottom(adjustedRect.bottom() + targetRect.bottom() - absolutePoint.y());
-
-    return adjustedRect;
-}
-
 void RootSurfaceContainer::ensureSurfaceNormalPositionValid(SurfaceWrapper *surface)
 {
     if (surface->type() == SurfaceWrapper::Type::Layer)
@@ -678,35 +635,13 @@ void RootSurfaceContainer::ensureSurfaceNormalPositionValid(SurfaceWrapper *surf
         return;
 
     QList<QRectF> outputRects;
-    qreal minScreenX = std::numeric_limits<qreal>::max();
     outputRects.reserve(outputs().size());
-    for (auto o : std::as_const(outputs())) {
+    for (auto o : std::as_const(outputs()))
         outputRects << o->validGeometry();
-        minScreenX = qMin(minScreenX, o->validGeometry().left());
-    }
 
-    // Ensure window is not outside the screen
-    QPointF mustVisiblePosOfSurface(qMin(normalGeo.right(), normalGeo.x() + 20),
-                                    qMin(normalGeo.bottom(), normalGeo.y() + 20));
-
-    if (normalGeo.x() < minScreenX) {
-        mustVisiblePosOfSurface.setX(qMax(normalGeo.left(), normalGeo.right() - 20));
-    }
-
-    normalGeo = adjustRectToMakePointVisible(normalGeo, mustVisiblePosOfSurface, outputRects);
-
-    // Ensure titlebar is not above the screen
-    const auto titlebarGeometry = surface->titlebarGeometry().translated(normalGeo.topLeft());
-    if (titlebarGeometry.isValid()) {
-        for (auto r : std::as_const(outputRects)) {
-            if ((r & titlebarGeometry).isEmpty())
-                continue;
-            if (titlebarGeometry.top() < r.top()) {
-                normalGeo.moveTop(normalGeo.top() + r.top() - titlebarGeometry.top());
-                break; // Only need to adjust once based on the intersected output
-            }
-        }
-    }
+    normalGeo = Placement::recoverVisibility(normalGeo,
+                                             surface->titlebarGeometry(),
+                                             outputRects);
 
     surface->moveNormalGeometryInOutput(normalGeo.topLeft());
 }
@@ -727,29 +662,58 @@ void RootSurfaceContainer::moveSurfacesToOutput(const QList<SurfaceWrapper *> &s
             if (!surface)
                 continue;
 
-            const QSizeF size = surface->size();
+            // Per surface: the arrange that follows the ownership change asks the
+            // same question, so the area recorded by moveToArea() below and the one
+            // that arrange compares against cannot differ (and migrate twice).
+            const QRectF targetValidGeometry = targetOutput->validGeometryForSurface(surface);
+
+            QSizeF size = surface->size();
             QPointF newPos;
 
             if (surface->ownsOutput() == targetOutput) {
                 newPos = surface->position();
             } else {
-                const QRectF sourceGeometry =
-                    sourceOutput ? sourceOutput->geometry() : surface->ownsOutput()->geometry();
+                Output *source = sourceOutput ? sourceOutput : surface->ownsOutput();
+                if (!source)
+                    continue;
+                const QRectF sourceGeometry = source->geometry();
                 const QPointF relativePos = surface->position() - sourceGeometry.center();
                 newPos = targetGeometry.center() + relativePos;
+                // The positioning below only handles the visible geometry. While
+                // a window is maximized/fullscreen/tiled its normalGeometry() is
+                // hidden state that no later pass recovers, so unmaximizing
+                // after a hotplug used to land it at the removed output's
+                // coordinates. Migrate the restore rect from the old work area
+                // to the new one (kwin's Window::moveToArea), which also shrinks
+                // a window that no longer fits.
+                //
+                // This runs before setOwnsOutput(): moveToArea() records the new
+                // area along with the rect, so the arrange that follows the
+                // ownership change finds nothing left to migrate, and the size it
+                // returns is the one the client is going to have once it follows
+                // the configure. That size is what the clamp below needs --
+                // resize() only asks for it, so surface->size() still reports the
+                // old, oversized one and would pin the window to a corner.
+                const auto migrated = surface->moveToArea(targetValidGeometry);
+                // A Normal window's restore rect is its live geometry and
+                // moveToArea() already placed it at the rect it returns, so that
+                // rect is where the window has to stay. Taking the center-relative
+                // delta above as well would position it a second time and throw the
+                // migration away, leaving only its size behind.
+                if (migrated && surface->isNormal()) {
+                    size = migrated->size();
+                    newPos = migrated->topLeft();
+                }
+
                 surface->setOwnsOutput(targetOutput);
             }
-            if (newPos.x() + size.width() > targetGeometry.right())
-                newPos.setX(targetGeometry.right() - size.width());
-            if (newPos.x() < targetGeometry.left())
-                newPos.setX(targetGeometry.left());
-
-            if (newPos.y() + size.height() > targetGeometry.bottom())
-                newPos.setY(targetGeometry.bottom() - size.height());
-            if (newPos.y() < targetGeometry.top())
-                newPos.setY(targetGeometry.top());
-
-            surface->setPosition(newPos);
+            // Pull the whole rect back into the target output's work area.
+            // recoverVisibility() would only keep a 20px point and the titlebar on
+            // screen, leaving the right/bottom edges off it (and allowing a panel to
+            // cover it). The center-relative position above is what a window that
+            // could not be migrated keeps; for a migrated Normal window this is a
+            // no-op, so it costs no second configure.
+            surface->setPosition(Placement::boundedTopLeft(newPos, size, targetValidGeometry));
         }
     }
 }
