@@ -80,6 +80,16 @@ public:
     QSGTextureProvider *textureProvider() const override;
     WSGTextureProvider *wTextureProvider() const;
 
+    // True when the sources have changed since they were last rendered together.
+    bool isSceneDirty() const;
+
+    bool beginRender(wlr_buffer *renderTarget,
+                     qreal devicePixelRatio,
+                     RenderFlags flags = { },
+                     WGlobal::ColorLoadPolicy mode = WGlobal::ColorLoadPolicy::DontCare);
+    void render(int sourceIndex, const QMatrix4x4 &renderMatrix,
+                const QRectF &sourceRect = {}, const QRectF &targetRect = {});
+    void endRender();
     static QTransform inputMapToOutput(const QRectF &sourceRect, const QRectF &targetRect,
                                        const QSize &pixelSize, const qreal devicePixelRatio);
 
@@ -94,9 +104,6 @@ protected:
     wlr_buffer *beginRender(const QSize &pixelSize, qreal devicePixelRatio,
                             uint32_t format, RenderFlags flags = {},
                             WGlobal::ColorLoadPolicy mode = WGlobal::ColorLoadPolicy::DontCare);
-    void render(int sourceIndex, const QMatrix4x4 &renderMatrix,
-                const QRectF &sourceRect = {}, const QRectF &targetRect = {});
-    void endRender();
     void componentComplete() override;
 
 private:
@@ -108,10 +115,15 @@ private:
         return m_cacheBuffer || !m_cacheBufferLocker.isEmpty();
     }
 
+    // Takes ownership of one reference to buffer.
+    bool beginRenderImpl(wlr_buffer *buffer, const QSize &pixelSize, qreal devicePixelRatio,
+                         RenderFlags flags, WGlobal::ColorLoadPolicy mode);
+
     void updateTextureProvider();
     QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *data) override;
 
     Q_SLOT void invalidateSceneGraph();
+    Q_SLOT void markSceneDirty();
     void releaseResources() override;
     void cleanTextureProvider();
 
@@ -148,12 +160,14 @@ private:
     struct Data {
         QQuickItem *source = nullptr; // Don't using QPointer, See isRootItem
         QSGRenderer *renderer = nullptr;
+        bool rendered = false;
     };
 
     QList<Data> m_sourceList;
     WDamageRing m_damageRing;
     mutable std::unique_ptr<WSGTextureProvider> m_textureProvider;
     QColor m_clearColor = Qt::transparent;
+    bool m_sceneDirty = true;
     QList<QObject*> m_cacheBufferLocker;
 
     uint m_cacheBuffer:1;

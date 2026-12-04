@@ -34,6 +34,8 @@
 #include <drm_fourcc.h>
 #include <xf86drm.h>
 
+#include <algorithm>
+
 using QSGAbsSoftRenderer_NodesMap = QHash<QSGNode*, QSGSoftwareRenderableNode*>;
 W_DECLARE_PRIVATE_MEMBER(QSGAbsSoftRenderer_m_nodes_tag, QSGAbstractSoftwareRenderer, m_nodes, QSGAbsSoftRenderer_NodesMap);
 W_DECLARE_PRIVATE_MEMBER(QSGAbsSoftRenderer_m_background_tag, QSGAbstractSoftwareRenderer, m_background, QSGSimpleRectNode*);
@@ -116,7 +118,7 @@ void WBufferRenderer::setOutput(WOutput *output)
     if (m_output == output)
         return;
     m_output = output;
-    Q_EMIT sceneGraphChanged();
+    markSceneDirty();
 }
 
 int WBufferRenderer::sourceCount() const
@@ -165,12 +167,24 @@ void WBufferRenderer::setSourceList(QList<QQuickItem*> sources, bool hideSource)
             // destroySource accesses m_sourceList[index], so must be called before removeAt
             destroySource(index);
             m_sourceList.removeAt(index);
+            markSceneDirty();
         });
 
         auto d = QQuickItemPrivate::get(s);
         d->refFromEffectItem(m_hideSource);
     }
 
+    markSceneDirty();
+}
+
+bool WBufferRenderer::isSceneDirty() const
+{
+    return m_sceneDirty;
+}
+
+void WBufferRenderer::markSceneDirty()
+{
+    m_sceneDirty = true;
     Q_EMIT sceneGraphChanged();
 }
 
@@ -329,6 +343,20 @@ QTransform WBufferRenderer::inputMapToOutput(const QRectF &sourceRect, const QRe
     return t;
 }
 
+bool WBufferRenderer::beginRender(wlr_buffer *renderTarget, qreal devicePixelRatio,
+                                  RenderFlags flags, WGlobal::ColorLoadPolicy mode)
+{
+    Q_ASSERT(!state.buffer);
+    Q_ASSERT(renderTarget);
+    Q_ASSERT(m_output);
+
+    Q_EMIT beforeRendering();
+
+    return beginRenderImpl(wlr_buffer_lock(renderTarget),
+                           QSize(renderTarget->width, renderTarget->height),
+                           devicePixelRatio, flags, mode);
+}
+
 wlr_buffer *WBufferRenderer::beginRender(const QSize &pixelSize, qreal devicePixelRatio,
                                         uint32_t format, RenderFlags flags,
                                         WGlobal::ColorLoadPolicy mode)
@@ -381,6 +409,15 @@ wlr_buffer *WBufferRenderer::beginRender(const QSize &pixelSize, qreal devicePix
     if (!buffer)
         return nullptr;
 
+    if (!beginRenderImpl(buffer, pixelSize, devicePixelRatio, flags, mode))
+        return nullptr;
+
+    return buffer;
+}
+
+bool WBufferRenderer::beginRenderImpl(wlr_buffer *buffer, const QSize &pixelSize, qreal devicePixelRatio,
+                                      RenderFlags flags, WGlobal::ColorLoadPolicy mode)
+{
     if (!m_renderHelper)
         m_renderHelper = new WRenderHelper(m_output->renderer());
     m_renderHelper->setSize(pixelSize);
@@ -390,7 +427,7 @@ wlr_buffer *WBufferRenderer::beginRender(const QSize &pixelSize, qreal devicePix
     auto rt = m_renderHelper->acquireRenderTarget(wd->renderControl, buffer, mode);
     if (rt.isNull()) {
         wlr_buffer_unlock(buffer);
-        return nullptr;
+        return false;
     }
 
     // For software renderer, update the dirty parts relative to the last paint device.
@@ -436,8 +473,10 @@ wlr_buffer *WBufferRenderer::beginRender(const QSize &pixelSize, qreal devicePix
     state.buffer.reset(buffer);
     state.renderTarget = rt;
     state.sgRenderTarget = sgRT;
+    for (Data &source : m_sourceList)
+        source.rendered = false;
 
-    return buffer;
+    return true;
 }
 
 inline static QRect scaleToRect(const QRectF &s, qreal scale) {
@@ -450,7 +489,8 @@ void WBufferRenderer::render(int sourceIndex, const QMatrix4x4 &renderMatrix,
 {
     Q_ASSERT(state.buffer);
 
-    const auto &source = m_sourceList.at(sourceIndex);
+    auto &source = m_sourceList[sourceIndex];
+    source.rendered = true;
     QSGRenderer *renderer = ensureRenderer(sourceIndex, state.context);
     auto wd = QQuickWindowPrivate::get(window());
 
@@ -646,6 +686,10 @@ void WBufferRenderer::render(int sourceIndex, const QMatrix4x4 &renderMatrix,
 void WBufferRenderer::endRender()
 {
     Q_ASSERT(state.buffer.get());
+    if (m_sceneDirty && !m_sourceList.isEmpty()
+        && std::ranges::all_of(std::as_const(m_sourceList), &Data::rendered)) {
+        m_sceneDirty = false;
+    }
     {
         WBufferUnlockPtr buffer;
         buffer.swap(state.buffer);
@@ -807,7 +851,7 @@ QSGRenderer *WBufferRenderer::ensureRenderer(int sourceIndex, QSGRenderContext *
     d.renderer = rc->createRenderer(renderMode);
     d.renderer->setRootNode(rootNode);
     QObject::connect(d.renderer, &QSGRenderer::sceneGraphChanged,
-                     this, &WBufferRenderer::sceneGraphChanged);
+                     this, &WBufferRenderer::markSceneDirty);
 
     d.renderer->setClearColor(m_clearColor);
 
