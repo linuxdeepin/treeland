@@ -157,9 +157,11 @@ void dumpSceneTree(QQuickItem *item, int depth, QString &out)
                 .arg(QString::number(item->y(), 'f', 1))
                 .arg(QString::number(item->width(), 'f', 1))
                 .arg(QString::number(item->height(), 'f', 1));
-    if (!item->isVisible())
-        line += QStringLiteral(" hidden");
-    line += QStringLiteral(" z=%1 op=%2")
+    // Visibility is printed on every line: a bare "hidden" marker made an
+    // invisible item and a visible one look the same, and a hidden ancestor
+    // hides its whole subtree, so the flag has to be readable per item.
+    line += QStringLiteral(" vis=%1 z=%2 op=%3")
+                .arg(item->isVisible() ? 1 : 0)
                 .arg(QString::number(item->z(), 'f', 1))
                 .arg(QString::number(item->opacity(), 'f', 2));
     out += line + '\n';

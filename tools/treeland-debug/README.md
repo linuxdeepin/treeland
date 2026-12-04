@@ -415,15 +415,16 @@ treeland-debug top — 2026-11-18T14:32:07  (clients: 2  windows: 3)
 
 `scene [id]` -- the QtQuick item tree behind a window (or the whole render
 scene), pre-formatted by the compositor: `ClassName "objectName" [x,y WxH]
-z=<z> op=<opacity>`, with `hidden` on invisible items:
+vis=<0|1> z=<z> op=<opacity>`, where `vis=0` marks an item that is not
+visible (its own or an ancestor's `visible` is false):
 
 ```console
 $ treeland-debug scene 93824992268800
-TreelandWindow [0.0,0.0 800.0x600.0] z=0.0 op=1.00
-  QQuickRectangle [0.0,0.0 800.0x40.0] z=1.0 op=1.00
-    QQuickText "titleLabel" [12.0,8.0 120.0x24.0] z=0.0 op=1.00
-  QQuickItem "surfaceContent" [0.0,40.0 800.0x560.0] z=0.0 op=1.00
-  QQuickPopupItem "popup" [200.0,300.0 240.0x120.0] hidden z=3.0 op=0.00
+TreelandWindow [0.0,0.0 800.0x600.0] vis=1 z=0.0 op=1.00
+  QQuickRectangle [0.0,0.0 800.0x40.0] vis=1 z=1.0 op=1.00
+    QQuickText "titleLabel" [12.0,8.0 120.0x24.0] vis=1 z=0.0 op=1.00
+  QQuickItem "surfaceContent" [0.0,40.0 800.0x560.0] vis=1 z=0.0 op=1.00
+  QQuickPopupItem "popup" [200.0,300.0 240.0x120.0] vis=0 z=3.0 op=0.00
 ```
 
 `events` -- a live stream, one line per event: time, event type (the same names
