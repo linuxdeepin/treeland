@@ -11,6 +11,7 @@
 #include "core/rootsurfacecontainer.h"
 #include "dconfig/dconfigmanager.h"
 #include "outputconfig.hpp"
+#include "placement/placement.h"
 #include "core/waylandserver.h"
 #include "surface/surfacewrapper.h"
 #include "treelandconfig.hpp"
@@ -38,8 +39,6 @@
 #include <cmath>
 #include <optional>
 
-#define SAME_APP_OFFSET_FACTOR 1.0
-#define DIFF_APP_OFFSET_FACTOR 2.0
 #define POPUP_EDGE_MARGIN 10
 
 QString Output::getOutputId(wlr_output *output)
@@ -257,10 +256,14 @@ std::pair<WOutputViewport *, QQuickItem *> Output::getOutputItemProperty()
     return std::make_pair(viewportCopy, textureProxy);
 }
 
-void Output::moveSurfaceWithTitlebarClamp(SurfaceWrapper *surface, const QPointF &pos)
+void Output::moveSurfaceWithTitlebarClamp(SurfaceWrapper *surface,
+                                          const QPointF &pos,
+                                          const QSizeF &windowSize)
 {
     const auto validGeo = validGeometryForSurface(surface);
-    QRectF candidateGeo(pos, surface->normalGeometry().size());
+    const QSizeF effectiveSize =
+        windowSize.isEmpty() ? surface->normalGeometry().size() : windowSize;
+    QRectF candidateGeo(pos, effectiveSize);
 
     QRectF titlebarGeometry = surface->titlebarGeometry();
     if (!titlebarGeometry.isValid()) {
@@ -297,134 +300,99 @@ void Output::moveSurfaceWithTitlebarClamp(SurfaceWrapper *surface, const QPointF
 void Output::placeUnderCursor(SurfaceWrapper *surface)
 {
     QSizeF cursorSize;
-    QRectF normalGeo = surface->normalGeometry();
     WCursor *wCursor = WaylandServer::instance()->seat()->cursor();
     if (!surface->ownsOutput()->outputItem()->cursorItems().isEmpty())
         cursorSize = surface->ownsOutput()->outputItem()->cursorItems()[0]->size();
 
-    // Surface center sits at the cursor center plus the x offset, the surface
-    // top at the cursor bottom plus the y offset.
     const QPoint offset = surface->autoPlaceCursorOffset().value_or(QPoint());
-    normalGeo.moveLeft(wCursor->position().x() + cursorSize.width() / 2
-                       + offset.x() - surface->width() / 2);
-    normalGeo.moveTop(wCursor->position().y() + cursorSize.height() + offset.y());
-    moveSurfaceWithTitlebarClamp(surface, normalGeo.topLeft());
+    const auto validGeo = validGeometryForSurface(surface);
+    const QSizeF placementSize = surface->placementSize();
+    const QPointF pos =
+        Placement::underCursor(wCursor->position(), cursorSize, offset, placementSize, validGeo);
+    moveSurfaceWithTitlebarClamp(surface, pos, placementSize);
 }
 
 void Output::placeClientRequstPos(SurfaceWrapper *surface, QPoint clientRequstPos)
 {
-    QRectF normalGeo = surface->normalGeometry();
-    normalGeo.moveLeft(clientRequstPos.x());
-    normalGeo.moveTop(clientRequstPos.y());
-    moveSurfaceWithTitlebarClamp(surface, normalGeo.topLeft());
+    const auto validGeo = validGeometryForSurface(surface);
+
+    // A client-requested geometry (typically XWayland) was otherwise taken
+    // as-is: clamp an oversized dimension to the output first, same as the
+    // automatic-placement path, so an initial window can't request a size
+    // bigger than the screen and keep it.
+    //
+    // resize() is a configure *request* for Wayland surfaces (it lands on the
+    // client's next commit) but a synchronous wlr_xwayland_surface_configure()
+    // for X11, so an X11 client already sees the clamped size here, while a
+    // Wayland client only does once it commits again. The placement below uses
+    // the clamped size anyway: the position has to match the size the window is
+    // going to get, and the arrange only clamps positions, never sizes.
+    QSizeF windowSize = surface->placementSize();
+    if (const QSizeF clampedSize = windowSize.boundedTo(validGeo.size());
+        clampedSize != windowSize) {
+        surface->resize(clampedSize);
+        windowSize = clampedSize;
+    }
+
+    // The client's requested position can still put a correctly-sized window
+    // partially off-screen; boundedTopLeft pulls the whole rect back in, rather
+    // than only keeping the titlebar reachable.
+    const QPointF constrainedTopLeft =
+        Placement::boundedTopLeft(QPointF(clientRequstPos), windowSize, validGeo);
+    moveSurfaceWithTitlebarClamp(surface, constrainedTopLeft, windowSize);
 }
 
-void Output::placeCentered(SurfaceWrapper *surface)
+void Output::placeCentered(SurfaceWrapper *surface, const QSizeF &windowSize)
 {
     const auto validGeo = validGeometryForSurface(surface);
-    QRectF normalGeo = surface->normalGeometry();
-    normalGeo.moveCenter(validGeo.center());
-    normalGeo.moveTop(qMax(normalGeo.top(), validGeo.top()));
-    normalGeo.moveLeft(qMax(normalGeo.left(), validGeo.left()));
-    moveSurfaceWithTitlebarClamp(surface, normalGeo.topLeft());
+    const QPointF pos = Placement::centered(validGeo, windowSize);
+    moveSurfaceWithTitlebarClamp(surface, pos, windowSize);
 }
 
-void Output::placeSmartCascaded(SurfaceWrapper *surface)
+void Output::placeSmartCascaded(SurfaceWrapper *surface, const QSizeF &windowSize)
 {
     auto *workspace = surface->desktop() ? surface->desktop()->workspace()
                                          : WaylandServer::instance()->workspace();
     auto wpModel = workspace->modelFromId(surface->workspaceId());
     Q_ASSERT(wpModel);
-    /*
-     The execution of Output::placeSmartCascaded and the surface obtaining focus occur almost
-     simultaneously after the window is mapped for the first time; the order is not currently
-     guaranteed.
-    */
-    auto latestActiveSurface = wpModel->latestActiveSurface();
-    if (latestActiveSurface == surface)
-        latestActiveSurface = wpModel->activePenultimateWindow();
 
-    if (!latestActiveSurface) {
-        placeCentered(surface);
+    const auto validGeo = validGeometryForSurface(surface);
+
+    // Only cascade when another currently-visible window of the *same app*
+    // exists. Previously this anchored on wpModel->latestActiveSurface(),
+    // which could be any app anywhere in the workspace's activation
+    // history -- a standalone launch (first window of its app, or every
+    // sibling of it minimized) would then cascade off an unrelated
+    // window's position. With no same-app sibling to offset from, center
+    // instead.
+    auto anchor = wpModel->latestActiveSurfaceOfApp(surface->appId(), surface);
+    if (!anchor) {
+        placeCentered(surface, windowSize);
         return;
     }
 
-    const auto validGeo = validGeometryForSurface(surface);
-    QRectF normalGeo = surface->normalGeometry();
-    QRectF latestActiveSurfaceGeo = latestActiveSurface->normalGeometry();
-
-    qreal factor =
-        (latestActiveSurface->appId() != surface->appId())
-        ? DIFF_APP_OFFSET_FACTOR
-        : SAME_APP_OFFSET_FACTOR;
-    const QRectF titleBarGeometry = latestActiveSurface->titlebarGeometry();
-    qreal offset = (titleBarGeometry.isNull() ? WaylandServer::instance()->config()->windowTitlebarHeight()
-                                              : titleBarGeometry.height())
-        * factor;
-
-    QPointF newPos;
-    if (m_nextPlaceDirection == PlaceDirection::BottomRight) {
-        newPos = calculateBottomRightPosition(latestActiveSurfaceGeo,
-                                              normalGeo,
-                                              validGeo,
-                                              QSizeF(offset, offset));
-    } else {
-        newPos = calculateTopLeftPosition(latestActiveSurfaceGeo,
-                                          normalGeo,
-                                          validGeo,
-                                          QSizeF(offset, offset));
+    // The activation history is workspace-wide, so the sibling can live on
+    // another output. Cascading from a geometry that does not overlap this
+    // output's area only produces a slot hugging this area's edge (the
+    // vertical advance would also come from the other screen), so treat that
+    // like a standalone launch as well.
+    const QRectF anchorGeo = anchor->normalGeometry();
+    if (!validGeo.intersects(anchorGeo)) {
+        placeCentered(surface, windowSize);
+        return;
     }
 
-    newPos = constrainToValidArea(newPos, normalGeo.size(), validGeo);
-    moveSurfaceWithTitlebarClamp(surface, newPos);
-}
+    const QRectF titleBarGeometry = anchor->titlebarGeometry();
+    const qreal offset = titleBarGeometry.isNull()
+        ? WaylandServer::instance()->config()->windowTitlebarHeight()
+        : titleBarGeometry.height();
 
-QPointF Output::calculateBottomRightPosition(const QRectF &activeGeo,
-                                             const QRectF &normalGeo,
-                                             const QRectF &validGeo,
-                                             const QSizeF &offset)
-{
-    QPointF bottomRight(activeGeo.left() + offset.width(), activeGeo.top() + offset.height());
-
-    if (bottomRight.x() + normalGeo.width() <= validGeo.right()
-        && bottomRight.y() + normalGeo.height() <= validGeo.bottom()) {
-        return bottomRight;
-    }
-
-    m_nextPlaceDirection = PlaceDirection::TopLeft;
-    return QPointF(qMax(validGeo.left(), activeGeo.right() - normalGeo.width() - offset.width()),
-                   qMax(validGeo.top(), activeGeo.bottom() - normalGeo.height() - offset.height()));
-}
-
-QPointF Output::calculateTopLeftPosition(const QRectF &activeGeo,
-                                         const QRectF &normalGeo,
-                                         const QRectF &validGeo,
-                                         const QSizeF &offset)
-{
-    QPointF topLeft(activeGeo.right() - normalGeo.width() - offset.width(),
-                    activeGeo.bottom() - normalGeo.height() - offset.height());
-
-    if (topLeft.x() >= validGeo.left() && topLeft.y() >= validGeo.top()) {
-        return topLeft;
-    }
-
-    m_nextPlaceDirection = PlaceDirection::BottomRight;
-    return QPointF(qMin(validGeo.right() - normalGeo.width(), activeGeo.left() + offset.width()),
-                   qMin(validGeo.bottom() - normalGeo.height(), activeGeo.top() + offset.height()));
-}
-
-QPointF Output::constrainToValidArea(const QPointF &pos,
-                                     const QSizeF &windowSize,
-                                     const QRectF &validGeo)
-{
-    QPointF newPos = pos;
-
-    newPos.setX(qMax(newPos.x(), validGeo.left()));
-    newPos.setX(qMin(newPos.x(), validGeo.right() - windowSize.width()));
-    newPos.setY(qMax(newPos.y(), validGeo.top()));
-    newPos.setY(qMin(newPos.y(), validGeo.bottom() - windowSize.height()));
-
-    return newPos;
+    const QPointF newPos = Placement::cascaded(wpModel->cascadeSequencer(),
+                                               validGeo,
+                                               windowSize,
+                                               anchorGeo,
+                                               offset);
+    moveSurfaceWithTitlebarClamp(surface, newPos, windowSize);
 }
 
 double Output::calcPreferredScale(double widthPx, double heightPx, double widthMm, double heightMm)
@@ -473,13 +441,38 @@ void Output::applyGeometry(const QSize &modePixels, WOutput::Transform transform
     QSize logical = modePixels;
     if (int(transform) % 2 != 0)
         logical.transpose();
+
+    const QSizeF itemSize(logical.width() / scale, logical.height() / scale);
+    const QSizeF previousItemSize = m_item ? m_item->size() : QSizeF();
     if (m_item) {
-        m_item->setWidth(logical.width() / scale);
-        m_item->setHeight(logical.height() / scale);
+        m_item->setWidth(itemSize.width());
+        m_item->setHeight(itemSize.height());
     }
     if (m_outputViewport) {
         m_outputViewport->setWidth(modePixels.width() / scale);
         m_outputViewport->setHeight(modePixels.height() / scale);
+    }
+
+    // Record what is applied now. Whether that also moved the work area the
+    // restore rects are expressed in is decided by the next arrange, which
+    // compares this mapping with the one it last arranged for (see
+    // Placement::shouldMigrateRestoreRects()): a mode or transform change rescales
+    // the rects with the area, a scale-only change keeps the logical layout (window
+    // sizes stay, as in kwin), and an output moved in the layout keeps both.
+    const bool mappingChanged = modePixels != m_lastAppliedModePixels
+        || transform != m_lastAppliedTransform;
+    m_lastAppliedModePixels = modePixels;
+    m_lastAppliedTransform = transform;
+
+    // The item resize is the only thing that queues that arrange, so when the
+    // mapping changed without resizing the item (e.g. a 180 degree flip, or another
+    // mode with the same logical size) there is nothing to migrate and nothing will
+    // ever pick the change up: record it as arranged right away. A repeated call
+    // with an unchanged mapping must not do this -- it would cancel the migration of
+    // a change whose arrange has not run yet.
+    if (mappingChanged && (!m_item || m_item->size() == previousItemSize)) {
+        m_arrangedModePixels = modePixels;
+        m_arrangedTransform = transform;
     }
 }
 
@@ -712,7 +705,6 @@ void Output::addSurface(SurfaceWrapper *surface)
 void Output::removeSurface(SurfaceWrapper *surface)
 {
     clearPopupCache(surface);
-    m_initialWindowPositionRatio.remove(surface);
     m_initialPlacementDone.remove(surface);
     Q_ASSERT(hasSurface(surface));
     SurfaceListModel::removeSurface(surface);
@@ -775,7 +767,12 @@ void Output::arrangeLayerSurfaces()
     auto *active = server->desktop();
     m_exclusiveZone = active ? active->outputs()->outputState(this)->exclusiveZone()
                             : compositorExclusiveZone();
-    arrangeNonLayerSurfaces(ArrangeReason::ExclusiveZoneChanged);
+    // The exclusive-zone pass runs before the migration pass of the same arrange
+    // (arrangeAllSurfaces()), and a window moved here would have to be mapped out
+    // of the old work area first, so this pass only observes while the work area
+    // change is still pending; the helper answers the same for both passes.
+    arrangeNonLayerSurfaces(ArrangeReason::ExclusiveZoneChanged,
+                            outputGeometryChangedSinceLastArrange());
     if (previous != m_exclusiveZone)
         Q_EMIT exclusiveZoneChanged();
 }
@@ -798,7 +795,11 @@ void Output::layoutSurface(SurfaceWrapper *surface, ArrangeReason reason)
         // rect is only set there (an empty geometry is never a placement).
         reason = ArrangeReason::SurfaceGeometryChanged;
     }
-    arrangeNonLayerSurface(surface, reason);
+    // A pending work-area change has to be observed, not acted on: recording the
+    // current area here would hide the old area the arrange that queued this change
+    // still has to migrate the restore rect from (a client may commit new geometry
+    // in the window between the output resize and that arrange).
+    arrangeNonLayerSurface(surface, reason, outputGeometryChangedSinceLastArrange());
 }
 
 void Output::handleSurfaceSizeChanged()
@@ -813,7 +814,9 @@ void Output::handleSurfaceContainerReady()
         layoutSurface(surface, ArrangeReason::InitialPlacement);
 }
 
-void Output::arrangeNonLayerSurface(SurfaceWrapper *surface, ArrangeReason reason)
+void Output::arrangeNonLayerSurface(SurfaceWrapper *surface,
+                                    ArrangeReason reason,
+                                    bool outputGeometryChanged)
 {
     Q_ASSERT(surface->type() != SurfaceWrapper::Type::Layer);
     if (surface->isIMCandidatePanel())
@@ -831,7 +834,85 @@ void Output::arrangeNonLayerSurface(SurfaceWrapper *surface, ArrangeReason reaso
     const auto validGeo = validGeometryForSurface(surface);
     surface->setMaximizedGeometry(validGeo);
 
+    // A mode or transform change maps the content into a different work area, so
+    // the restore rect has to move together with the area it was laid out in; a
+    // scale-only change (which keeps the logical layout, as in kwin), a panel
+    // change and a desktop switch only re-clamp it. A geometry change runs this
+    // function several times (arrangeLayerSurfaces() arranges the exclusive-zone
+    // pass first, and a client may commit in between), so only the pass that owns
+    // the change migrates; the other passes call moveToArea() as well and get
+    // std::nullopt back, because it compares the area recorded with the rect.
+    // Maximized/fullscreen/tiled windows only get their hidden restore rect
+    // migrated here; their visible geometry was just recomputed from validGeo by
+    // setMaximizedGeometry() above.
+    const bool migratingPass = reason == ArrangeReason::OutputGeometryChanged;
+    // The area the restore rect was arranged for, captured before this pass records
+    // the current one. It is also the only signal for "the work area really moved
+    // for this surface": outputGeometryChanged covers the output item rect, but a
+    // scale change keeps the mode and transform (so it is false) while the work
+    // area shrinks, and a debug-bar/desktop change can run an arrange with an
+    // unchanged area.
+    const QRectF previousArea = surface->normalGeometryArea();
+    std::optional<QRectF> migratedRect = std::nullopt;
+    if (outputGeometryChanged && migratingPass) {
+        migratedRect = surface->moveToArea(validGeo);
+        if (migratedRect) {
+            qCDebug(lcTlOutput) << "Migrated restore rect of" << surface->appId() << "into"
+                                << validGeo << ":" << *migratedRect;
+        }
+    }
+
     QRectF normalGeo = surface->normalGeometry();
+
+    // moveToArea() only asks the client for the migrated size, so the wrapper
+    // still reports the old one. Clamp with the size the window is going to have,
+    // otherwise the position computed here is thrown away by the next arrange.
+    const QSizeF clampSize =
+        (migratedRect && surface->isNormal()) ? migratedRect->size() : normalGeo.size();
+
+    // While a work-area change is pending, every pass but the migration pass itself
+    // only observes: the exclusive-zone pass of this arrange runs before it, and so
+    // does a surface that commits in the window between the output change and this
+    // arrange. Whatever they moved would have to be mapped out of the old area
+    // first, so the migration pass has to see the untouched rects.
+    const bool preMigrationPass = outputGeometryChanged && !migratingPass;
+
+    // Everything below arranges this surface inside validGeo, so from here on the
+    // restore rect belongs to this work area. Recording it on the way out (and not
+    // in setNormalGeometry()) keeps geometryChange() free of output lookups, and the
+    // pre-migration pass must not record it: that would hide the area the migration
+    // pass still has to map from.
+    //
+    // The branches below either clamp the rect, which leaves the recorded area
+    // correct (that is why the non-automatic branch clamps on OutputGeometryChanged
+    // even when nothing was migrated), or place it, which expresses the rect in
+    // validGeo by itself. A placing branch has to call adopt(): the pass that owns
+    // the pending change runs after this one and would otherwise map a rect that no
+    // longer lives in the old area, moving the window a second time. A branch that
+    // hands the rect to another output calls discard(), so this output does not keep
+    // claiming an area for a rect that is not in it.
+    struct AreaRecord
+    {
+        SurfaceWrapper *surface;
+        QRectF area;
+        bool enabled;
+
+        void adopt()
+        {
+            enabled = true;
+        }
+
+        void discard()
+        {
+            enabled = false;
+        }
+
+        ~AreaRecord()
+        {
+            if (enabled)
+                surface->setNormalGeometryArea(area);
+        }
+    } areaRecord{ surface, validGeo, !preMigrationPass };
 
     if (surface->positionAutomatic()) {
         if (normalGeo.isEmpty())
@@ -843,6 +924,9 @@ void Output::arrangeNonLayerSurface(SurfaceWrapper *surface, ArrangeReason reaso
         if (parentSurfaceWrapper) {
             if (surface->type() == SurfaceWrapper::Type::XdgPopup
                 || surface->type() == SurfaceWrapper::Type::InputPopup) {
+                // Popups are placed relative to their parent and are never
+                // migrated (see the type switch in SurfaceWrapper::moveToArea()).
+                areaRecord.discard();
                 arrangePopupSurface(surface);
                 return;
             }
@@ -853,7 +937,11 @@ void Output::arrangeNonLayerSurface(SurfaceWrapper *surface, ArrangeReason reaso
             topLeft.setY(parentSurfaceWrapper->y() + dPos.y());
             if (parentSurfaceWrapper->ownsOutput() != this) {
                 // Parent is on a different output: follow it without clamping
-                // to this output's validGeo.
+                // to this output's validGeo. The rect is expressed in that output's
+                // work area from now on, so this one must not record it as its own:
+                // a later change of this output would map it from an area it never
+                // was expressed in.
+                areaRecord.discard();
                 surface->moveNormalGeometryInOutput(topLeft);
             } else {
                 // Parent and child share this output: apply the titlebar clamp
@@ -862,78 +950,132 @@ void Output::arrangeNonLayerSurface(SurfaceWrapper *surface, ArrangeReason reaso
             }
         } else {
             if (reason != ArrangeReason::InitialPlacement) {
-                auto constrained =
-                    constrainToValidArea(normalGeo.topLeft(), normalGeo.size(), validGeo);
-                if (constrained != normalGeo.topLeft())
-                    moveSurfaceWithTitlebarClamp(surface, constrained);
-            } else {
-                auto outputValidGeometry = surface->ownsOutput()->validGeometryForSurface(surface);
+                if (!preMigrationPass) {
+                    auto constrained =
+                        Placement::boundedTopLeft(normalGeo.topLeft(), clampSize, validGeo);
+                    if (constrained != normalGeo.topLeft())
+                        moveSurfaceWithTitlebarClamp(surface, constrained, clampSize);
+                }
+            } else if (surface->isNormal()) {
+                // Only a normal window gets placed: a maximized, fullscreen or
+                // tiled one takes its visible geometry from setMaximizedGeometry()
+                // above and keeps its restore rect hidden. Placing it anyway would
+                // run moveNormalGeometryInOutput() (the tail of placeSmartCascaded())
+                // before that early-returns on the non-normal state, i.e. it would
+                // rewrite the restore rect -- and this pass runs again whenever a
+                // surface is added, including the re-add that
+                // RootSurfaceContainer::moveSurfacesToOutput() causes, so it would
+                // undo the rect the migration just wrote.
+                // placementSize() reports the surface item's real size while the
+                // wrapper geometry still lags one commit behind the client (at the
+                // first placement normalGeometry() can be titlebar-high, e.g.
+                // 700x40 for a client that already committed 700x500). Sizing the
+                // placement from the stale geometry makes the cascade (and the
+                // centering) pretend the window is titlebar-high; the clamp that
+                // runs when the real geometry lands then pins the window to the
+                // bottom edge, which is how a cascade degenerates into a purely
+                // horizontal stagger.
+                const QSizeF placementSize = surface->placementSize();
                 // Clamp each dimension on its own: a surface that only overflows
                 // vertically (e.g. a half-screen tiled terminal whose height still
                 // asks for the full output) must keep its requested width.
-                const QSizeF clampedSize = normalGeo.size().boundedTo(outputValidGeometry.size());
-                if (clampedSize != normalGeo.size())
+                const QSizeF clampedSize = placementSize.boundedTo(validGeo.size());
+                if (clampedSize != placementSize)
                     surface->resize(clampedSize);
+                // surface->resize() only sends the client a new configure; for a
+                // Wayland client the actual geometryChanged() doesn't land until
+                // its next commit (if it ever shrinks at all). Feed clampedSize
+                // into placement explicitly instead of relying on that async
+                // round-trip, otherwise this very first placement still centers
+                // the pre-clamp, oversized rect and part of it renders off-screen.
                 if (surface->type() == SurfaceWrapper::Type::XdgToplevel
                     || surface->type() == SurfaceWrapper::Type::SplashScreen) {
-                    placeSmartCascaded(surface);
+                    placeSmartCascaded(surface, clampedSize);
                 } else {
-                    placeCentered(surface);
+                    placeCentered(surface, clampedSize);
+                }
+                // Both placements compute the position in validGeo, so the rect is
+                // expressed in the current area even when this is the pre-migration
+                // pass of a pending change.
+                areaRecord.adopt();
+            }
+        }
+    } else {
+        // The restore rect, if any, was migrated above; a non-automatic window
+        // has no placement to re-run, only its one-shot hints and the titlebar
+        // clamp below.
+        if (reason == ArrangeReason::OutputGeometryChanged && previousArea != validGeo
+            && !normalGeo.isEmpty()) {
+            // The work area moved under a window whose position is not automatic.
+            // Either the restore rect was migrated above -- then it fits the new area
+            // again, so this clamp only has to pull back a window that was left
+            // hanging off the old area's edge -- or it could not be migrated: a scale
+            // change keeps the logical layout, so window sizes have to stay and
+            // shouldMigrateRestoreRects() says no. The client owns the position, not
+            // the extent: without this clamp the window would sit outside the new work
+            // area for good, because validGeo was just recorded as its area, so no
+            // later pass has a migration left to do. Gated on the area change rather
+            // than on the pass alone so that an arrange which leaves the area
+            // untouched (desktop switch) does not pull a deliberately half-off-screen
+            // window back in, and on a non-empty geometry because bounding an unplaced
+            // rect would move the surface item to the work area's corner: the client
+            // has not committed a size yet, so this output has nothing to clamp.
+            const auto constrained =
+                Placement::boundedTopLeft(normalGeo.topLeft(), clampSize, validGeo);
+            if (constrained != normalGeo.topLeft())
+                moveSurfaceWithTitlebarClamp(surface, constrained, clampSize);
+        } else if (surface->clientRequstPos()) {
+            // (0,0) is a valid fixed position, so presence of a position request
+            // is tracked explicitly, not via QPoint::isNull().
+            //
+            // Placement hints are one-shot (see ShellHandler's dde-shell
+            // handling), so the request is consumed here. Leaving it set would
+            // re-run placeClientRequstPos() for every arrange reason -- a panel
+            // resize (ExclusiveZoneChanged) is enough -- snapping a window the
+            // user has since dragged elsewhere back to its initial position.
+            //
+            // Consume it only once there is a size to place with: the first
+            // arrange can still see an empty normalGeometry() and a surface item
+            // that has not been sized yet (the container becomes ready before the
+            // client's first commit), and clearing the request then would lose
+            // the hint for good -- nothing re-places a surface whose position is
+            // not automatic (see the comment at the end of this function).
+            if (!surface->placementSize().isEmpty()) {
+                if (const auto pos = surface->takeClientRequstPos()) {
+                    placeClientRequstPos(surface, *pos);
+                    // Both the size clamp and the position use the current validGeo.
+                    areaRecord.adopt();
                 }
             }
-        }
-    } else if (reason == ArrangeReason::OutputGeometryChanged) {
-        if (!m_initialWindowPositionRatio.contains(surface)) {
-            qreal xRatio = 0.5, yRatio = 0.5; // Default center position
-            if (validGeo.width() > normalGeo.width()) {
-                xRatio = (normalGeo.x() - validGeo.x()) / (validGeo.width() - normalGeo.width());
-                xRatio = qBound(0.0, xRatio, 1.0);
-            }
-            if (validGeo.height() > normalGeo.height()) {
-                yRatio = (normalGeo.y() - validGeo.y()) / (validGeo.height() - normalGeo.height());
-                yRatio = qBound(0.0, yRatio, 1.0);
-            }
-            m_initialWindowPositionRatio[surface] = QPointF(xRatio, yRatio);
-        }
-
-        QPointF ratio = m_initialWindowPositionRatio[surface];
-        QPointF pos;
-        pos.setX(validGeo.x() + ratio.x() * (validGeo.width() - normalGeo.width()));
-        pos.setY(validGeo.y() + ratio.y() * (validGeo.height() - normalGeo.height()));
-
-        // Boundary protection ensures that at least 30% of the window remains within the screen.
-        const qreal minVisibleRatio = 0.3;
-        const int minVisibleX = qMin(100, int(normalGeo.width() * minVisibleRatio));
-        const int minVisibleY = qMin(100, int(normalGeo.height() * minVisibleRatio));
-        pos.setX(qBound(validGeo.left() - normalGeo.width() + minVisibleX,
-                        pos.x(),
-                        validGeo.right() - minVisibleX));
-        pos.setY(qBound(validGeo.top() - normalGeo.height() + minVisibleY,
-                        pos.y(),
-                        validGeo.bottom() - minVisibleY));
-        moveSurfaceWithTitlebarClamp(surface, pos);
-    } else {
-        // (0,0) is a valid fixed position, so presence of a position request
-        // is tracked explicitly, not via QPoint::isNull().
-        if (const auto pos = surface->clientRequstPos()) {
-            placeClientRequstPos(surface, *pos);
         } else if (surface->autoPlaceCursorOffset().has_value()
                    && reason == ArrangeReason::InitialPlacement) {
             // Cursor placement is compositor-driven and only affects the
             // initial layout (per dde-shell-v2 semantics).
             placeUnderCursor(surface);
+            areaRecord.adopt();
         } else if (reason == ArrangeReason::LayerSurfaceRemoved
                    || reason == ArrangeReason::ExclusiveZoneChanged
                    || (reason == ArrangeReason::SurfaceGeometryChanged
                        && surface->autoPlaceCursorOffset().has_value())) {
-            // validGeo has changed (panel added/removed), or a compositor-placed
-            // (cursor-hinted) window was resized: re-run the titlebar clamp so
-            // the window remains reachable in the updated work area.
-            // The window position itself is preserved — only clamped if needed.
-            moveSurfaceWithTitlebarClamp(surface, normalGeo.topLeft());
+            // A layer surface changed the work area (a panel was added, removed or
+            // resized), or a compositor-placed (cursor-hinted) window was resized:
+            // keep the window reachable in the updated area. Bounding the whole rect
+            // is what an area change needs -- an exclusive zone that grew moves an
+            // area edge under a fixed window, and re-clamping only the titlebar would
+            // leave most of its body under the panel -- while a plain resize keeps
+            // the position (a deliberately half-off-screen window must not be pulled
+            // back in).
+            if (!preMigrationPass) {
+                const auto constrained = previousArea != validGeo && !normalGeo.isEmpty()
+                    ? Placement::boundedTopLeft(normalGeo.topLeft(), clampSize, validGeo)
+                    : normalGeo.topLeft();
+                moveSurfaceWithTitlebarClamp(surface, constrained, clampSize);
+            }
         }
-        // For InitialPlacement with non-automatic positioning the server
-        // deliberately does not move the window: client geometry is authoritative.
+        // Reaching this point means the surface is non-automatic and no
+        // placement hint is left to apply: its client geometry is
+        // authoritative and is kept as-is. Only the passes above (an applied
+        // position hint, the cursor hint, or a changed work area) move it.
     }
 }
 
@@ -1113,20 +1255,50 @@ void Output::arrangePopupSurface(SurfaceWrapper *surface)
     }
 }
 
-void Output::arrangeNonLayerSurfaces(ArrangeReason reason)
+void Output::arrangeNonLayerSurfaces(ArrangeReason reason, bool outputGeometryChanged)
 {
     for (SurfaceWrapper *surface : std::as_const(surfaces())) {
         if (surface->type() == SurfaceWrapper::Type::Layer || surface->isInputPopupLike()
             || !surface->hasInitializeContainer())
             continue;
-        arrangeNonLayerSurface(surface, reason);
+        arrangeNonLayerSurface(surface, reason, outputGeometryChanged);
     }
+}
+
+bool Output::outputGeometryChangedSinceLastArrange() const
+{
+    if (!m_item)
+        return false;
+
+    // A mode or transform change is what moves the content into a different work
+    // area; the item geometry alone cannot tell it apart from a scale-only resize,
+    // which keeps the logical layout (and therefore every window size) and only
+    // needs a re-clamp. A layout move, on the other hand, only shows up in the item
+    // geometry. See Placement::shouldMigrateRestoreRects() for the full table.
+    return Placement::shouldMigrateRestoreRects(
+        m_arrangedItemGeometry,
+        geometry(),
+        m_arrangedModePixels != m_lastAppliedModePixels
+            || m_arrangedTransform != m_lastAppliedTransform);
 }
 
 void Output::arrangeAllSurfaces()
 {
+    // Decided from the applied mapping and the item geometry instead of a flag
+    // consumed here: a change that ends up not resizing the item (e.g. a 180 degree
+    // flip) never queues an arrange, and a flag left pending by it would turn a
+    // later, unrelated arrange into a work-area change. Both the exclusive-zone
+    // pass and the main pass below ask the same question and get the same answer.
+    const bool outputGeometryChanged = outputGeometryChangedSinceLastArrange();
+
     arrangeLayerSurfaces();
-    arrangeNonLayerSurfaces(ArrangeReason::OutputGeometryChanged);
+    arrangeNonLayerSurfaces(ArrangeReason::OutputGeometryChanged, outputGeometryChanged);
+
+    // Snapshot what this arrange laid the surfaces out against; the next call
+    // compares against it.
+    m_arrangedItemGeometry = geometry();
+    m_arrangedModePixels = m_lastAppliedModePixels;
+    m_arrangedTransform = m_lastAppliedTransform;
 }
 
 SurfaceListModel *Output::minimizedSurfaces() const
