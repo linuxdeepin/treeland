@@ -109,10 +109,10 @@ void SeatSurfaceManager::onActivatedSurfaceFocusCapabilityChanged()
     }
 }
 
-void SeatSurfaceManager::setKeyboardFocusSurface(SurfaceWrapper *surface, Qt::FocusReason reason)
+bool SeatSurfaceManager::setKeyboardFocusSurface(SurfaceWrapper *surface, Qt::FocusReason reason)
 {
     if (m_keyboardFocusSurface == surface)
-        return;
+        return true;
     Q_ASSERT(m_seat && m_seat->handle());
 
     auto *oldSurface = m_keyboardFocusSurface;
@@ -127,7 +127,7 @@ void SeatSurfaceManager::setKeyboardFocusSurface(SurfaceWrapper *surface, Qt::Fo
                                << oldSurfacePriority
                                << "> new surface priority"
                                << newSurfacePriority;
-            return;
+            return false;
         }
     }
 
@@ -168,19 +168,8 @@ void SeatSurfaceManager::setKeyboardFocusSurface(SurfaceWrapper *surface, Qt::Fo
         surface->setProperty("lastInteractingSeat", QVariant::fromValue(m_seat));
         surface->setProperty("lastInteractionTime", QDateTime::currentMSecsSinceEpoch());
     }
-}
 
-void SeatSurfaceManager::restoreShowDesktopFocus()
-{
-    if (!m_activatedSurface || !m_activatedSurface->hasFocusCapability())
-        return;
-
-    // The seat may still be in transition (hotplug): without a container the
-    // subsequent keyboard focus request would assert.
-    if (!m_rootContainer || !m_rootContainer->getSeatContainer(m_seat))
-        return;
-
-    setKeyboardFocusSurface(m_activatedSurface, Qt::OtherFocusReason);
+    return m_keyboardFocusSurface == surface;
 }
 
 WGlobal::CursorShape SeatSurfaceManager::resizeCursorShape(Qt::Edges edges)
