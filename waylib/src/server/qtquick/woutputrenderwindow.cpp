@@ -31,7 +31,6 @@
 
 #include <QAnimationDriver>
 #include <QOffscreenSurface>
-#include <QDeadlineTimer>
 #include <QSharedPointer>
 #include <QQuickRenderControl>
 #include <QTimer>
@@ -250,6 +249,7 @@ public:
     // atomic commit). Rendering and logging at frame rate is useless then, so
     // failures are counted and retried with an exponential backoff.
     bool isFrameBackoffActive() const;
+    void beginFrameAttempt();
     void noteFrameResult(bool ok);
 
 private:
@@ -268,7 +268,9 @@ private:
     QList<QPointer<BufferRendererProxy>> m_layerProxys;
 
     int m_consecutiveFrameFailures = 0;
-    QDeadlineTimer m_nextFrameAttempt;
+    bool m_frameAttemptFailed = false;
+    bool m_retryTimerConnected = false;
+    QTimer m_retryTimer;
 };
 
 class Q_DECL_HIDDEN OutputLayer
@@ -627,19 +629,41 @@ static constexpr int MaxFrameRetryDelayMs = 30000;
 
 bool OutputHelper::isFrameBackoffActive() const
 {
-    return m_consecutiveFrameFailures > 0 && !m_nextFrameAttempt.hasExpired();
+    return m_retryTimer.isActive();
+}
+
+void OutputHelper::beginFrameAttempt()
+{
+    m_frameAttemptFailed = false;
 }
 
 void OutputHelper::noteFrameResult(bool ok)
 {
     if (ok) {
+        m_retryTimer.stop();
         if (m_consecutiveFrameFailures > 0) {
             qCInfo(lcWlRenderer) << "Output" << output()->name << "recovered after"
                                  << m_consecutiveFrameFailures << "failed frames";
             m_consecutiveFrameFailures = 0;
-            m_nextFrameAttempt = QDeadlineTimer();
         }
         return;
+    }
+
+    // A frame which fails in beginRender() fails again in commit(); it is one
+    // attempt and must not advance the backoff twice.
+    if (m_frameAttemptFailed)
+        return;
+    m_frameAttemptFailed = true;
+
+    if (!m_retryTimerConnected) {
+        m_retryTimerConnected = true;
+        m_retryTimer.setSingleShot(true);
+        // A coarse timer could fire before the deadline and would then hit the
+        // backoff gate in doRenderOutputs without rescheduling the retry.
+        m_retryTimer.setTimerType(Qt::PreciseTimer);
+        connect(&m_retryTimer, &QTimer::timeout, this, [this] {
+            update();
+        });
     }
 
     ++m_consecutiveFrameFailures;
@@ -647,7 +671,6 @@ void OutputHelper::noteFrameResult(bool ok)
     // failure (or a mode change) can still recover the output.
     const int delayMs = qMin(MaxFrameRetryDelayMs,
                              1000 << qMin(m_consecutiveFrameFailures - 1, 5));
-    m_nextFrameAttempt = QDeadlineTimer(delayMs);
 
     if (m_consecutiveFrameFailures == 1) {
         qCWarning(lcWlRenderer) << "Failed to render or commit output" << output()->name
@@ -662,9 +685,7 @@ void OutputHelper::noteFrameResult(bool ok)
                                 << m_consecutiveFrameFailures << "consecutive frame failures";
     }
 
-    QTimer::singleShot(delayMs, this, [this] {
-        update();
-    });
+    m_retryTimer.start(delayMs);
 }
 
 void OutputHelper::render(WBufferRenderer *renderer, int sourceIndex, const QMatrix4x4 &renderMatrix,
@@ -1575,6 +1596,8 @@ WOutputRenderWindowPrivate::doRenderOutputs(wlr_output *needsFrameOutput, const 
         }
 
         Q_ASSERT(helper->outputViewport()->output()->scale() <= helper->outputViewport()->devicePixelRatio());
+
+        helper->beginFrameAttempt();
 
         const auto &format = helper->output()->render_format;
         const auto renderMatrix = helper->outputViewport()->renderMatrix();
