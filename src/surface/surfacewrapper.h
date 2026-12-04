@@ -261,7 +261,45 @@ public:
 
     QRectF geometry() const;
     QRectF normalGeometry() const;
+    // Work area normalGeometry() is expressed in: the validGeometry() of the
+    // output this surface belongs to, recorded by the arrange pass whenever it
+    // owns this surface's geometry. Together with the rect this is the whole
+    // migration state -- a restore rect only has to be mapped when this area is
+    // not the current one, so no arrange pass can migrate the same rect twice.
+    // It is recorded by the arrange and never derived from normalGeometry()
+    // itself: writing the rect happens inside geometryChange(), and asking the
+    // output for its work area from there would create output state from inside
+    // a geometry change.
+    QRectF normalGeometryArea() const;
+    void setNormalGeometryArea(const QRectF &area);
+    // Window size every placement calculation should assume. The wrapper
+    // geometry lags one commit behind the client, so at the first placement
+    // normalGeometry() can still be titlebar-high (e.g. 700x40 for a client that
+    // already committed 700x500) while the surface item still reports the real
+    // size. Prefer the item's implicit size and fall back to normalGeometry().
+    QSizeF placementSize() const;
     void moveNormalGeometryInOutput(const QPointF &position);
+    // Migrate the remembered restore rect after the work area it was expressed
+    // in moved: output hotplug, or a mode/transform change of its own output. A
+    // scale change keeps the logical layout (window sizes stay, as in kwin) and
+    // does not migrate.
+    // Follows kwin's Window::moveToArea(): the offset from the old area's center
+    // is scaled by the ratio of the areas' sizes, and a window that used to fit
+    // the old area is fitted into the new one (shrunk when it no longer fits).
+    //
+    // A Normal window is the restore rect, so it is moved (and resized through
+    // the client when needed) right away. For maximized/fullscreen/tiled windows
+    // only the hidden normalGeometry() is rewritten: their visible geometry is
+    // recomputed by the arrange that follows the topology change, and touching
+    // it here would apply the transform twice.
+    //
+    // The old area is normalGeometryArea() itself (read and written here), so
+    // callers only say where the surface should live now: two callers asking for
+    // the same change, or a second pass over the same arrange, resolve to
+    // std::nullopt instead of mapping the rect twice. Returns the rect that was
+    // applied, std::nullopt when the surface is not migratable or its recorded
+    // area already is newArea.
+    std::optional<QRectF> moveToArea(const QRectF &newArea);
     QPointF alignToPixelGrid(const QPointF &pos) const;
 
     // Maps a point from this surface's buffer/surface-local coordinate space to
@@ -403,6 +441,12 @@ public:
 
     std::optional<QPoint> clientRequstPos() const;
     void setClientRequstPos(QPoint pos);
+    // Placement hints only affect the initial placement, so the position
+    // request is taken (returned and cleared) by the one arrange pass that
+    // applies it. Making the consumption atomic is what keeps a later arrange
+    // from re-applying the hint and snapping a window the user has dragged
+    // elsewhere back to its initial position.
+    std::optional<QPoint> takeClientRequstPos();
 
     bool blur() const;
     // Personalization-driven blur (deprecated treeland-personalization-manager-v1 path).
@@ -650,6 +694,8 @@ private:
     OutputsDiagnostics m_outputsDiagnostics;
     QRectF m_boundedRect;
     QRectF m_normalGeometry;
+    // Work area m_normalGeometry is expressed in, see normalGeometryArea().
+    QRectF m_normalGeometryArea;
     QRectF m_maximizedGeometry;
     QRectF m_fullscreenGeometry;
     QRectF m_tilingGeometry;
