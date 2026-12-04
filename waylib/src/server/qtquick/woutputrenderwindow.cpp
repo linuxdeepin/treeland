@@ -31,8 +31,10 @@
 
 #include <QAnimationDriver>
 #include <QOffscreenSurface>
+#include <QDeadlineTimer>
 #include <QSharedPointer>
 #include <QQuickRenderControl>
+#include <QTimer>
 #include <QOpenGLFunctions>
 #include <QRunnable>
 #include <algorithm>
@@ -244,6 +246,12 @@ public:
     bool commit(WBufferRenderer *buffer);
     bool tryToHardwareCursor(const LayerData *layer);
 
+    // A driver can reject every buffer for an output (e.g. EINVAL from a DRM
+    // atomic commit). Rendering and logging at frame rate is useless then, so
+    // failures are counted and retried with an exponential backoff.
+    bool isFrameBackoffActive() const;
+    void noteFrameResult(bool ok);
+
 private:
     WOutputViewport *m_output = nullptr;
     QList<LayerData*> m_layers;
@@ -258,6 +266,9 @@ private:
     QPointer<WOutputViewport> m_output2;
     QPointer<QQuickItem> m_layerPorxyContainer;
     QList<QPointer<BufferRendererProxy>> m_layerProxys;
+
+    int m_consecutiveFrameFailures = 0;
+    QDeadlineTimer m_nextFrameAttempt;
 };
 
 class Q_DECL_HIDDEN OutputLayer
@@ -609,6 +620,51 @@ wlr_buffer *OutputHelper::beginRender(WBufferRenderer *renderer,
                                     WGlobal::ColorLoadPolicy mode)
 {
     return renderer->beginRender(pixelSize, devicePixelRatio(), format, flags, mode);
+}
+
+static constexpr int FrameFailureDegradeThreshold = 5;
+static constexpr int MaxFrameRetryDelayMs = 30000;
+
+bool OutputHelper::isFrameBackoffActive() const
+{
+    return m_consecutiveFrameFailures > 0 && !m_nextFrameAttempt.hasExpired();
+}
+
+void OutputHelper::noteFrameResult(bool ok)
+{
+    if (ok) {
+        if (m_consecutiveFrameFailures > 0) {
+            qCInfo(lcWlRenderer) << "Output" << output()->name << "recovered after"
+                                 << m_consecutiveFrameFailures << "failed frames";
+            m_consecutiveFrameFailures = 0;
+            m_nextFrameAttempt = QDeadlineTimer();
+        }
+        return;
+    }
+
+    ++m_consecutiveFrameFailures;
+    // 1s, 2s, 4s ... capped at 30s. Retries stay possible so a transient
+    // failure (or a mode change) can still recover the output.
+    const int delayMs = qMin(MaxFrameRetryDelayMs,
+                             1000 << qMin(m_consecutiveFrameFailures - 1, 5));
+    m_nextFrameAttempt = QDeadlineTimer(delayMs);
+
+    if (m_consecutiveFrameFailures == 1) {
+        qCWarning(lcWlRenderer) << "Failed to render or commit output" << output()->name
+                                << "- retrying in" << delayMs << "ms (repeated failures are rate-limited)";
+    } else if (m_consecutiveFrameFailures == FrameFailureDegradeThreshold) {
+        qCCritical(lcWlRenderer) << "Output" << output()->name << "is unusable: "
+                                 << m_consecutiveFrameFailures
+                                 << "consecutive frame failures, retrying every"
+                                 << delayMs << "ms until it recovers";
+    } else if (m_consecutiveFrameFailures % 10 == 0) {
+        qCWarning(lcWlRenderer) << "Output" << output()->name << "still failing:"
+                                << m_consecutiveFrameFailures << "consecutive frame failures";
+    }
+
+    QTimer::singleShot(delayMs, this, [this] {
+        update();
+    });
 }
 
 void OutputHelper::render(WBufferRenderer *renderer, int sourceIndex, const QMatrix4x4 &renderMatrix,
@@ -1491,6 +1547,12 @@ WOutputRenderWindowPrivate::doRenderOutputs(wlr_output *needsFrameOutput, const 
             if (helper->framePending())
                 continue;
 
+            // Skip an output whose buffers the driver keeps rejecting. A
+            // pending external state (mode/scale/enable) must still be tried,
+            // it may be what fixes the output.
+            if (!helper->extraState() && helper->isFrameBackoffActive())
+                continue;
+
             // Render if output will be enabled OR has extraState to commit
             // Note: Even when disabling, we need to render once to commit the disabled state
             // (extraState will contain the ENABLED=false change)
@@ -1529,6 +1591,8 @@ WOutputRenderWindowPrivate::doRenderOutputs(wlr_output *needsFrameOutput, const 
             helper->render(helper->bufferRenderer(), 0, renderMatrix,
                            helper->outputViewport()->effectiveSourceRect(),
                            helper->outputViewport()->targetRect());
+        } else {
+            helper->noteFrameResult(false);
         }
         renderResults.append(helper);
     }
@@ -1623,6 +1687,7 @@ void WOutputRenderWindowPrivate::doRender(wlr_output *needsFrameOutput,
             // transaction itself scheduled the next frame.
             if (forceRender || Q_UNLIKELY(!i.first->framePending())) {
                 if (Q_LIKELY(i.first->commit(i.second))) {
+                    i.first->noteFrameResult(true);
                     // Make sure the output is still valid after commit
                     auto output = i.first->outputViewport()->output();
                     if (Q_LIKELY(needsFrameOutput)) {
@@ -1632,6 +1697,8 @@ void WOutputRenderWindowPrivate::doRender(wlr_output *needsFrameOutput,
                     } else if (!committedOutputs.contains(output)) {
                         committedOutputs.append(output);
                     }
+                } else {
+                    i.first->noteFrameResult(false);
                 }
             }
 

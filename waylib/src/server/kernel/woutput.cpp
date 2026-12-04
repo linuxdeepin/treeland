@@ -18,6 +18,8 @@
 #include <QCoreApplication>
 #include <QQuickWindow>
 #include <QCursor>
+#include <QSize>
+#include <QStringList>
 
 #include <xf86drm.h>
 #include <drm_fourcc.h>
@@ -339,6 +341,25 @@ static bool test_swapchain(struct wlr_output *output,
     return ok;
 }
 
+// Parameters a driver may reject; logged when a swapchain test fails so the
+// rejected combination can be identified from the field log.
+static QString describeSwapchain(const struct wlr_swapchain *swapchain) {
+    QStringList modifiers;
+    for (size_t i = 0; i < swapchain->format.len; ++i) {
+        modifiers << QString("0x%1").arg(swapchain->format.modifiers[i], 0, 16);
+    }
+
+    char *format_name = drmGetFormatName(swapchain->format.format);
+    const QString name = format_name ? QString::fromUtf8(format_name)
+                                     : QString("0x%1").arg(swapchain->format.format, 8, 16, QLatin1Char('0'));
+    free(format_name);
+
+    return QString("%1x%2 %3 modifiers:[%4]")
+        .arg(swapchain->width)
+        .arg(swapchain->height)
+        .arg(name, modifiers.join(QLatin1Char(',')));
+}
+
 static bool wlr_output_configure_primary_swapchain(struct wlr_output *output, int width, int height,
                                                    uint32_t format, struct wlr_swapchain **swapchain_ptr,
                                                    bool test) {
@@ -375,7 +396,14 @@ static bool wlr_output_configure_primary_swapchain(struct wlr_output *output, in
                                       << QString::fromUtf8(output->name);
             if (!test_swapchain(output, swapchain, state)) {
                 qCCritical(lcWlOutputBuffer) << "Swapchain test failed for output:" 
-                                             << QString::fromUtf8(output->name);
+                                             << QString::fromUtf8(output->name)
+                                             << "swapchain:" << describeSwapchain(swapchain)
+                                             << "output size:" << QSize(output->width, output->height)
+                                             << "mode:" << (output->current_mode
+                                                 ? QSize(output->current_mode->width, output->current_mode->height)
+                                                 : QSize())
+                                             << "scale:" << output->scale
+                                             << "transform:" << int(output->transform);
                 wlr_swapchain_destroy(swapchain);
                 return false;
             }
