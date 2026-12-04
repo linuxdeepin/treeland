@@ -10,6 +10,7 @@
 #include "common/treelandlogging.h"
 #include "core/qmlengine.h"
 #include "output/output.h"
+#include "placement/placement.h"
 #include "core/waylandserver.h"
 #include "surface/surfacewindowtransition.h"
 #include "dconfig/effectlevel.h"
@@ -1034,6 +1035,21 @@ QRectF SurfaceWrapper::normalGeometry() const
     return m_normalGeometry;
 }
 
+QRectF SurfaceWrapper::normalGeometryArea() const
+{
+    return m_normalGeometryArea;
+}
+
+QSizeF SurfaceWrapper::placementSize() const
+{
+    if (const auto *item = surfaceItem();
+        item && item->implicitWidth() > 0 && item->implicitHeight() > 0) {
+        return QSizeF(item->implicitWidth(), item->implicitHeight());
+    }
+
+    return m_normalGeometry.size();
+}
+
 QPointF SurfaceWrapper::mapFromSurface(const QPointF &surfacePoint) const
 {
     // WSurfaceItem::mapFromSurface() already folds the content geometry offset
@@ -1058,12 +1074,86 @@ void SurfaceWrapper::moveNormalGeometryInOutput(const QPointF &position)
         setPosition(alignedPosition);
 }
 
+std::optional<QRectF> SurfaceWrapper::moveToArea(const QRectF &newArea)
+{
+    // m_normalGeometryArea is the area the rect was last arranged for; an empty
+    // one means the rect has no area to be mapped from (a surface that was never
+    // arranged, or a non-migratable type below), so there is nothing to do.
+    if (m_wrapperAboutToRemove || m_normalGeometry.isEmpty() || m_normalGeometryArea.isEmpty()
+        || newArea.isEmpty() || m_normalGeometryArea == newArea) {
+        return std::nullopt;
+    }
+    const QRectF oldArea = m_normalGeometryArea;
+    // Popups are placed relative to their parent and layer surfaces cover a
+    // whole output: neither owns a restore rect that survives the change.
+    switch (type()) {
+    case Type::Layer:
+    case Type::XdgPopup:
+    case Type::InputPopup:
+    case Type::LockScreen:
+        return std::nullopt;
+    default:
+        break;
+    }
+
+    const QRectF migrated = Placement::moveToArea(m_normalGeometry, oldArea, newArea);
+    const QRectF aligned(alignToPixelGrid(migrated.topLeft()), migrated.size());
+
+    // From here on the restore rect belongs to newArea, whether or not it is
+    // visible: mapping it again from oldArea would apply the change twice, and a
+    // rect that happens to map onto its own position cannot be recognized as
+    // already migrated.
+    if (aligned == m_normalGeometry) {
+        m_normalGeometryArea = newArea;
+        return aligned;
+    }
+
+    if (!isNormal()) {
+        // Maximized/fullscreen/tiled: only the hidden restore rect moves, the
+        // arrange that follows the topology change recomputes the visible one.
+        setNormalGeometry(aligned);
+        m_normalGeometryArea = newArea;
+        return aligned;
+    }
+
+    // Normal: the restore rect is the live geometry, so move and, when it no
+    // longer fits, resize the window now. resize() only asks the client for the
+    // new size -- synchronous for an X11 client, a configure a Wayland client may
+    // answer late (or not at all) -- so the wrapper item keeps its current size
+    // until that commit lands. applyGeometry() only reports whether there is a
+    // surface item to move at all: it never reports whether the client accepted the
+    // size.
+    if (!applyGeometry(aligned)) {
+        // No surface item (yet), so there is nothing to move: only the restore
+        // rect can be written, and it has to be the rect this function reports as
+        // applied. Recording the new area below while leaving a size that no
+        // longer fits in place would describe a rect that still overflows newArea
+        // and, since its area is already the new one, could never be migrated
+        // again.
+        setNormalGeometry(aligned);
+    }
+
+    // applyGeometry() moved the item, and the resulting geometryChange() may
+    // have rewritten m_normalGeometry with the item's real (old) size; record the
+    // area afterwards so it describes the rect that is actually stored.
+    m_normalGeometryArea = newArea;
+    return aligned;
+}
+
 void SurfaceWrapper::setNormalGeometry(const QRectF &newNormalGeometry)
 {
     if (m_normalGeometry == newNormalGeometry)
         return;
     m_normalGeometry = newNormalGeometry;
     Q_EMIT normalGeometryChanged();
+}
+
+void SurfaceWrapper::setNormalGeometryArea(const QRectF &area)
+{
+    if (area.isEmpty() || area == m_normalGeometryArea)
+        return;
+
+    m_normalGeometryArea = area;
 }
 
 QRectF SurfaceWrapper::maximizedGeometry() const
@@ -3651,6 +3741,13 @@ void SurfaceWrapper::setClientRequstPos(QPoint pos)
     m_autoPlaceCursorOffset.reset();
     // An explicit position request (including 0,0) always pins the surface.
     setPositionAutomatic(false);
+}
+
+std::optional<QPoint> SurfaceWrapper::takeClientRequstPos()
+{
+    const auto pos = m_clientRequstPos;
+    m_clientRequstPos.reset();
+    return pos;
 }
 
 QPointF SurfaceWrapper::alignToPixelGrid(const QPointF &pos) const
