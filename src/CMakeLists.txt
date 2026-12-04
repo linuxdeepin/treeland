@@ -227,6 +227,10 @@ qt_add_qml_module(libtreeland
         output/backlight.cpp
         output/outputmanager.cpp
         output/outputmanager.h
+        placement/cascadesequencer.cpp
+        placement/cascadesequencer.h
+        placement/placement.cpp
+        placement/placement.h
         seat/dragcontroller.cpp
         seat/dragcontroller.h
         seat/pointerconstraintsmanager.cpp
