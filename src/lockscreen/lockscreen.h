@@ -81,6 +81,9 @@ public:
     void removeOutput(Output *output) override;
 
 private:
+    void setShutdownMenuActive(bool active);
+    void onLockChanged(bool locked);
+    void onShutdownViewChanged(bool show);
     void onLoginViewVisibleChanged();
     void createLoginView();
     void destroyLoginView();
@@ -91,6 +94,7 @@ private:
     GreeterProxy *m_greeterProxy{ nullptr };
     std::map<Output *, std::unique_ptr<QQuickItem, void (*)(QQuickItem *)>> m_components;
     std::unique_ptr<QTimer> m_delayTimer;
+    bool m_shutdownMenuActive = false;
 #ifdef EXT_SESSION_LOCK_V1
     std::map<WOutputItem *, std::unique_ptr<WSessionLockSurface, std::function<void(WSessionLockSurface*)>>> m_lockSurfaces;
     std::map<WOutputItem *, std::unique_ptr<QQuickItem, std::function<void(QQuickItem*)>>> m_fallbackItems;

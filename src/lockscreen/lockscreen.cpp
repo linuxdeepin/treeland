@@ -40,6 +40,11 @@ LockScreen::LockScreen(ILockScreen *impl, SurfaceContainer *parent, GreeterProxy
     // output under the cursor so the login UI follows the mouse without
     // recomputing the output on every cursor motion.
     connect(this, &QQuickItem::visibleChanged, this, &LockScreen::onLoginViewVisibleChanged);
+
+    connect(m_greeterProxy, &GreeterProxy::lockChanged, this, &LockScreen::onLockChanged);
+    connect(m_greeterProxy, &GreeterProxy::showShutdownViewChanged,
+            this, &LockScreen::onShutdownViewChanged);
+
     connect(rootContainer(),
             &RootSurfaceContainer::cursorOutputChanged,
             this,
@@ -48,6 +53,8 @@ LockScreen::LockScreen(ILockScreen *impl, SurfaceContainer *parent, GreeterProxy
 
 void LockScreen::lock()
 {
+    m_delayTimer->stop();
+
     // Do not early-return on isVisible(): the greeter may start in the
     // undecided state (surface visible, not yet locked), so lock() must
     // still flip the lock state afterwards.
@@ -73,8 +80,37 @@ void LockScreen::shutdown(WaylandServer::ShutdownMenuFocus focus)
     if (!isVisible())
         setVisible(true);
 
-    if (!m_greeterProxy->showShutdownView())
+    if (!m_greeterProxy->showShutdownView()) {
+        m_delayTimer->stop();
+        setShutdownMenuActive(true);
         m_greeterProxy->setShowShutdownView(true);
+    }
+}
+
+void LockScreen::setShutdownMenuActive(bool active)
+{
+    if (m_shutdownMenuActive == active)
+        return;
+
+    m_shutdownMenuActive = active;
+    if (m_loginView)
+        m_loginView->setProperty("shutdownMenuActive", active);
+}
+
+void LockScreen::onLockChanged(bool locked)
+{
+    if (!locked)
+        return;
+
+    m_delayTimer->stop();
+    setShutdownMenuActive(false);
+}
+
+void LockScreen::onShutdownViewChanged(bool show)
+{
+    // With an output, Greeter signals when its background has finished fading.
+    if (!show && m_shutdownMenuActive && m_components.empty())
+        onHideAnimationFinished();
 }
 
 void LockScreen::switchUser()
@@ -155,8 +191,10 @@ void LockScreen::removeOutput(Output *output)
         return;
     }
 #endif
-    m_components.erase(output);
+    const bool removedLastGreeter = m_components.erase(output) != 0 && m_components.empty();
     repositionLoginView();
+    if (removedLastGreeter && m_shutdownMenuActive)
+        onHideAnimationFinished();
 }
 
 void LockScreen::onAnimationPlayed()
@@ -176,8 +214,10 @@ void LockScreen::onAnimationPlayFinished()
 
 void LockScreen::onHideAnimationFinished()
 {
-    if (isVisible() && !m_greeterProxy->isLocked() && !m_greeterProxy->showShutdownView())
+    if (isVisible() && !m_greeterProxy->isLocked() && !m_greeterProxy->showShutdownView()) {
         setVisible(false);
+        setShutdownMenuActive(false);
+    }
 }
 
 bool LockScreen::available() const
@@ -211,6 +251,7 @@ void LockScreen::createLoginView()
     connect(item, SIGNAL(animationPlayFinished()), this, SLOT(onAnimationPlayFinished()));
 
     m_loginView = item;
+    m_loginView->setProperty("shutdownMenuActive", m_shutdownMenuActive);
     m_loginView->setZ(LoginViewZOrder);
     repositionLoginView();
 }
@@ -241,6 +282,9 @@ void LockScreen::repositionLoginView()
     }
 
     auto *out = followerOutput();
+    const auto greeter = m_components.find(out);
+    m_loginView->setProperty("greeter", QVariant::fromValue(
+        greeter == m_components.end() ? nullptr : greeter->second.get()));
     if (!out) {
         return;
     }
