@@ -92,11 +92,6 @@ void RootSurfaceContainer::init(WServer *server)
         // The layout may have moved/removed the output under the cursor, so
         // refresh the cache even without a cursor motion event.
         updateCursorOutput();
-
-        // for (auto s : m_surfaceContainer->surfaces()) {
-        //     ensureSurfaceNormalPositionValid(s);
-        //     updateSurfaceOutputs(s);
-        // }
     });
 
     m_dragSurfaceItem = new WSurfaceItem(window()->contentItem());
@@ -609,8 +604,11 @@ void RootSurfaceContainer::updateSurfaceOutputs(SurfaceWrapper *surface,
     // A new window's initial position is (0,0) before placement, so geometry-based
     // intersection may not include ownsOutput. Add it to keep outputs consistent.
     auto *owns = surface->ownsOutput();
-    if (surface->positionAutomatic() && owns && owns->output() && !outputs.contains(owns->output()))
-        outputs.append(owns->output());
+    // output() is null once the wrapper was invalidated (its WOutput is gone),
+    // so reading it once is both the liveness check and the value we append.
+    WOutput *ownsOutput = owns ? owns->output() : nullptr;
+    if (surface->positionAutomatic() && ownsOutput && !outputs.contains(ownsOutput))
+        outputs.append(ownsOutput);
     surface->noteOutputsUpdate(reason,
                                enabledOutputs,
                                static_cast<int>(allOutputs.size()),
