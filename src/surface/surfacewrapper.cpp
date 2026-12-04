@@ -589,11 +589,33 @@ void SurfaceWrapper::setup()
         });
 
         auto requestPos = xwaylandSurface->requestConfigureGeometry().topLeft();
-        if (!requestPos.isNull()) {
+        // requestConfigureGeometry() fills every component the client did not
+        // request from the window's current geometry, so a null top-left is
+        // ambiguous: it is either "no position request" or "the client asked
+        // for (0, 0)". Only the configure flags can tell the two apart, and
+        // (0, 0) is a legal fixed position, so test the flags first. Keep the
+        // non-null check as a fallback: setup() usually runs before the first
+        // ConfigureRequest, when the flags are still empty and the window's own
+        // position is all there is to go on.
+        const auto configureFlags = xwaylandSurface->requestConfigureFlags();
+        const bool hasRequestedPosition =
+            configureFlags.testAnyFlags(WXWaylandSurface::XCB_CONFIG_WINDOW_POSITION)
+            || !requestPos.isNull();
+        if (hasRequestedPosition) {
             // NOTE: need a better check whether set positionAutomatic, WindowTypes?
-            m_positionAutomatic = false;
-            QScopedValueRollback<bool> guard(m_applyingXwaylandImplicitPosition, true);
-            moveNormalGeometryInOutput(xwaylandSurfaceItem->implicitPosition());
+            // Route through setClientRequstPos() instead of placing the surface
+            // directly here: that direct placement bypassed
+            // Output::arrangeNonLayerSurface's InitialPlacement handling entirely
+            // (positionAutomatic=false with no clientRequstPos recorded was dead
+            // code there), so an oversized or partially off-screen request was
+            // never clamped. Recording the request and letting the normal arrange
+            // pass (placeClientRequstPos clamps both size and position) apply it
+            // once the surface is added to its output keeps the initial request
+            // inside the normal placement path. Later ConfigureRequests still
+            // follow the X11 position path wired up above
+            // (m_xwaylandPositionFromSurface is never cleared), so only this
+            // initial request is validated here.
+            setClientRequstPos(xwaylandSurfaceItem->implicitPosition().toPoint());
         }
 
         auto updateX11SkipFlags = [this]() {

@@ -17,6 +17,8 @@
 #include <QSet>
 #include <QString>
 
+#include <optional>
+
 Q_MOC_INCLUDE(<woutputitem.h>)
 Q_MOC_INCLUDE("outputconfig.hpp")
 
@@ -36,6 +38,7 @@ WAYLIB_SERVER_USE_NAMESPACE
 
 class SurfaceWrapper;
 class OutputConfig;
+class RootSurfaceContainer;
 
 class Output : public SurfaceListModel
 {
@@ -53,12 +56,6 @@ public:
     {
         Source,
         Mirror
-    };
-
-    enum class PlaceDirection
-    {
-        TopLeft,
-        BottomRight,
     };
 
     enum class ArrangeReason
@@ -178,40 +175,66 @@ public Q_SLOTS:
 private:
     friend class SurfaceWrapper;
     friend class SessionOutput;
+    // validGeometryForSurface(): moving surfaces to this output has to record the
+    // same work area the arrange that follows will compare against.
+    friend class RootSurfaceContainer;
 
     QMargins compositorExclusiveZone() const;
     QRectF validGeometryForSurface(SurfaceWrapper *surface) const;
+    // Layer surfaces react to their own layer properties and to the exclusive
+    // zone; this pass also arranges the non-layer surfaces for
+    // ArrangeReason::ExclusiveZoneChanged, because a changed zone moves the work
+    // area they are clamped into.
     void arrangeLayerSurfaces();
-    void arrangeNonLayerSurface(SurfaceWrapper *surface, ArrangeReason reason);
+    // outputGeometryChanged tells that the work area the restore rects are
+    // expressed in moved (see Placement::shouldMigrateRestoreRects()), so this
+    // pass has to migrate them instead of only re-clamping. It is a parameter and
+    // not output state: the arrange runs this function twice per geometry change
+    // (once for the exclusive zone, once for everything else) and both passes
+    // have to look at the same answer.
+    void arrangeNonLayerSurface(SurfaceWrapper *surface,
+                                ArrangeReason reason,
+                                bool outputGeometryChanged = false);
     // Single entry point for the placement policy of a non-layer surface: place
     // it on its first placement, only clamp it on later geometry changes.
     void layoutSurface(SurfaceWrapper *surface, ArrangeReason reason);
     void handleSurfaceSizeChanged();
     void handleSurfaceContainerReady();
     void arrangePopupSurface(SurfaceWrapper *surface);
-    void arrangeNonLayerSurfaces(ArrangeReason reason);
+    void arrangeNonLayerSurfaces(ArrangeReason reason, bool outputGeometryChanged = false);
+    // Whether the work area the surfaces' restore rects are expressed in moved
+    // since the last arrangeAllSurfaces(), i.e. whether that arrange has to migrate
+    // them instead of only re-clamping (see
+    // Placement::shouldMigrateRestoreRects()). Derived from the applied
+    // mode/transform and from the item geometry, so no change can be left pending
+    // in a flag: an arrange that never runs cannot turn a later, unrelated arrange
+    // into a work-area change.
+    bool outputGeometryChangedSinceLastArrange() const;
     void arrangeAllSurfaces();
     std::pair<WOutputViewport *, QQuickItem *> getOutputItemProperty();
     void placeUnderCursor(SurfaceWrapper *surface);
     void placeClientRequstPos(SurfaceWrapper *surface, QPoint clientRequstPos);
-    void placeCentered(SurfaceWrapper *surface);
-    void placeSmartCascaded(SurfaceWrapper *surface);
-    QPointF calculateBottomRightPosition(const QRectF &activeGeo,
-                                         const QRectF &normalGeo,
-                                         const QRectF &validGeo,
-                                         const QSizeF &offset);
-    QPointF calculateTopLeftPosition(const QRectF &activeGeo,
-                                     const QRectF &normalGeo,
-                                     const QRectF &validGeo,
-                                     const QSizeF &offset);
-    QPointF constrainToValidArea(const QPointF &pos,
-                                 const QSizeF &windowSize,
-                                 const QRectF &validGeo);
+    // windowSize is the size all placement math has to use, normally
+    // surface->placementSize(). It is a parameter instead of something these
+    // helpers read themselves because the initial placement clamps the size and
+    // has to place with the clamped value: surface->resize() only requests a
+    // configure, so placementSize() keeps reporting the pre-clamp size until the
+    // client commits.
+    void placeCentered(SurfaceWrapper *surface, const QSizeF &windowSize);
+    void placeSmartCascaded(SurfaceWrapper *surface, const QSizeF &windowSize);
     // Move surface to pos and then clamp it so that its titlebar remains
     // visible within this output's validGeometry.  Always prefer this helper
     // over calling surface->moveNormalGeometryInOutput() directly when the
     // window is expected to stay on this output.
-    void moveSurfaceWithTitlebarClamp(SurfaceWrapper *surface, const QPointF &pos);
+    //
+    // windowSize is the size pos was computed for, when the caller placed the
+    // window for a size the wrapper does not report yet (a migrated restore rect,
+    // or a clamp applied while a client resize is still pending); pass it, or the
+    // titlebar checks below run against the stale, larger rect and shift the
+    // position the caller just bounded. Empty means "use normalGeometry().size()".
+    void moveSurfaceWithTitlebarClamp(SurfaceWrapper *surface,
+                                      const QPointF &pos,
+                                      const QSizeF &windowSize = QSizeF());
     qreal preferredScaleFactor() const;
     // Rotate the QML viewport to match an output transform. The buffer is
     // rotated at scanout, so the viewport carries the opposing rotation.
@@ -232,10 +255,22 @@ private:
     QMargins m_exclusiveZone;
 
     QList<WOutputLayer *> m_hardwareLayersOfSourceOutput;
-    PlaceDirection m_nextPlaceDirection = PlaceDirection::BottomRight;
 
     QMap<SurfaceWrapper*, QPair<QPointF, QRectF>> m_positionCache;
-    QHash<SurfaceWrapper*, QPointF> m_initialWindowPositionRatio;
+    // Mode and transform of the last applyGeometry() call, i.e. the content
+    // mapping that is currently applied or queued.
+    QSize m_lastAppliedModePixels;
+    WOutput::Transform m_lastAppliedTransform = WOutput::Transform::Normal;
+    // The same mapping as it was when the last arrangeAllSurfaces() laid the
+    // surfaces out, plus the item geometry that arrange saw. Together they let an
+    // arrange tell from its own inputs whether the work area the restore rects are
+    // expressed in moved (see Placement::shouldMigrateRestoreRects()), so nothing
+    // has to be "consumed" and a change cannot be left pending: a mode/transform
+    // change that ends up not resizing the item (e.g. a 180 degree flip) is taken
+    // into account by applyGeometry() itself.
+    QSize m_arrangedModePixels;
+    WOutput::Transform m_arrangedTransform = WOutput::Transform::Normal;
+    QRectF m_arrangedItemGeometry;
     // Surfaces that already got their initial placement on this output.
     QSet<SurfaceWrapper *> m_initialPlacementDone;
 
