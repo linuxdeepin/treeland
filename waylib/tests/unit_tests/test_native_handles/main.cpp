@@ -207,10 +207,13 @@ class NativeHandlesTest : public QObject
                  &surface->events.set_input_shape,
                  &surface->events.set_clip_shape,
                  &surface->events.set_size_hints,
+                 &surface->events.set_hints,
                  &surface->events.set_window_type,
                  &surface->events.set_decorations,
                  &surface->events.set_title,
                  &surface->events.set_class,
+                 &surface->events.focus_in,
+                 &surface->events.grab_focus,
              }) {
             wl_signal_init(signal);
         }

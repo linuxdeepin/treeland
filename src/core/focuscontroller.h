@@ -34,6 +34,9 @@ public:
                               WSeat *seat);
     void requestKeyboardFocus(SurfaceWrapper *wrapper, Qt::FocusReason reason,
                               WSeat *seat);
+#ifndef DISABLE_XWAYLAND
+    void acceptXWaylandFocusIn(SurfaceWrapper *wrapper, WSeat *seat = nullptr);
+#endif
     SurfaceWrapper *keyboardFocusSurface() const;
     SurfaceWrapper *activatedSurface() const;
     void setActivatedSurface(SurfaceWrapper *wrapper, WSeat *seat, bool raise = true);
@@ -42,6 +45,13 @@ public:
     void onRenderWindowActiveFocusItemChanged();
 
 private:
+    bool isSurfaceInActiveSession(SurfaceWrapper *wrapper) const;
+#ifndef DISABLE_XWAYLAND
+    bool tryOfferXWaylandGlobalFocus(SurfaceWrapper *wrapper,
+                                     Qt::FocusReason reason,
+                                     WSeat *seat,
+                                     bool raise);
+#endif
     bool canTransferActivation(WSurface *surface, WSeat *seat) const;
     void onActivationRequested(const QString &token,
                                ActivationManagerInterfaceV1::TokenDisposition disposition,

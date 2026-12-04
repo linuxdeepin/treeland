@@ -161,6 +161,12 @@ Q_SIGNALS:
 
     void requestConfigure(QRect geometry, ConfigureFlags flags);
     void requestActivate();
+    // Emitted when the surface performs an X11 keyboard grab
+    // (XCB_NOTIFY_MODE_GRAB). The grab may arrive before the surface is
+    // mapped; consumers should defer focus until the surface maps if necessary.
+    void grabFocus();
+    void hintsChanged();
+    void focusIn();
 };
 
 WAYLIB_SERVER_END_NAMESPACE
