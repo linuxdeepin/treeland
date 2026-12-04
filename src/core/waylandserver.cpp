@@ -766,6 +766,12 @@ void WaylandServer::init(Treeland::Treeland *treeland, uint initialUid)
     // initialization and fallen back to defaults.
     startBackend();
     m_outputManager->backendStarted();
+
+#ifndef DISABLE_DDM
+    // Without DDM nothing creates the desktop of the user running a session instance.
+    if (!isDDMDisplay() && qEnvironmentVariable("TREELAND_RUN_MODE") == QLatin1String("user"))
+        m_greeterProxy->activateRunningUserSession();
+#endif
 }
 
 SeatManager *WaylandServer::seatManager() const
