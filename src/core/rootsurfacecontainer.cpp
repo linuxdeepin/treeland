@@ -273,12 +273,15 @@ void RootSurfaceContainer::doMoveResize(const QPointF &incrementPos)
 void RootSurfaceContainer::cancelMoveResize(SurfaceWrapper *surface)
 {
     // Check all seat containers
+    bool canceled = false;
     for (auto *container : std::as_const(m_seatContainers)) {
         if (container->moveResizeSurface() == surface) {
-            container->endMoveResize();
-            return;
+            container->endMoveResize(false, false);
+            canceled = true;
         }
     }
+    if (canceled)
+        updateEdgeTilePreview(SurfaceWrapper::TileMode::None, nullptr);
 }
 
 void RootSurfaceContainer::endMoveResize()
@@ -418,20 +421,6 @@ bool RootSurfaceContainer::filterSurfaceGeometryChanged(SurfaceWrapper *surface,
                 return false;
             }
         }
-    }
-
-    return false;
-}
-
-bool RootSurfaceContainer::filterSurfaceStateChange(SurfaceWrapper *surface,
-                                                    [[maybe_unused]] SurfaceWrapper::State newState,
-                                                    [[maybe_unused]] SurfaceWrapper::State oldState)
-{
-    // Check all per-seat containers for move/resize state
-    for (auto *container : std::as_const(m_seatContainers)) {
-        const auto &mrState = container->moveResizeState();
-        if (mrState.surface == surface && mrState.edges != 0)
-            return true;
     }
 
     return false;

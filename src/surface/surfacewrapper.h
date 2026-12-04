@@ -589,6 +589,7 @@ private:
     void resetXdgToplevelSize();
     void setSurfaceStateValue(State newSurfaceState);
     void applyShellSurfaceState();
+    void syncXWaylandShellState();
     Q_SLOT void onAnimationReady();
     Q_SLOT void onAnimationFinished();
     void syncPrelaunchMappedState();

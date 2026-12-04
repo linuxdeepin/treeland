@@ -277,7 +277,7 @@ void SeatSurfaceManager::doMoveResize(const QPointF &delta)
     }
 }
 
-void SeatSurfaceManager::endMoveResize(bool alignLayerPosition)
+void SeatSurfaceManager::endMoveResize(bool alignLayerPosition, bool applyDetectedTile)
 {
     stopEdgeTileDelay();
     if (!m_moveResizeState.surface)
@@ -287,7 +287,7 @@ void SeatSurfaceManager::endMoveResize(bool alignLayerPosition)
     const bool alignPosition = alignLayerPosition && m_moveResizeState.edges != Qt::Edges()
         && surface->type() == SurfaceWrapper::Type::Layer && surface->ownsOutput();
     const auto detectedMode = m_moveResizeState.detectedTileMode;
-    const bool previewActive = m_moveResizeState.edgeTilePreviewActive;
+    const bool previewActive = applyDetectedTile && m_moveResizeState.edgeTilePreviewActive;
 
     // Clear state first so filterSurfaceStateChange won't intercept the
     // subsequent setSurfaceState(Tiling) issued by SurfaceWrapper::applyTileMode.
