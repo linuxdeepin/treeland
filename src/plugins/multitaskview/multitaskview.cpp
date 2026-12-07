@@ -125,6 +125,11 @@ void Multitaskview::toggleMultitaskView(IMultitaskView::ActiveReason reason)
     updatePartialFactor(exiting ? 0.0 : 1.0);
 }
 
+void Multitaskview::switchSameApp(bool prev)
+{
+    Q_EMIT sameAppSwitchRequested(prev);
+}
+
 void Multitaskview::immediatelyExit()
 {
     exit(nullptr, true, false);
@@ -401,6 +406,10 @@ uint MultitaskviewSurfaceModel::prevSameAppIndex(uint index)
         qCWarning(lcTlPlugin) << "prevSameAppIndex: invalid index" << index << "count:" << count();
         return index;
     }
+
+    // An unknown app id equals every other unknown one; keep the selection.
+    if (m_data[index]->wrapper->appId().isEmpty())
+        return index;
     auto circularPrev = [this](uint i) {
         return (i + count() - 1) % count();
     };
@@ -420,6 +429,10 @@ uint MultitaskviewSurfaceModel::nextSameAppIndex(uint index)
         qCWarning(lcTlPlugin) << "nextSameAppIndex: invalid index" << index << "count:" << count();
         return index;
     }
+
+    // An unknown app id equals every other unknown one; keep the selection.
+    if (m_data[index]->wrapper->appId().isEmpty())
+        return index;
     auto circularNext = [this](uint i) {
         return (i + 1) % count();
     };
