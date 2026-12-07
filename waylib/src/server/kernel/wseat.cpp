@@ -379,6 +379,15 @@ public:
         if (w)
             QCoreApplication::sendEvent(w, &e);
     }
+    // A cursor warp only moves wlr_cursor, so nothing reaches the focused client
+    // on its own: doMouseMove() feeds the compositor scene, whose hover path is
+    // what forwards the enter/motion to the client (WSurfaceItem::sendEvent).
+    // A real pointer move is always followed by WCursor::on_frame() notifying a
+    // frame, and without that frame clients keep the events buffered.
+    void synthesizeCursorMotion(WCursor *cursor, uint32_t timestamp) {
+        doMouseMove(cursor, QPointingDevice::primaryPointingDevice(), timestamp);
+        doNotifyFrame();
+    }
 
     // begin slot function
     void on_request_set_cursor(wlr_seat_pointer_request_set_cursor_event *event);
@@ -914,7 +923,7 @@ void WSeat::setCursorPosition(const QPointF &pos)
         return;
 
     cursor()->setPosition(pos);
-    d->doMouseMove(cursor(), QPointingDevice::primaryPointingDevice(), QDateTime::currentMSecsSinceEpoch());
+    d->synthesizeCursorMotion(cursor(), QDateTime::currentMSecsSinceEpoch());
 }
 
 bool WSeat::setCursorPositionWithChecker(const QPointF &pos)
@@ -924,7 +933,7 @@ bool WSeat::setCursorPositionWithChecker(const QPointF &pos)
         return false;
 
     bool ok = cursor()->setPositionWithChecker(pos);
-    d->doMouseMove(cursor(), QPointingDevice::primaryPointingDevice(), QDateTime::currentMSecsSinceEpoch());
+    d->synthesizeCursorMotion(cursor(), QDateTime::currentMSecsSinceEpoch());
     return ok;
 }
 
