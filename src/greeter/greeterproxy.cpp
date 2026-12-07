@@ -474,8 +474,11 @@ void GreeterProxy::onSessionRemoved(const QString &id, const QDBusObjectPath &pa
 
 void GreeterProxy::onPrepareForSleep(bool preparing)
 {
-    if (preparing)
-        Q_EMIT prepareForSleep();
+    qCInfo(lcTlGreeter) << "logind PrepareForSleep:" << preparing;
+    if (m_preparingForSleep != preparing) {
+        m_preparingForSleep = preparing;
+        Q_EMIT preparingForSleepChanged(preparing);
+    }
 }
 
 bool GreeterProxy::currentUserHasSession() const
