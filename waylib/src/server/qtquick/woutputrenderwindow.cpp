@@ -641,9 +641,14 @@ void OutputHelper::noteFrameResult(bool ok)
 {
     if (ok) {
         m_retryTimer.stop();
+        // A frame that failed in beginRender() has nothing on screen, even if
+        // its state-only commit went through: that is not a recovery.
+        if (m_frameAttemptFailed)
+            return;
         if (m_consecutiveFrameFailures > 0) {
-            qCInfo(lcWlRenderer) << "Output" << output()->name << "recovered after"
-                                 << m_consecutiveFrameFailures << "failed frames";
+            // lcWlRenderer defaults to QtWarningMsg in release builds.
+            qCWarning(lcWlRenderer) << "Output" << output()->name << "recovered after"
+                                    << m_consecutiveFrameFailures << "failed frames";
             m_consecutiveFrameFailures = 0;
         }
         return;
