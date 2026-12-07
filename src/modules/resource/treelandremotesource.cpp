@@ -37,6 +37,7 @@
 
 #include <QBuffer>
 #include <QDateTime>
+#include <QDebug>
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -140,15 +141,12 @@ WSurfaceItemContent *findContentInSubtree(QQuickItem *item)
 }
 
 
-// Appends one line per QQuickItem in the subtree rooted at @p item, indented
-// by depth, describing the item's type/objectName/geometry/visibility. Used
-// by getSceneTree() to expose the live QtQuick scene graph to treeland-debug.
-void dumpSceneTree(QQuickItem *item, int depth, QString &out)
+// One line describing a scene item: type, objectName, geometry, visibility.
+// Shared by the tree dump and the single-item property view so an item looks
+// the same however it is reached.
+QString formatSceneItem(QQuickItem *item)
 {
-    if (!item)
-        return;
-    const QString indent(depth * 2, ' ');
-    QString line = indent + QString::fromUtf8(item->metaObject()->className());
+    QString line = QString::fromUtf8(item->metaObject()->className());
     const QString name = item->objectName();
     if (!name.isEmpty())
         line += QStringLiteral(" \"%1\"").arg(name);
@@ -164,10 +162,74 @@ void dumpSceneTree(QQuickItem *item, int depth, QString &out)
                 .arg(item->isVisible() ? 1 : 0)
                 .arg(QString::number(item->z(), 'f', 1))
                 .arg(QString::number(item->opacity(), 'f', 2));
-    out += line + '\n';
+    return line;
+}
+
+// Appends one line per QQuickItem in the subtree rooted at @p item, indented
+// by depth, describing the item's type/objectName/geometry/visibility. Used
+// by getSceneTree() to expose the live QtQuick scene graph to treeland-debug.
+void dumpSceneTree(QQuickItem *item, int depth, QString &out)
+{
+    if (!item)
+        return;
+    out += QString(depth * 2, ' ') + formatSceneItem(item) + '\n';
     const auto children = item->childItems();
     for (auto *child : children)
         dumpSceneTree(child, depth + 1, out);
+}
+
+// Resolves the item selector of getSceneTree(). A selector made only of
+// non-negative numbers separated by '/' walks childItems() by index ("0/2" is
+// the third child of the first child), which also reaches items without an
+// objectName; anything else is matched against objectName, depth first.
+QQuickItem *findSceneItem(QQuickItem *root, const QString &selector)
+{
+    if (!root || selector.isEmpty())
+        return nullptr;
+    const auto parts = selector.split(QLatin1Char('/'));
+    bool isPath = true;
+    for (const auto &part : parts) {
+        bool ok = false;
+        if (part.toInt(&ok) < 0 || !ok) {
+            isPath = false;
+            break;
+        }
+    }
+    if (isPath) {
+        QQuickItem *item = root;
+        for (const auto &part : parts) {
+            const auto children = item->childItems();
+            const int index = part.toInt();
+            if (index >= children.size())
+                return nullptr;
+            item = children.at(index);
+        }
+        return item;
+    }
+    if (root->objectName() == selector)
+        return root;
+    const auto children = root->childItems();
+    for (auto *child : children) {
+        if (auto *found = findSceneItem(child, selector))
+            return found;
+    }
+    return nullptr;
+}
+
+// Renders one property value for the single-item view. QString stays raw
+// (quoting it makes the value awkward to copy); everything else goes through
+// QDebug, which prints items, rects, sizes and lists as their own types
+// instead of collapsing to an empty QString.
+QString formatSceneProperty(const QVariant &value)
+{
+    if (!value.isValid())
+        return QStringLiteral("<invalid>");
+    if (value.userType() == QMetaType::QString)
+        return value.toString();
+    QString out;
+    QDebug debug(&out);
+    debug << value;
+    return out;
 }
 
 // Stable window id: the wl_resource pointer of the surface's underlying
@@ -1206,7 +1268,7 @@ qint64 TreelandRemoteSource::windowUnderCursor()
     return surfaceId(seat->pointerFocusSurface());
 }
 
-QString TreelandRemoteSource::getSceneTree(qint64 id)
+QString TreelandRemoteSource::getSceneTree(qint64 id, QString item)
 {
     noteActivity();
     QQuickItem *root = nullptr;
@@ -1224,6 +1286,30 @@ QString TreelandRemoteSource::getSceneTree(qint64 id)
         root = window->contentItem();
         if (!root)
             return QStringLiteral("Render window has no content item.\n");
+    }
+    if (!item.isEmpty()) {
+        QQuickItem *target = findSceneItem(root, item);
+        if (!target) {
+            return id != 0 ? QStringLiteral("No item '%1' in window %2.\n").arg(item).arg(id)
+                           : QStringLiteral("No item '%1' in the scene.\n").arg(item);
+        }
+        QString props = formatSceneItem(target) + '\n';
+        const QMetaObject *meta = target->metaObject();
+        for (int i = 0; i < meta->propertyCount(); ++i) {
+            const QMetaProperty property = meta->property(i);
+            if (!property.isReadable())
+                continue;
+            props += QStringLiteral("  %1: %2\n")
+                         .arg(QString::fromUtf8(property.name()),
+                              formatSceneProperty(property.read(target)));
+        }
+        const auto dynamicNames = target->dynamicPropertyNames();
+        for (const auto &name : dynamicNames) {
+            props += QStringLiteral("  %1: %2\n")
+                         .arg(QString::fromUtf8(name),
+                              formatSceneProperty(target->property(name.constData())));
+        }
+        return props;
     }
     QString out;
     dumpSceneTree(root, 0, out);

@@ -179,6 +179,8 @@ class WindowTreeRemote {
     // Dumps the underlying QtQuick scene tree (QQuickItem hierarchy) for a
     // window (id != 0) or the whole render window (id == 0) as a pre-formatted
     // text tree: className / objectName / geometry / visible / opacity.
-    SLOT(QString getSceneTree(qint64 id));
+    // A non-empty item (objectName, or a '/'-separated child index path from
+    // the root) prints that one item's properties instead.
+    SLOT(QString getSceneTree(qint64 id, QString item));
     PROP(QPointF cursorPosition READONLY)
 };

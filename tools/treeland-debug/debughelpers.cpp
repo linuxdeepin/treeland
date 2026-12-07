@@ -607,12 +607,18 @@ ParseResult parseCommand(const QString &command, const QStringList &args)
         return r;
     }
 
-    // ---- scene [id] (QtQuick scene tree dump) ----
+    // ---- scene [id] [item] (QtQuick scene tree dump) ----
     if (command == QLatin1String("scene")) {
+        if (args.size() > 2) {
+            r.error = QStringLiteral("scene: usage: scene [id] [item]");
+            return r;
+        }
         r.ok = true;
         r.command = DebugCommand::Scene;
         if (!args.isEmpty())
             r.target = args.first();
+        if (args.size() >= 2)
+            r.item = args[1];
         return r;
     }
 
