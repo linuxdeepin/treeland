@@ -327,10 +327,9 @@ Item {
                             anchors.fill: parent
                             color: "transparent"
                         }
-                        onClicked: {
-                            surfaceItemDelegate.visible = false
-                            surfaceItemDelegate.wrapper.closeSurface()
-                        }
+                        // The client may reject the close request; the model removes
+                        // the thumbnail when the surface actually unmaps or is removed.
+                        onClicked: surfaceItemDelegate.wrapper.closeSurface()
                     }
                     Keys.onPressed: function (event) {
                         if (event.modifiers === Qt.NoModifier) {
