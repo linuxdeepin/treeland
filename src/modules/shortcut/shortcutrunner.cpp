@@ -317,7 +317,20 @@ void ShortcutRunner::performQuickSwitch()
 void ShortcutRunner::taskswitchAction(ShortcutAction action, bool isRepeat)
 {
     const auto mode = m_runtime->currentMode();
-    if (mode != WaylandServer::CurrentMode::Normal && mode != WaylandServer::CurrentMode::WindowSwitch)
+    const bool isMultitaskView = mode == WaylandServer::CurrentMode::Multitaskview;
+    const bool isSameAppSwitch = action == ShortcutAction::TaskSwitchSameAppNext
+        || action == ShortcutAction::TaskSwitchSameAppPrev;
+    const bool isPrev = action == ShortcutAction::TaskSwitchPrev
+        || action == ShortcutAction::TaskSwitchSameAppPrev;
+
+    if (mode != WaylandServer::CurrentMode::Normal
+        && mode != WaylandServer::CurrentMode::WindowSwitch
+        && !isMultitaskView)
+        return;
+
+    // The registered shortcut is consumed here, so the multitask view never
+    // sees the key press; move its selection for the same-app actions.
+    if (isMultitaskView && (!m_multitaskView || !isSameAppSwitch))
         return;
 
     if (mode == WaylandServer::CurrentMode::Normal && !m_quickSwitchPending) {
@@ -330,20 +343,23 @@ void ShortcutRunner::taskswitchAction(ShortcutAction action, bool isRepeat)
         }
     }
 
+    // One throttle for both modes, so holding the key does not cycle past the
+    // windows on every auto-repeat.
     if (isRepeat && ++m_taskAltCount < 3)
         return;
     m_taskAltCount = 0;
+
+    if (isMultitaskView) {
+        m_multitaskView->switchSameApp(isPrev);
+        return;
+    }
 
     if (m_quickSwitchPending) {
         resetQuickSwitch();
         stepTaskSwitcher(false, false);
     }
 
-    const bool isSameApp = (action == ShortcutAction::TaskSwitchSameAppNext
-                            || action == ShortcutAction::TaskSwitchSameAppPrev);
-    const bool isPrev = (action == ShortcutAction::TaskSwitchPrev
-                         || action == ShortcutAction::TaskSwitchSameAppPrev);
-    stepTaskSwitcher(isSameApp, isPrev);
+    stepTaskSwitcher(isSameAppSwitch, isPrev);
 }
 
 void ShortcutRunner::onQuickSwitchTimeout()

@@ -32,6 +32,7 @@ public:
     virtual void updatePartialFactor(qreal progress) = 0;
     virtual void immediatelyExit() = 0;
     virtual void commitGesture(bool triggered) = 0;
+    virtual void switchSameApp(bool prev) = 0;
 };
 
 Q_DECLARE_INTERFACE(IMultitaskView, "org.deepin.treeland.v1.MultitaskViewInterface")

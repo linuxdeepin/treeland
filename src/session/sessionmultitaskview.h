@@ -25,6 +25,7 @@ public:
     void updatePartialFactor(qreal progress) override;
     void immediatelyExit() override;
     void commitGesture(bool triggered) override;
+    void switchSameApp(bool prev) override;
 
 protected:
     void deactivate() override;

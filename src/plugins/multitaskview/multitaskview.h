@@ -63,6 +63,7 @@ public:
     void immediatelyExit() override;
     Status status() const;
     void commitGesture(bool triggered) override;
+    void switchSameApp(bool prev) override;
     void setStatus(Status status);
     void updatePartialFactor(qreal progress) override;
     ActiveReason activeReason() const;
@@ -82,6 +83,7 @@ Q_SIGNALS:
     void activeReasonChanged();
     void partialFactorChanged();
     void aboutToExit(); // Focus has been handled, waiting for exit
+    void sameAppSwitchRequested(bool prev);
 
 public Q_SLOTS:
     void exit(SurfaceWrapper *surface = nullptr, bool immediately = false, bool restoreFocus = true);

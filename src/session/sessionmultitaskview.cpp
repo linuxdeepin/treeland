@@ -80,6 +80,14 @@ void SessionMultitaskView::commitGesture(bool triggered)
     }
 }
 
+void SessionMultitaskView::switchSameApp(bool prev)
+{
+    if (isActive()) {
+        if (auto *impl = view())
+            impl->switchSameApp(prev);
+    }
+}
+
 void SessionMultitaskView::immediatelyExit()
 {
     if (auto *impl = view())

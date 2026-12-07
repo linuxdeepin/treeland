@@ -51,6 +51,42 @@ Item {
         function onAboutToExit() {
             surfaceModel.updateZOrder()
         }
+        function onSameAppSwitchRequested(prev) {
+            root.switchSameApp(prev)
+        }
+    }
+
+    // Move the highlight to the next/previous window of the same application.
+    // The shortcut path uses this too, since it consumes the key press.
+    function switchSameApp(prev) {
+        const repeater = windowLoader.item
+        // The delegates animate through Behavior with the same duration as this
+        // transition, so its running state is the completion signal.
+        if (!visible || !loaderFinished || !repeater
+                || surfaceGridView.state !== "taskview" || enterTransition.running)
+            return
+        // Focus can sit on a delegate (hover or a previous switch) and a non
+        // FocusScope root reports activeFocus false then, so find the selected
+        // delegate first. Only the grid holding the selection may switch: focus
+        // is unique per QML window, while several output grids can be visible.
+        let base = -1
+        for (let i = 0; i < repeater.count; ++i) {
+            const delegate = repeater.itemAt(i)
+            if (delegate && delegate.activeFocus) {
+                base = i
+                break
+            }
+        }
+        // Without a focused delegate, count from the most recently used window
+        // (model row 0) so a plain keyboard entry still moves the highlight.
+        if (base < 0) {
+            if (!root.activeFocus)
+                return
+            base = 0
+        }
+        const target = prev ? surfaceModel.prevSameAppIndex(base)
+                            : surfaceModel.nextSameAppIndex(base)
+        repeater.itemAt(target)?.forceActiveFocus()
     }
 
     Flickable {
@@ -88,6 +124,7 @@ Item {
         ]
         transitions: [
             Transition {
+                id: enterTransition
                 to: "taskview"
                 enabled: root.enableAnimation
                 SequentialAnimation {
@@ -352,12 +389,6 @@ Item {
                             } else if (event.key === Qt.Key_Delete) {
                                 wrapper.closeSurface()
                             }
-                        } else if (event.modifiers === Qt.AltModifier
-                                   && event.key === Qt.Key_QuoteLeft && loaderFinished) {
-                            surfaceRepeater.itemAt(surfaceModel.nextSameAppIndex(index)).forceActiveFocus()
-                        } else if (event.modifiers === (Qt.AltModifier | Qt.ShiftModifier)
-                                   && event.key === Qt.Key_AsciiTilde && loaderFinished) {
-                            surfaceRepeater.itemAt(surfaceModel.prevSameAppIndex(index)).forceActiveFocus()
                         }
                     }
                     KeyNavigation.right: (loaderFinished && loadedWindowCount > 0) ? surfaceRepeater.itemAt(rightIndex) : null
