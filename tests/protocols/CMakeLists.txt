@@ -17,6 +17,10 @@ set(TREELAND_PROTOCOL_TEST_DSG_DATA_DIRS
 include(${CMAKE_CURRENT_SOURCE_DIR}/framework/ProtocolTest.cmake)
 
 add_subdirectory(drm)
+# Core wl_pointer behaviour: a cursor warp injected through
+# WaylandServer::setCursorPosition() must reach the focused client the way a
+# real pointer motion does.
+add_subdirectory(pointer-injected-motion)
 add_subdirectory(input-method-unstable-v2)
 add_subdirectory(virtual-keyboard-unstable-v1)
 add_subdirectory(wlr-data-control-unstable-v1)

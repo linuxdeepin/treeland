@@ -492,6 +492,12 @@ $ treeland-debug event key enter tap
 ok
 ```
 
+`move-cursor` and `event motion` inject the pointer motion a real move would
+produce, not only a cursor position change: the compositor scene gets the same
+hover update as with a real pointer and the focused client receives
+`wl_pointer.enter`/`motion`/`frame`, so cursor shapes (an I-beam over a text
+field) and client hover effects (a dock preview) follow the injected position.
+
 ### Image capture
 
 `screenshot` writes a PNG and prints the path it wrote (`/tmp/treeland-debug-
@@ -691,8 +697,8 @@ treeland-debug maximize 93824992268800
 
 | Command | Description |
 | --- | --- |
-| `move-cursor <x> <y>` | Move the cursor to `(x, y)`. |
-| `event motion <x> <y>` | Move the cursor to `(x, y)`. |
+| `move-cursor <x> <y>` | Warp the cursor to `(x, y)` and inject the matching pointer motion (hover, cursor shape and client hover effects update). |
+| `event motion <x> <y>` | Same as `move-cursor`. |
 | `event button <btn> [press\|release\|click]` | Send a pointer button; `btn` = `left\|right\|middle\|<code>` (default `click`). |
 | `event key <key> [press\|release\|tap]` | Send a keyboard event; `key` = name or raw Linux evdev keycode (default `tap`). |
 
