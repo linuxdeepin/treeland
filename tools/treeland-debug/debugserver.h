@@ -77,7 +77,7 @@ private:
     // --- Internal handler overloads (JSON-body / param-based) ---
     // Used by both the HTTP POST routes and the MCP tools/call dispatcher so
     // that parameter extraction is not tied to QHttpServerRequest.
-    QJsonObject handleScene(const QString &target);
+    QJsonObject handleScene(const QString &target, const QString &item = QString());
     QJsonObject handleWindow(const QString &target);
     // @p want is -1 to read the switch, 1/0 to turn it on/off.
     QJsonObject handleDebug(int want);

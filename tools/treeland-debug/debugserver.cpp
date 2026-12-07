@@ -325,9 +325,9 @@ QJsonObject DebugServer::handleCursorWindow()
     });
 }
 
-QJsonObject DebugServer::handleScene(const QString &target)
+QJsonObject DebugServer::handleScene(const QString &target, const QString &item)
 {
-    return sessionRequest([this, target](Session &session) {
+    return sessionRequest([this, target, item](Session &session) {
         qint64 id = 0;
         if (!target.isEmpty()) {
             bool ok = false;
@@ -336,7 +336,7 @@ QJsonObject DebugServer::handleScene(const QString &target)
                 return QJsonObject{{"ok", false}, {"error", QStringLiteral("no window matches '%1'").arg(target)}};
         }
         QString tree;
-        if (!waitSlot(session.replica->getSceneTree(id), m_timeoutMs, &tree))
+        if (!waitSlot(session.replica->getSceneTree(id, item), m_timeoutMs, &tree))
             return QJsonObject{{"ok", false}, {"error", "getSceneTree() failed"}};
         return QJsonObject{{"ok", true}, {"data", tree}};
     });
@@ -345,7 +345,7 @@ QJsonObject DebugServer::handleScene(const QString &target)
 QJsonObject DebugServer::handleScene(const QHttpServerRequest &request)
 {
     const auto query = request.query();
-    return handleScene(query.queryItemValue("target"));
+    return handleScene(query.queryItemValue("target"), query.queryItemValue("item"));
 }
 
 QJsonObject DebugServer::handleWindow(const QString &target)
@@ -985,11 +985,15 @@ QJsonObject DebugServer::mcpToolsList() const
             },
             QJsonObject{
                 {"name", "scene"},
-                {"description", "Dump the QtQuick scene tree of a specific window (by id or appId), or the whole render scene if no target is given. Useful for inspecting menus, popups and decorations."},
+                {"description", "Dump the QtQuick scene tree of a specific window (by id or appId), or the whole render scene if no target is given. Useful for inspecting menus, popups and decorations. With 'item', print every property of that one item instead of the tree."},
                 {"inputSchema", QJsonObject{
                     {"type", "object"},
                     {"properties", QJsonObject{
-                        {"target", targetSchema("Window id (number) or appId (string). Omit for the whole scene.")}
+                        {"target", targetSchema("Window id (number) or appId (string). Omit for the whole scene.")},
+                        {"item", QJsonObject{
+                            {"type", "string"},
+                            {"description", "Item selector inside the target window: an objectName, or a '/'-separated child index path such as 0/2. Omit to dump the whole tree."}
+                        }}
                     }},
                     {"additionalProperties", false}
                 }}
@@ -1227,7 +1231,7 @@ QJsonArray DebugServer::mcpDispatchTool(const QString &name, const QJsonObject &
     if (name == "window")
         return formatJson(handleWindow(targetToString(args.value("target"))));
     if (name == "scene")
-        return formatJson(handleScene(targetToString(args.value("target"))));
+        return formatJson(handleScene(targetToString(args.value("target")), args.value("item").toString()));
     if (name == "debug") {
         const QString state = args.value("state").toString().toLower();
         if (state.isEmpty())
@@ -1418,7 +1422,8 @@ void DebugServer::handleWebSocketMessage(QWebSocket *socket, const QString &mess
             result = QJsonObject{{"ok", false}, {"error", "state must be 'on' or 'off'"}};
     } else if (command == "scene") {
         const QString target = obj.value("target").toString();
-        result = sessionRequest([this, target](Session &session) {
+        const QString item = obj.value("item").toString();
+        result = sessionRequest([this, target, item](Session &session) {
             qint64 id = 0;
             if (!target.isEmpty()) {
                 bool ok = false;
@@ -1427,7 +1432,7 @@ void DebugServer::handleWebSocketMessage(QWebSocket *socket, const QString &mess
                     return QJsonObject{{"ok", false}, {"error", QStringLiteral("no window matches '%1'").arg(target)}};
             }
             QString tree;
-            if (!waitSlot(session.replica->getSceneTree(id), m_timeoutMs, &tree))
+            if (!waitSlot(session.replica->getSceneTree(id, item), m_timeoutMs, &tree))
                 return QJsonObject{{"ok", false}, {"error", "getSceneTree() failed"}};
             return QJsonObject{{"ok", true}, {"data", tree}};
         });

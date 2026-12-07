@@ -115,6 +115,10 @@ struct ParseResult
     // maximize/fullscreen/move/resize/workspace/screenshot-window/watch.
     QString target;
 
+    // scene: optional item selector inside the target window's scene tree
+    // (objectName, or a '/'-separated child index path).
+    QString item;
+
     // Integer coordinates/size for move/resize/workspace.
     int x = 0;
     int y = 0;

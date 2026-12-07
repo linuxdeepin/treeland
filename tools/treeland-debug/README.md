@@ -413,8 +413,8 @@ treeland-debug top — 2026-11-18T14:32:07  (clients: 2  windows: 3)
   93824992269056  layer-shell    dde-dock                Normal      no           0  1920x40+0+1040      C (under cursor)
 ```
 
-`scene [id]` -- the QtQuick item tree behind a window (or the whole render
-scene), pre-formatted by the compositor: `ClassName "objectName" [x,y WxH]
+`scene [id] [item]` -- the QtQuick item tree behind a window (or the whole
+render scene), pre-formatted by the compositor: `ClassName "objectName" [x,y WxH]
 vis=<0|1> z=<z> op=<opacity>`, where `vis=0` marks an item that is not
 visible (its own or an ancestor's `visible` is false):
 
@@ -425,6 +425,25 @@ TreelandWindow [0.0,0.0 800.0x600.0] vis=1 z=0.0 op=1.00
     QQuickText "titleLabel" [12.0,8.0 120.0x24.0] vis=1 z=0.0 op=1.00
   QQuickItem "surfaceContent" [0.0,40.0 800.0x560.0] vis=1 z=0.0 op=1.00
   QQuickPopupItem "popup" [200.0,300.0 240.0x120.0] vis=0 z=3.0 op=0.00
+```
+
+With a second argument, `scene` prints every property of that one item instead
+of the tree. The item is selected by `objectName`, or -- for items without a
+name -- by a `/`-separated child index path from the window's root item, where
+`0/2` is the third child of the first child:
+
+```console
+$ treeland-debug scene 93824992268800 titleLabel
+QQuickText "titleLabel" [12.0,8.0 120.0x24.0] vis=1 z=0.0 op=1.00
+  objectName: titleLabel
+  x: 12
+  y: 8
+  width: 120
+  height: 24
+  visible: true
+  opacity: 1
+  parent: QQuickRectangle(0x...)
+  ...
 ```
 
 `events` -- a live stream, one line per event: time, event type (the same names
@@ -630,7 +649,7 @@ Run `treeland-debug <command>` for any of the following.
 | `idle` | Show the idle state (time since the last input activity), whether idle is inhibited, and every idle-inhibit source (window/idle-inhibitor or screensaver) holding it off. |
 | `shortcuts` | List the registered shortcuts (key bindings and touchpad gestures). |
 | `top [interval-ms]` | Live, `top`-like refreshing view of clients and windows (default 1000 ms, Ctrl+C to quit). Includes an idle summary line. |
-| `scene [id]` | Dump the QtQuick scene tree of one window (by `id`/`appId`) or, with no id, the whole render scene. Useful for inspecting menus, popups and decorations that do not show up in the layout `tree`. |
+| `scene [id] [item]` | Dump the QtQuick scene tree of one window (by `id`/`appId`) or, with no id, the whole render scene. Useful for inspecting menus, popups and decorations that do not show up in the layout `tree`. With `item` (an `objectName` or a `/`-separated child index path), print every property of that item instead of the tree. |
 
 `shortcuts` prints a header row and then one line per registered shortcut —
 name, trigger (`Ctrl+Alt+T`, `swipe 3-finger left`, `hold 4-finger`), target
@@ -804,7 +823,7 @@ OPTIONS preflight is handled, so a browser frontend can call the API directly.
 | GET | `/api/window` | `?target=...` | One window's full record (the same JSON `treeland-debug --json window <id>` prints) |
 | GET | `/api/debug` | — | Treeland's `remoteDebug` switch: `{enabled, uid}` |
 | POST | `/api/debug` | `{"state":"on\|off"}` | Turn the switch on or off. The server cannot escalate, so a switch that needs root fails with the reason instead of prompting. It also blocks its event loop while `dde-dconfig` answers (a 3 s budget for the set and the read-back together), so live subscriptions stall for that long at worst. |
-| GET | `/api/scene` | `?target=...` | QtQuick scene tree of a window (or the whole scene if `target` is omitted), as pre-formatted text |
+| GET | `/api/scene` | `?target=...&item=...` | QtQuick scene tree of a window (or the whole scene if `target` is omitted), as pre-formatted text; with `item`, that item's properties instead |
 | GET | `/api/events` | `?since=N` | Debug events after seq N |
 | GET | `/api/screenshot/output` | `?name=...` | PNG bytes (`image/png`) |
 | GET | `/api/screenshot/window` | `?target=...` | PNG bytes (`image/png`) |
@@ -881,7 +900,7 @@ The 27 available tools mirror the HTTP REST API and CLI commands:
 | `cursor_window` | — | Window under cursor id |
 | `window` | `target` | One window's full record |
 | `debug` | `state?` | Read (`state` omitted) or write (`"on"`/`"off"`) the `remoteDebug` switch |
-| `scene` | `target?` | QtQuick scene tree of a window (or whole scene) |
+| `scene` | `target?, item?` | QtQuick scene tree of a window (or whole scene); with `item`, that item's properties |
 | `events` | `since?` | Debug events after seq N |
 | `activate` | `target` | Activate window |
 | `close` | `target` | Close window |

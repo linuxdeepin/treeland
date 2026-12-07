@@ -184,6 +184,10 @@ private Q_SLOTS:
     void testParseWatch();
     void testParseWatchWithInterval();
     void testParseWatchInvalidInterval();
+    void testParseSceneNoArgs();
+    void testParseSceneWindow();
+    void testParseSceneItem();
+    void testParseSceneTooManyArgs();
 
     // --- parseCommand: unknown command ---
     void testParseUnknownCommand();
@@ -2022,6 +2026,46 @@ void TreelandDebugTest::testParseWatchInvalidInterval()
                                    { QStringLiteral("42"), QStringLiteral("-100") });
     QVERIFY(rNeg.ok);
     QCOMPARE(rNeg.intervalMs, 250);
+}
+
+// ---------------------------------------------------------------------------
+// parseCommand: scene
+// ---------------------------------------------------------------------------
+
+void TreelandDebugTest::testParseSceneNoArgs()
+{
+    const auto r = parseCommand(QStringLiteral("scene"), {});
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::Scene);
+    QVERIFY(r.target.isEmpty());
+    QVERIFY(r.item.isEmpty());
+}
+
+void TreelandDebugTest::testParseSceneWindow()
+{
+    const auto r = parseCommand(QStringLiteral("scene"), { QStringLiteral("42") });
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::Scene);
+    QCOMPARE(r.target, QStringLiteral("42"));
+    QVERIFY(r.item.isEmpty());
+}
+
+void TreelandDebugTest::testParseSceneItem()
+{
+    const auto r = parseCommand(QStringLiteral("scene"),
+                                { QStringLiteral("42"), QStringLiteral("0/2") });
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::Scene);
+    QCOMPARE(r.target, QStringLiteral("42"));
+    QCOMPARE(r.item, QStringLiteral("0/2"));
+}
+
+void TreelandDebugTest::testParseSceneTooManyArgs()
+{
+    const auto r = parseCommand(QStringLiteral("scene"),
+                                { QStringLiteral("42"), QStringLiteral("0/2"), QStringLiteral("x") });
+    QVERIFY(!r.ok);
+    QCOMPARE(r.error, QStringLiteral("scene: usage: scene [id] [item]"));
 }
 
 // ---------------------------------------------------------------------------

@@ -73,8 +73,10 @@ public:
     qint64 windowUnderCursor() override;
     // ---- QtQuick scene inspection ----
     // Dumps the QQuickItem hierarchy of a window (id != 0) or the whole
-    // render window (id == 0) as a pre-formatted text tree.
-    QString getSceneTree(qint64 id) override;
+    // render window (id == 0) as a pre-formatted text tree. With a non-empty
+    // @p item (objectName or '/'-separated child index path) prints that
+    // item's properties instead.
+    QString getSceneTree(qint64 id, QString item) override;
 
 protected:
     // Observes input events delivered to the render window. Installed lazily

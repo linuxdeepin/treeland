@@ -559,7 +559,8 @@ QString helpText()
         "  top [interval-ms]          Live, top-like refreshing view (default 1000ms)\n"
         "  events [interval-ms]      Real-time input event stream (default 50ms)\n"
         "  watch <id> [interval-ms]  Monitor a window's changes (default 250ms)\n"
-        "  scene [id]                Dump the QtQuick scene tree (a window id, or the whole scene)\n"
+        "  scene [id] [item]         Dump the QtQuick scene tree (a window id, or the whole scene);\n"
+        "                             with item (objectName or 0/2/1 child index path), print its properties\n"
         "Window control (target by numeric id or appId):\n"
         "  activate <id>              Activate (focus) a window\n"
         "  close <id>                 Close a window\n"
@@ -1507,7 +1508,7 @@ static int runCommand(Session &session, int timeoutMs, bool json, int previewOpt
                 return fail(QStringLiteral("no window matches '%1'").arg(parsed.target));
         }
         QString tree;
-        if (!waitSlot(replica->getSceneTree(id), timeoutMs, &tree))
+        if (!waitSlot(replica->getSceneTree(id, parsed.item), timeoutMs, &tree))
             return fail("getSceneTree() failed");
         if (json)
             printJson(QJsonDocument(QJsonObject{{"sceneTree", tree}}));
