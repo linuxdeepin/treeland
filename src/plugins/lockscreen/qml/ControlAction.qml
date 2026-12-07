@@ -15,8 +15,9 @@ RowLayout {
 
     Connections {
         target: GreeterProxy
-        function onPrepareForSleep() {
-            powerItem.expand = false
+        function onPreparingForSleepChanged() {
+            if (GreeterProxy.preparingForSleep)
+                powerItem.expand = false
         }
     }
 

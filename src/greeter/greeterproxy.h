@@ -44,6 +44,7 @@ class GreeterProxy
     Q_PROPERTY(int     failedAttempts   READ failedAttempts   NOTIFY failedAttemptsChanged)
     Q_PROPERTY(bool    authPending      READ authPending      NOTIFY authPendingChanged)
     Q_PROPERTY(bool    showShutdownView READ showShutdownView WRITE  setShowShutdownView NOTIFY showShutdownViewChanged)
+    Q_PROPERTY(bool    preparingForSleep READ preparingForSleep NOTIFY preparingForSleepChanged)
     Q_PROPERTY(WaylandServer::ShutdownMenuFocus shutdownMenuFocus READ shutdownMenuFocus NOTIFY shutdownMenuFocusChanged)
     Q_PROPERTY(bool    showAnimation    READ showAnimation    NOTIFY showAnimationChanged)
     Q_PROPERTY(bool    hasActiveSession READ hasActiveSession NOTIFY hasActiveSessionChanged)
@@ -136,6 +137,14 @@ public:
      * @return true if shutdown view is shown
      */
     inline bool showShutdownView() const { return m_showShutdownView; };
+
+    /**
+     * @brief Get whether logind is preparing the system for sleep
+     * QML keeps the lock screen visible while this is true.
+     *
+     * @return true between PrepareForSleep(true) and PrepareForSleep(false)
+     */
+    inline bool preparingForSleep() const { return m_preparingForSleep; };
 
     /**
      * @brief Get the button the shutdown view should focus when it opens
@@ -300,7 +309,6 @@ Q_SIGNALS:
     void informationMessage(const QString &message);
 
     void switchUser();
-    void prepareForSleep();
 
     void socketDisconnected();
     void initialUserSelected();
@@ -342,6 +350,9 @@ Q_SIGNALS:
 
     /** @brief Emitted when showShutdownView changes. See showShutdownView() */
     void showShutdownViewChanged (bool showShutdownView);
+
+    /** @brief Emitted when preparingForSleep changes. See preparingForSleep() */
+    void preparingForSleepChanged(bool preparingForSleep);
 
     /** @brief Emitted when shutdownMenuFocus changes. See shutdownMenuFocus() */
     void shutdownMenuFocusChanged(WaylandServer::ShutdownMenuFocus focus);
@@ -415,6 +426,7 @@ private:
     int  m_failedAttempts   { 0     };
     QString m_authenticationUser;
     bool m_showShutdownView { false };
+    bool m_preparingForSleep { false };
     WaylandServer::ShutdownMenuFocus m_shutdownMenuFocus { WaylandServer::ShutdownMenuFocus::None };
     bool m_showAnimation    { true  };
     bool m_hasActiveSession { false };

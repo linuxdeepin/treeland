@@ -42,7 +42,8 @@ FocusScope {
         opacity: 0.0
         transformOrigin: Item.Center
         scale: GreeterProxy.isLocked ? 1.2 : 1
-        state: (GreeterProxy.isLocked || GreeterProxy.undecided || GreeterProxy.showShutdownView) ? "Show" : "Hide"
+        state: (GreeterProxy.isLocked || GreeterProxy.undecided || GreeterProxy.showShutdownView
+                || GreeterProxy.preparingForSleep) ? "Show" : "Hide"
         states: [
             State {
                 name: "Show"
