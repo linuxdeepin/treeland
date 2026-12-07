@@ -379,6 +379,8 @@ Item {
                         contentItem: Text {
                             text: wrapper.shellSurface.title
                             elide: Qt.ElideRight
+                            font.family: root.multitaskview.desktop.config.font
+                            font.pointSize: root.multitaskview.desktop.config.fontSize / 10
                         }
                         background: Item {
                             Rectangle {
