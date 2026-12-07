@@ -2476,6 +2476,7 @@ void SurfaceWrapper::setHideByShowDesk(bool show)
         return;
 
     m_hideByshowDesk = show;
+    updateVisible();
 }
 
 void SurfaceWrapper::setHideByLockScreen(bool hide)
