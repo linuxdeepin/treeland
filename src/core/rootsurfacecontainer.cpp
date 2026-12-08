@@ -101,7 +101,8 @@ void RootSurfaceContainer::init(WServer *server)
     m_dragSurfaceItem->setFlags(WSurfaceItem::DontCacheLastBuffer);
 
     QObject::connect(m_cursor, &WCursor::positionChanged, this, [this] {
-        m_dragSurfaceItem->setPosition(m_cursor->position());
+        if (m_dragSurfaceItem->surface())
+            m_dragSurfaceItem->setPosition(m_cursor->position());
         updateCursorOutput();
     });
 
