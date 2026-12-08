@@ -66,6 +66,7 @@ private Q_SLOTS:
     void testFormatRegionAtLimit();
     void testFormatRegionOverLimit();
     void testParseLogLevel();
+    void testPolkitPromptMode();
 
     // --- REPL completion ---
     void testCompletionCommandWords();
@@ -480,6 +481,39 @@ void TreelandDebugTest::testParseLogLevel()
     QVERIFY(!ok);
     QCOMPARE(parseLogLevel(QString(), &ok), LogLevel::Info);
     QVERIFY(!ok);
+}
+
+// ---------------------------------------------------------------------------
+// polkit prompt location
+// ---------------------------------------------------------------------------
+
+void TreelandDebugTest::testPolkitPromptMode()
+{
+    const QString wayland = QStringLiteral("wayland");
+    const QString x11 = QStringLiteral("x11");
+    const QString tty = QStringLiteral("tty");
+
+    // A forced choice wins over what the session looks like.
+    QVERIFY(polkitPromptMode(true, false, true, wayland, false) == PolkitPrompt::Terminal);
+    QVERIFY(polkitPromptMode(false, true, true, tty, true) == PolkitPrompt::Graphical);
+    // ...but --tui cannot prompt without a controlling terminal.
+    QVERIFY(polkitPromptMode(true, false, false, tty, true) == PolkitPrompt::NoTerminal);
+    QVERIFY(polkitPromptMode(false, true, false, tty, true) == PolkitPrompt::Graphical);
+
+    // A graphical session has its own agent, even when the command came from a
+    // terminal window inside it.
+    QVERIFY(polkitPromptMode(false, false, true, wayland, false) == PolkitPrompt::Graphical);
+    QVERIFY(polkitPromptMode(false, false, true, x11, false) == PolkitPrompt::Graphical);
+    // A tty session (VT login, serial console) or an ssh session prompts on its
+    // own terminal; the session type is what tells them apart from a desktop.
+    QVERIFY(polkitPromptMode(false, false, true, tty, false) == PolkitPrompt::Terminal);
+    QVERIFY(polkitPromptMode(false, false, true, tty, true) == PolkitPrompt::Terminal);
+    QVERIFY(polkitPromptMode(false, false, true, QString(), false) == PolkitPrompt::Terminal);
+    // No terminal at all: a remote caller gets told to use `ssh -t`, a local one
+    // keeps the desktop agent.
+    QVERIFY(polkitPromptMode(false, false, false, tty, true) == PolkitPrompt::NoTerminal);
+    QVERIFY(polkitPromptMode(false, false, false, tty, false) == PolkitPrompt::Graphical);
+    QVERIFY(polkitPromptMode(false, false, false, wayland, true) == PolkitPrompt::Graphical);
 }
 
 // ---------------------------------------------------------------------------
