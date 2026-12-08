@@ -159,6 +159,14 @@ void SurfaceProxy::setSurface(SurfaceWrapper *newSurface)
                                        &SurfaceWrapper::heightChanged,
                                        this,
                                        &SurfaceProxy::updateImplicitSize);
+        m_sourceConnections << connect(m_proxySurface,
+                                       &SurfaceWrapper::widthChanged,
+                                       this,
+                                       &SurfaceProxy::updateProxySurfaceScale);
+        m_sourceConnections << connect(m_proxySurface,
+                                       &SurfaceWrapper::heightChanged,
+                                       this,
+                                       &SurfaceProxy::updateProxySurfaceScale);
 
         updateImplicitSize();
         updateProxySurfaceScale();
@@ -188,7 +196,7 @@ void SurfaceProxy::geometryChange(const QRectF &newGeo, const QRectF &oldGeo)
 
 void SurfaceProxy::updateProxySurfaceScale()
 {
-    if (size().isEmpty()) {
+    if (!m_proxySurface || size().isEmpty() || m_proxySurface->size().isEmpty()) {
         onSourceRadiusChanged();
         return;
     }
