@@ -283,6 +283,13 @@ void TestPlacement::recoverVisibilityPushesTitlebarDown()
 
     QCOMPARE(recovered.top(), 0.0);
     QCOMPARE(recovered.left(), 100.0);
+
+    // CSD window (invalid titlebarGeometry) must still be pushed below a top
+    // exclusive zone instead of staying buried by 20px.
+    const QRectF csdRecovered = Placement::recoverVisibility(
+        QRectF(100, 20, 400, 300), QRectF(), { QRectF(0, 48, 1000, 752) });
+    QCOMPARE(csdRecovered.top(), 48.0);
+    QCOMPARE(csdRecovered.left(), 100.0);
 }
 
 void TestPlacement::recoverVisibilityNoOpOnEmptyInput()
@@ -316,6 +323,51 @@ void TestPlacement::recoverVisibilityAcrossAreas_data()
     QTest::newRow("allAreasEmpty") << QRectF(100, 100, 400, 300)
                                     << QList<QRectF> { QRectF(), QRectF() }
                                     << QRectF(100, 100, 400, 300);
+
+    // Vertically stacked screens: B above A, where A has a 48px top dock.
+    // Dragging a window upward from A across A's top so its titlebar enters B
+    // must keep it on B rather than pulling it back down to A.
+    QTest::newRow("verticalDragAcrossDockIntoUpperScreen")
+        << QRectF(100, 900, 400, 600)
+        << QList<QRectF> { QRectF(0, 0, 1920, 1080), QRectF(0, 1128, 1920, 1032) }
+        << QRectF(100, 900, 400, 600);
+
+    // Titlebar straddling the boundary between upper screen B and lower screen A
+    // (no dock or thin dock on A): the top edge is already visible on B, so it
+    // must not be pulled down to A's top edge.
+    QTest::newRow("verticalTitlebarStraddlingBoundary")
+        << QRectF(100, 1065, 400, 600)
+        << QList<QRectF> { QRectF(0, 0, 1920, 1080), QRectF(0, 1080, 1920, 1080) }
+        << QRectF(100, 1065, 400, 600);
+
+    // Titlebar buried inside lower screen A's 48px top dock (not visible on B):
+    // must be pushed down flush below A's dock.
+    QTest::newRow("verticalTitlebarUnderLowerDock")
+        << QRectF(100, 1105, 400, 600)
+        << QList<QRectF> { QRectF(0, 0, 1920, 1080), QRectF(0, 1128, 1920, 1032) }
+        << QRectF(100, 1128, 400, 600);
+
+    // Horizontally staggered screens (A lower than B): a window pushed above B
+    // while intersecting both B and A must snap to B's top (smallest shift),
+    // independent of output order.
+    QTest::newRow("staggeredOutputsSmallestTopShift")
+        << QRectF(1800, -20, 400, 700)
+        << QList<QRectF> { QRectF(1920, 500, 1920, 1080), QRectF(0, 0, 1920, 1080) }
+        << QRectF(1800, 0, 400, 700);
+
+    // Half-off-left window whose visible extent is swallowed when a left dock
+    // grows (48 -> 100): nudged just enough to keep MinVisibleExtent visible.
+    QTest::newRow("leftDockSwallowsHalfOffscreenMargin")
+        << QRectF(-732, 200, 800, 600)
+        << QList<QRectF> { QRectF(100, 0, 1820, 1080) }
+        << QRectF(-680, 200, 800, 600);
+
+    // Half-off-left window with 200px visible when a left dock grows to 100:
+    // still has 100px visible, so it stays untouched.
+    QTest::newRow("leftDockLeavesHalfOffscreenReachable")
+        << QRectF(-600, 200, 800, 600)
+        << QList<QRectF> { QRectF(100, 0, 1820, 1080) }
+        << QRectF(-600, 200, 800, 600);
 }
 
 void TestPlacement::recoverVisibilityAcrossAreas()

@@ -13,6 +13,10 @@
 // (tests/test_placement).
 namespace Placement {
 
+// Minimum logical-pixel extent kept inside a usable screen area by
+// recoverVisibility() so a dragged window remains reachable.
+inline constexpr qreal MinVisibleExtent = 20.0;
+
 // Cascade state is caller-owned (see WorkspaceModel); cascaded() below only
 // forwards to it, so the header does not need its definition.
 class CascadeSequencer;
@@ -94,10 +98,10 @@ bool shouldMigrateRestoreRects(const QRectF &previousItemGeometry,
 // window has to end up inside one area (e.g. re-placing on a smaller output
 // after a topology change).
 //
-// titlebarGeometry is in the SAME local coordinate space geometry itself is
-// defined in (i.e. not yet translated to geometry's position) — pass
-// surface->titlebarGeometry() as-is; this function translates it internally
-// using the (possibly adjusted) returned position.
+// titlebarGeometry is in geometry-local coordinates (not yet translated); if
+// invalid (e.g. CSD windows), geometry.top() is used. Top-edge clamping is
+// skipped when the top edge is already inside another candidate area; otherwise
+// the smallest downward shift across intersected areas is applied.
 //
 // Returns geometry unchanged if it is empty or no candidate area is usable.
 QRectF recoverVisibility(QRectF geometry,
