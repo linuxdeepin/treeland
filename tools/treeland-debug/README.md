@@ -172,6 +172,9 @@ receive an error explaining how to proceed.
                      enumerate other UIDs' runtime directories.)
 --name <name>        Remote object name (default: WindowTree)
 --timeout-ms <n>     Request timeout in milliseconds (default: 30000)
+--connect-timeout-ms <n>
+                     How long to wait for the compositor on startup, in
+                     milliseconds (default: 25000)
 --json               Emit machine-readable JSON instead of the text view
 --no-escalate        Do not attempt polkit privilege escalation; report the
                      requirement instead (scripts, CI)
@@ -206,13 +209,14 @@ Which candidate it fell back from is client-side discovery detail: that
 `(fallback from ...)` suffix is printed only with `--log-level debug`, and it also
 covers attaching to a `-<N>` instance of the preferred build type -- not only a
 cross-build-type fallback. `error`/`warning`/`info` behave identically today, because
-no current message is classed below Info. Each candidate is probed with `--timeout-ms` shared between the
-candidates still to be tried, but never for less than one short probe (about three
-seconds): a live socket answers in milliseconds, so a probe only bounds the wait for
-one that is slow or dead. A dead socket therefore delays the preferred instance
-without starving it, and discovery can take up to `--timeout-ms` plus one probe per
-candidate -- which also gives a compositor that publishes its source late the time
-to do so. An explicit `--url` or `$TREELAND_DEBUG_SOCKET` is used verbatim and tries
+no current message is classed below Info. Each candidate is probed with
+`--connect-timeout-ms` shared between the candidates still to be tried, but never for
+less than one short probe (about three seconds): a live socket answers in
+milliseconds, so a probe only bounds the wait for one that is slow or dead. A dead
+socket therefore delays the preferred instance without starving it, and discovery
+can take up to `--connect-timeout-ms` plus one probe per candidate -- which also
+gives a compositor that publishes its source late the time to do so. An explicit
+`--url` or `$TREELAND_DEBUG_SOCKET` is used verbatim and tries
 nothing else.
 
 ## Output format

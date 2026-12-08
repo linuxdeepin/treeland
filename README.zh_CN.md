@@ -157,6 +157,7 @@ local:...`），shell 模式则在进入时以 login 信息的形式给出同一
 | `--url <url>` | `$TREELAND_DEBUG_SOCKET`，否则自动：Debug 构建优先调试 socket 并回退到正式版 socket，再否则正式版 socket | Remote object host URL。 |
 | `--name <name>` | `WindowTree` | Remote object 名称。 |
 | `--timeout-ms <n>` | `30000` | 请求超时（毫秒，非负整数）。 |
+| `--connect-timeout-ms <n>` | `25000` | 启动时等待连接服务端的时间（毫秒，非负整数）。 |
 | `--json` | 关 | 为 `tree`/`cursor`/`windows`/`clients` 输出机器可读 JSON。 |
 | `--preview` | 自动 | 强制在终端内联显示截图预览（默认自动检测终端）。 |
 | `--no-preview` | 关 | 关闭终端内联截图预览。 |

@@ -186,6 +186,7 @@ lives at the pre-migration `/tmp/<name>` path:
 | `--url <url>` | `$TREELAND_DEBUG_SOCKET`, else auto: debug socket (debug build) with release fallback, else release socket | Remote object host URL. |
 | `--name <name>` | `WindowTree` | Remote object name. |
 | `--timeout-ms <n>` | `30000` | Request timeout in ms (non-negative integer). |
+| `--connect-timeout-ms <n>` | `25000` | How long to wait for the compositor on startup, in ms (non-negative integer). |
 | `--json` | off | Emit machine-readable JSON for `tree`/`cursor`/`windows`/`clients`. |
 | `--preview` | auto | Force inline image preview in terminal (auto-detected by default). |
 | `--no-preview` | off | Disable inline image preview. |

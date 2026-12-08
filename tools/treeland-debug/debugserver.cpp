@@ -22,11 +22,12 @@
 #include <algorithm>
 
 DebugServer::DebugServer(const QStringList &urls, const QString &name, int timeoutMs,
-                         QObject *parent)
+                         int connectTimeoutMs, QObject *parent)
     : QObject(parent)
     , m_urls(urls)
     , m_name(name)
     , m_timeoutMs(timeoutMs)
+    , m_connectTimeoutMs(connectTimeoutMs)
 {
 }
 
@@ -34,7 +35,7 @@ bool DebugServer::createSession(Session &session)
 {
     // Same rule as the one-shot client: an absent local socket cannot connect, so
     // probing it would only stall this request for a probe timeout.
-    return connectSession(session, treelandDebugExistingSocketUrls(m_urls), m_name, m_timeoutMs);
+    return connectSession(session, treelandDebugExistingSocketUrls(m_urls), m_name, m_connectTimeoutMs);
 }
 
 QJsonObject DebugServer::sessionRequest(const std::function<QJsonObject(Session &)> &work)
