@@ -3438,7 +3438,7 @@ bool SurfaceWrapper::socketEnabled() const
 
 void SurfaceWrapper::updateSurfaceSizeRatio()
 {
-    if (m_type == Type::XWayland && m_surfaceItem && window()) {
+    if (m_type == Type::XWayland && m_surfaceItem && (desktop() || window())) {
         // A destroyed wrapper can still be alive in the scene while its close
         // animation runs, and a QPointer can already be nulled by the
         // WToplevelSurface destructor. Neither is a programming error: there is
