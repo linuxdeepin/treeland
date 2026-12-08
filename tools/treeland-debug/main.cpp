@@ -58,6 +58,29 @@ void sigintHandler(int)
     }
 }
 
+// Ctrl+C has to end the process even when SIGINT arrived ignored: an ignored
+// disposition survives execve, so a launcher that ignores it (the pkexec
+// re-exec below, a background job, some terminals) would leave a stalled
+// connect phase uninterruptible -- the tool never looked at SIGINT before the
+// shell ran.  Take the signal over at startup instead of trusting what we
+// inherited, and terminate the way the default disposition would.
+void terminateOnSigint(int)
+{
+    struct sigaction sa {};
+    sa.sa_handler = SIG_DFL;
+    sigemptyset(&sa.sa_mask);
+    ::sigaction(SIGINT, &sa, nullptr);
+    ::raise(SIGINT);
+}
+
+void ownSigintDisposition()
+{
+    struct sigaction sa {};
+    sa.sa_handler = &terminateOnSigint;
+    sigemptyset(&sa.sa_mask);
+    ::sigaction(SIGINT, &sa, nullptr);
+}
+
 // RAII guard that, while alive, routes SIGINT (Ctrl+C) to
 // QCoreApplication::quit() instead of terminating the process. Used in the
 // shell so live commands (top/events/watch) can be interrupted back to the
@@ -1011,6 +1034,7 @@ void printSourceNotice(const QString &connectedUrl, const QStringList &candidate
 
 int main(int argc, char *argv[])
 {
+    ownSigintDisposition();
     QCoreApplication application(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("treeland-debug"));
     QCoreApplication::setApplicationVersion(QStringLiteral("1.0"));
