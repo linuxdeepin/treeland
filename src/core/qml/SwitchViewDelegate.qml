@@ -3,6 +3,7 @@
 
 import QtQuick
 import QtQuick.Shapes
+import Waylib.Server
 import Treeland
 import QtQuick.Layouts
 import org.deepin.dtk 1.0 as D
@@ -15,18 +16,15 @@ Item {
     property ListView sourceView: ListView.view
     property real contanReftWidth: Math.round((sourceView.fullheight - sourceView.titleheight - sourceView.vMargin) * ratio) + 2 * (sourceView.vSpacing + sourceView.borderMargin)
     property bool widthLimit: contanReftWidth > sourceView.delegateMaxWidth
+    readonly property real cardRadius: (sourceView && sourceView.enableDelegateRadius
+                                        && GraphicsInfo.api !== GraphicsInfo.Software)
+                                       ? surface.radius : 0
     height: sourceView.fullheight
-    width: contanReftWidth < sourceView.delegateMinWidth ? sourceView.delegateMinWidth
-                                                         : (contanReftWidth > sourceView.delegateMaxWidth
-                                                            ? sourceView.delegateMaxWidth : contanReftWidth)
+    width: Math.round(Math.max(sourceView.delegateMinWidth,
+                               Math.min(sourceView.delegateMaxWidth, contanReftWidth)))
 
     Item {
         id: contentItem
-        layer.enabled: true
-        layer.smooth: true
-        smooth: true
-        opacity: 0
-
         anchors.centerIn: parent
         height: sourceView.thumbnailheight
         width: parent.width - 2 * (sourceView.vSpacing + sourceView.borderMargin)
@@ -42,6 +40,10 @@ Item {
                 Rectangle {
                     anchors.fill: parent
                     opacity: 0.8
+                    topLeftRadius: windowItem.cardRadius
+                    topRightRadius: windowItem.cardRadius
+                    bottomLeftRadius: 0
+                    bottomRightRadius: 0
                 }
 
                 RowLayout {
@@ -51,19 +53,37 @@ Item {
                         leftMargin: sourceView.titleHMargin
                         rightMargin: sourceView.titleHMargin
                     }
-                    visible: parent.width > 2 * sourceView.iconSize.width ? true : false
+                    visible: parent.width > 2 * sourceView.iconSize.width
 
-                    /*
-                    Rectangle {
-                        Layout.preferredWidth: parent.width > sourceView.iconSize.width ? sourceView.iconSize.width : 0
-                        Layout.preferredHeight: parent.height > sourceView.iconSize.height ? sourceView.iconSize.height : 0
-                        Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
-                        color: "yellow"
+                    Loader {
+                        id: appIconLoader
+                        readonly property var iconBuffer: windowItem.surface?.appIcon ?? null
+                        active: !!iconBuffer
+                        visible: active
+                        Layout.preferredWidth: sourceView.iconSize.width
+                        Layout.preferredHeight: sourceView.iconSize.height
+                        Layout.alignment: Qt.AlignVCenter
+                        sourceComponent: Component {
+                            BufferItem {
+                                id: appIconItem
+                                implicitWidth: windowItem.sourceView?.iconSize.width ?? 0
+                                implicitHeight: windowItem.sourceView?.iconSize.height ?? 0
+                                smooth: true
+
+                                Binding {
+                                    target: appIconItem
+                                    property: "buffer"
+                                    value: appIconLoader.iconBuffer
+                                    when: !!appIconLoader.iconBuffer
+                                    restoreMode: Binding.RestoreNone
+                                }
+                            }
+                        }
                     }
-                    */
+
                     Text {
                         Layout.fillWidth: true
-                        Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
+                        Layout.alignment: Qt.AlignVCenter
                         text: {
                             const wrapper = windowItem.surface
                             const xdg = wrapper.shellSurface
@@ -89,51 +109,61 @@ Item {
             }
 
             Item {
+                id: previewContainer
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                clip: true
 
-                SurfaceProxy {
-                    id: proxy
-                    live: true
-                    anchors.centerIn: parent
-                    surface: windowItem.surface
-                    maxSize: Qt.size(parent.width, parent.height)
-                    radius: 0
+                Item {
+                    id: previewContent
+                    anchors.fill: parent
+                    layer.enabled: windowItem.cardRadius > 0
+                    layer.smooth: windowItem.cardRadius > 0
+                    opacity: windowItem.cardRadius > 0 ? 0 : 1
+
+                    SurfaceProxy {
+                        id: proxy
+                        live: true
+                        anchors.centerIn: parent
+                        surface: windowItem.surface
+                        maxSize: Qt.size(parent.width, parent.height)
+                        radius: 0
+                    }
+                }
+
+                Loader {
+                    anchors.fill: parent
+                    active: windowItem.cardRadius > 0
+                    sourceComponent: Shape {
+                        preferredRendererType: Shape.CurveRenderer
+                        ShapePath {
+                            strokeWidth: 0
+                            fillItem: previewContent
+                            PathRectangle {
+                                width: previewContent.width
+                                height: previewContent.height
+                                topLeftRadius: 0
+                                topRightRadius: 0
+                                bottomLeftRadius: windowItem.cardRadius
+                                bottomRightRadius: windowItem.cardRadius
+                            }
+                        }
+                    }
                 }
             }
         }
-    }
 
-    Shape {
-        x: contentItem.x
-        y: contentItem.y
-        width: contentItem.width
-        height: contentItem.height
-        preferredRendererType: Shape.CurveRenderer
-        ShapePath {
-            strokeWidth: 0
-            fillItem: contentItem
-            PathRectangle {
-                width: contentItem.width
-                height: contentItem.height
-                radius: sourceView.enableDelegateRadius ? surface.radius : 0
+        Rectangle {
+            visible: sourceView.enableDelegateBorders
+            anchors.fill: parent
+            color: "transparent"
+            opacity: 0.1
+            antialiasing: true
+            radius: windowItem.cardRadius
+            border {
+                color: "#000000"
+                width: 1
             }
-        }
-    }
-
-    Rectangle {
-        visible: sourceView.enableDelegateBorders
-        x: contentItem.x
-        y: contentItem.y
-        width: contentItem.width
-        height: contentItem.height
-        color: "transparent"
-        opacity: 0.1
-        antialiasing: true
-        radius: sourceView.enableDelegateRadius ? surface.radius : 0
-        border {
-            color: "#000000"
-            width: 1
         }
     }
 }
