@@ -534,6 +534,10 @@ QSGNode *WRegionHighlightItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNode
         auto *rect = static_cast<QSGSimpleRectNode*>(child);
         rect->setRect(QRectF(quad.rect));
         rect->setColor(quad.fill);
+        // Fade entries overlap while they age out; blending their alpha on
+        // top of each other would darken the fill. Overwrite instead.
+        if (QSGMaterial *material = rect->material())
+            material->setFlag(QSGMaterial::Blending, false);
         child = child->nextSibling();
     }
 
