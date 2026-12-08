@@ -17,15 +17,76 @@
 #include <QtConcurrentMap>
 #include <QQuickWindow>
 
+#include <linux/input-event-codes.h>
+
+#include <iterator>
 #include <ranges>
 
 WAYLIB_SERVER_USE_NAMESPACE
+
+namespace {
+// WSeat reports the evdev key code shifted by 8 as QKeyEvent::nativeScanCode.
+constexpr int XkbKeycodeOffset = 8;
+
+// Workspace shortcuts on the keypad, i.e. workspace 1 to 9. Workspaces that do not exist are
+// rejected by the caller of workspaceIndexForShortcut().
+constexpr int KeypadWorkspaceScanCodes[] = {
+    KEY_KP1 + XkbKeycodeOffset,
+    KEY_KP2 + XkbKeycodeOffset,
+    KEY_KP3 + XkbKeycodeOffset,
+    KEY_KP4 + XkbKeycodeOffset,
+    KEY_KP5 + XkbKeycodeOffset,
+    KEY_KP6 + XkbKeycodeOffset,
+    KEY_KP7 + XkbKeycodeOffset,
+    KEY_KP8 + XkbKeycodeOffset,
+    KEY_KP9 + XkbKeycodeOffset
+};
+
+// The same shortcut on the number row, where the key is the digit or its shifted symbol depending
+// on the layout.
+constexpr int WorkspaceNumKeys[] = { Qt::Key_1, Qt::Key_2, Qt::Key_3, Qt::Key_4, Qt::Key_5,
+                                     Qt::Key_6, Qt::Key_7, Qt::Key_8, Qt::Key_9 };
+constexpr int WorkspaceNumComposedKeys[] = { Qt::Key_Exclam,
+                                            Qt::Key_At,
+                                            Qt::Key_NumberSign,
+                                            Qt::Key_Dollar,
+                                            Qt::Key_Percent,
+                                            Qt::Key_AsciiCircum,
+                                            Qt::Key_Ampersand,
+                                            Qt::Key_Asterisk,
+                                            Qt::Key_ParenLeft };
+} // namespace
 
 Multitaskview::Multitaskview(QQuickItem *parent)
     : QQuickItem(parent)
     , m_status(Uninitialized)
     , m_activeReason(ShortcutKey)
 {
+}
+
+int Multitaskview::workspaceIndexForShortcut(quint32 nativeScanCode,
+                                             int key,
+                                             Qt::KeyboardModifiers modifiers) const
+{
+    const Qt::KeyboardModifiers shortcutModifiers = Qt::MetaModifier | Qt::ShiftModifier;
+    // Ignore modifiers that take no part in the shortcut, such as Qt::KeypadModifier.
+    const auto relevantModifiers = Qt::AltModifier | Qt::ControlModifier | shortcutModifiers;
+    if ((modifiers & relevantModifiers) != shortcutModifiers)
+        return -1;
+
+    // Shift turns a keypad digit into a navigation key (KP1 becomes KP_End), so the physical key is
+    // matched through its scan code instead.
+    for (int i = 0; i < int(std::size(KeypadWorkspaceScanCodes)); ++i) {
+        if (nativeScanCode == quint32(KeypadWorkspaceScanCodes[i]))
+            return i;
+    }
+
+    for (int i = 0; i < int(std::size(WorkspaceNumKeys)); ++i) {
+        if (key == WorkspaceNumKeys[i] || key == WorkspaceNumComposedKeys[i])
+            return i;
+    }
+
+    return -1;
 }
 
 DesktopEnvironment *Multitaskview::desktop() const
