@@ -255,7 +255,8 @@ QStringList debugCommandNames()
 static QStringList firstArgumentCandidates(const QString &command)
 {
     if (command == QLatin1String("event"))
-        return { QStringLiteral("motion"), QStringLiteral("button"), QStringLiteral("key") };
+        return { QStringLiteral("motion"), QStringLiteral("button"),
+                 QStringLiteral("scroll"), QStringLiteral("key") };
     if (command == QLatin1String("screenshot"))
         return { QStringLiteral("output"), QStringLiteral("window") };
     if (command == QLatin1String("debug"))
@@ -481,10 +482,9 @@ ParseResult parseCommand(const QString &command, const QStringList &args)
         return r;
     }
 
-    // ---- event motion|button|key ... ----
     if (command == QLatin1String("event")) {
         if (args.isEmpty()) {
-            r.error = QStringLiteral("event: usage: event motion|button|key ...");
+            r.error = QStringLiteral("event: usage: event motion|button|scroll|key ...");
             return r;
         }
         const QString sub = args[0];
@@ -515,6 +515,18 @@ ParseResult parseCommand(const QString &command, const QStringList &args)
             r.command = DebugCommand::EventButton;
             r.code = code;
             r.action = args.size() > 2 ? args[2] : QStringLiteral("click");
+            return r;
+        }
+        if (sub == QLatin1String("scroll")) {
+            if (args.size() != 2) {
+                r.error = QStringLiteral("event scroll: usage: event scroll <steps>");
+                return r;
+            }
+            r.steps = args[1].toInt(&r.ok);
+            if (r.ok)
+                r.command = DebugCommand::EventScroll;
+            else
+                r.error = QStringLiteral("event scroll: steps must be a signed integer");
             return r;
         }
         if (sub == QLatin1String("key")) {

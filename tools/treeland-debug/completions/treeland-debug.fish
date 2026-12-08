@@ -37,7 +37,7 @@ complete -c treeland-debug -n '__fish_use_subcommand' -a help -d 'Show the comma
 complete -c treeland-debug -n '__fish_use_subcommand' -a shell -d 'Start the interactive REPL'
 
 # The fixed first argument of the commands that have one.
-complete -c treeland-debug -n '__fish_seen_subcommand_from event' -a 'motion button key'
+complete -c treeland-debug -n '__fish_seen_subcommand_from event' -a 'motion button scroll key'
 complete -c treeland-debug -n '__fish_seen_subcommand_from screenshot' -a 'output window'
 complete -c treeland-debug -n '__fish_seen_subcommand_from debug' -a 'on off status'
 complete -c treeland-debug -n '__fish_seen_subcommand_from listen' -l port -r -d 'Port to bind'

@@ -20,7 +20,7 @@ _treeland_debug_commands='tree cursor windows window clients idle shortcuts scen
 _treeland_debug_first_arg()
 {
     case $1 in
-    event) echo 'motion button key' ;;
+    event) echo 'motion button scroll key' ;;
     screenshot) echo 'output window' ;;
     debug) echo 'on off status' ;;
     listen) echo '--port --host' ;;

@@ -149,6 +149,7 @@ private Q_SLOTS:
     void testParseEventUnknownSub();
     void testParseEventMotionTooFewArgs();
     void testParseEventMotion();
+    void testParseEventScroll();
     void testParseEventButtonTooFewArgs();
     void testParseEventButtonUnknown();
     void testParseEventButtonNamed();
@@ -511,7 +512,7 @@ void TreelandDebugTest::testCompletionFirstArgument()
     // the whole set for the command that has one.
     QCOMPARE(completionCandidates({ QStringLiteral("event"), QString() }),
              (QStringList{ QStringLiteral("motion"), QStringLiteral("button"),
-                           QStringLiteral("key") }));
+                           QStringLiteral("scroll"), QStringLiteral("key") }));
     QCOMPARE(completionCandidates({ QStringLiteral("screenshot"), QString() }),
              (QStringList{ QStringLiteral("output"), QStringLiteral("window") }));
     QCOMPARE(completionCandidates({ QStringLiteral("debug"), QString() }),
@@ -1703,14 +1704,14 @@ void TreelandDebugTest::testParseMoveCursorNegative()
 }
 
 // ---------------------------------------------------------------------------
-// parseCommand: event motion|button|key
+// parseCommand: event
 // ---------------------------------------------------------------------------
 
 void TreelandDebugTest::testParseEventNoSub()
 {
     const auto r = parseCommand(QStringLiteral("event"), {});
     QVERIFY(!r.ok);
-    QCOMPARE(r.error, QStringLiteral("event: usage: event motion|button|key ..."));
+    QCOMPARE(r.error, QStringLiteral("event: usage: event motion|button|scroll|key ..."));
 }
 
 void TreelandDebugTest::testParseEventUnknownSub()
@@ -1735,6 +1736,19 @@ void TreelandDebugTest::testParseEventMotion()
     QCOMPARE(r.command, DebugCommand::EventMotion);
     QCOMPARE(r.dx, 3.5);
     QCOMPARE(r.dy, 9.0);
+}
+
+void TreelandDebugTest::testParseEventScroll()
+{
+    const auto parse = [](const QString &steps) {
+        return parseCommand(QStringLiteral("event"), { QStringLiteral("scroll"), steps });
+    };
+    const auto r = parse(QStringLiteral("-3"));
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::EventScroll);
+    QCOMPARE(r.steps, -3);
+    QVERIFY(!parse(QStringLiteral("1.5")).ok);
+    QVERIFY(!parse(QStringLiteral("2147483648")).ok);
 }
 
 void TreelandDebugTest::testParseEventButtonTooFewArgs()

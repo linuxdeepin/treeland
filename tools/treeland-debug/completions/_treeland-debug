@@ -58,7 +58,7 @@ _treeland_debug()
         ;;
     args)
         case $first_argument in
-        event) _values 'event' motion button key ;;
+        event) _values 'event' motion button scroll key ;;
         screenshot) _values 'screenshot target' output window ;;
         debug) _values 'debug action' on off status ;;
         listen) _arguments '--port[port to bind]:port' '--host[address to bind]:address' ;;

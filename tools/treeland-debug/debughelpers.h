@@ -88,6 +88,7 @@ enum class DebugCommand {
     MoveCursor,
     EventMotion,
     EventButton,
+    EventScroll,
     EventKey,
     ScreenshotOutput,
     ScreenshotWindow,
@@ -133,6 +134,7 @@ struct ParseResult
     // Event injection: resolved button/key code and action string.
     int code = 0;
     QString action;
+    int steps = 0;
 
     // Screenshot: output name and file path.
     QString outputName;
