@@ -272,20 +272,26 @@ void Output::moveSurfaceWithTitlebarClamp(SurfaceWrapper *surface,
     }
     titlebarGeometry.translate(candidateGeo.topLeft());
 
-    if ((titlebarGeometry & validGeo).isEmpty()) {
+    if (!validGeo.isEmpty()) {
         if (titlebarGeometry.top() < validGeo.top()) {
-            candidateGeo.moveTop(candidateGeo.top() + validGeo.top() - titlebarGeometry.top());
-        } else if (titlebarGeometry.bottom() > validGeo.bottom()) {
-            candidateGeo.moveBottom(candidateGeo.bottom()
-                                    - (titlebarGeometry.bottom() - validGeo.bottom()));
+            const qreal dy = validGeo.top() - titlebarGeometry.top();
+            candidateGeo.translate(0, dy);
+            titlebarGeometry.translate(0, dy);
         }
-        // moveTop/moveBottom do not change left/right, so titlebarGeometry's
-        // horizontal extent is still valid for the check below.
-        if (titlebarGeometry.left() < validGeo.left()) {
-            candidateGeo.moveLeft(candidateGeo.left() + validGeo.left() - titlebarGeometry.left());
-        } else if (titlebarGeometry.right() > validGeo.right()) {
-            candidateGeo.moveRight(candidateGeo.right()
-                                   - (titlebarGeometry.right() - validGeo.right()));
+
+        if ((titlebarGeometry & validGeo).isEmpty()) {
+            if (titlebarGeometry.bottom() > validGeo.bottom()) {
+                candidateGeo.moveBottom(candidateGeo.bottom()
+                                        - (titlebarGeometry.bottom() - validGeo.bottom()));
+            }
+            // moveTop/moveBottom do not change left/right, so titlebarGeometry's
+            // horizontal extent is still valid for the check below.
+            if (titlebarGeometry.left() < validGeo.left()) {
+                candidateGeo.moveLeft(candidateGeo.left() + validGeo.left() - titlebarGeometry.left());
+            } else if (titlebarGeometry.right() > validGeo.right()) {
+                candidateGeo.moveRight(candidateGeo.right()
+                                       - (titlebarGeometry.right() - validGeo.right()));
+            }
         }
     }
 
@@ -1059,17 +1065,23 @@ void Output::arrangeNonLayerSurface(SurfaceWrapper *surface,
                        && surface->autoPlaceCursorOffset().has_value())) {
             // A layer surface changed the work area (a panel was added, removed or
             // resized), or a compositor-placed (cursor-hinted) window was resized:
-            // keep the window reachable in the updated area. Bounding the whole rect
-            // is what an area change needs -- an exclusive zone that grew moves an
-            // area edge under a fixed window, and re-clamping only the titlebar would
-            // leave most of its body under the panel -- while a plain resize keeps
-            // the position (a deliberately half-off-screen window must not be pulled
-            // back in).
+            // keep a window that used to fit the old work area inside the new one,
+            // and for a window already hanging off it only run recoverVisibility()
+            // so it is not pulled back in unless the panel swallows its reachable
+            // extent or covers its titlebar.
             if (!preMigrationPass) {
-                const auto constrained = previousArea != validGeo && !normalGeo.isEmpty()
-                    ? Placement::boundedTopLeft(normalGeo.topLeft(), clampSize, validGeo)
-                    : normalGeo.topLeft();
-                moveSurfaceWithTitlebarClamp(surface, constrained, clampSize);
+                if (previousArea != validGeo && !normalGeo.isEmpty()) {
+                    const QRectF clampRect(normalGeo.topLeft(), clampSize);
+                    if (previousArea.isEmpty() || previousArea.contains(clampRect)) {
+                        const auto constrained =
+                            Placement::boundedTopLeft(normalGeo.topLeft(), clampSize, validGeo);
+                        moveSurfaceWithTitlebarClamp(surface, constrained, clampSize);
+                    } else if (auto *root = WaylandServer::instance()->rootSurfaceContainer()) {
+                        root->ensureSurfaceNormalPositionValid(surface);
+                    }
+                } else {
+                    moveSurfaceWithTitlebarClamp(surface, normalGeo.topLeft(), clampSize);
+                }
             }
         }
         // Reaching this point means the surface is non-automatic and no

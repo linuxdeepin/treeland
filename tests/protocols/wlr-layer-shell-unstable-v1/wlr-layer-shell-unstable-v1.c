@@ -15,6 +15,8 @@ extern void layer_shell_read_state(void *data);
 extern void layer_shell_remove_primary_output(void *data);
 extern void layer_shell_add_output(void *data);
 extern void layer_shell_read_window_state(void *data);
+extern void layer_shell_simulate_drag_near_top(void *data);
+extern void layer_shell_read_exclusive_zone_state(void *data);
 struct events { uint32_t serial, width, height; unsigned int configure, closed; };
 static void configure(void *d, struct zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t width, uint32_t height) { (void)s; struct events *e=d; e->serial=serial; e->width=width; e->height=height; e->configure++; }
 static void closed(void *d, struct zwlr_layer_surface_v1 *s) { (void)s; ((struct events*)d)->closed++; }
@@ -67,8 +69,6 @@ int protocol_test_run(const char *socket) {
     if (wl_display_roundtrip(c.display) < 0)
         goto fail_removal;
 
-    // A mapped toplevel on the primary output: removing that output must move it
-    // to the remaining screen instead of leaving it outside every screen.
     stage = 9;
     struct xdg_toplevel_client window = {0};
     if (!xdg_toplevel_client_create_with_solid_buffer(&c, &window, 200, 150, 0xff00ff00u))
@@ -80,6 +80,37 @@ int protocol_test_run(const char *socket) {
     if (!invoke_on_server_thread(layer_shell_read_window_state, &window_state)
         || !window_state.mapped || !window_state.owns_primary || !window_state.inside_own_output)
         goto fail_removal;
+
+    // CSD drag near top panel (40px) must clamp below the panel.
+    stage = 101;
+    struct layer_shell_exclusive_zone_state ez = {0};
+    if (!invoke_on_server_thread(layer_shell_simulate_drag_near_top, &ez)
+        || ez.output_top_exclusive != 40 || ez.normal_y < 40)
+        goto fail_exclusive_zone;
+
+    // Growing top exclusive zone (40 -> 100) must push the dragged window down.
+    stage = 102;
+    zwlr_layer_surface_v1_set_size(layer, 1920, 100);
+    zwlr_layer_surface_v1_set_exclusive_zone(layer, 100);
+    wl_surface_commit(surface);
+    if (wl_display_roundtrip(c.display) < 0
+        || !invoke_on_server_thread(layer_shell_read_exclusive_zone_state, &ez)
+        || ez.output_top_exclusive != 100 || ez.valid_top != 100
+        || ez.normal_y < 100)
+        goto fail_exclusive_zone;
+
+    // Corner anchor + v5 exclusive_edge(TOP) must reserve the top zone.
+    stage = 103;
+    zwlr_layer_surface_v1_set_anchor(layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
+    zwlr_layer_surface_v1_set_exclusive_edge(layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP);
+    zwlr_layer_surface_v1_set_size(layer, 800, 140);
+    zwlr_layer_surface_v1_set_exclusive_zone(layer, 140);
+    wl_surface_commit(surface);
+    if (wl_display_roundtrip(c.display) < 0
+        || !invoke_on_server_thread(layer_shell_read_exclusive_zone_state, &ez)
+        || ez.output_top_exclusive != 140 || ez.valid_top != 140
+        || ez.normal_y < 140)
+        goto fail_exclusive_zone;
 
     // Remove the primary output while both layer surfaces and the window are
     // mapped, then keep removing outputs until none is left.
@@ -139,6 +170,7 @@ int protocol_test_run(const char *socket) {
         goto fail_removal;
 
     xdg_toplevel_client_destroy(&window); zwlr_layer_surface_v1_destroy(floating); zwlr_layer_surface_v1_destroy(layer); zwlr_layer_shell_v1_destroy(shell); wl_buffer_destroy(floatingBuffer); wl_buffer_destroy(buffer); wl_surface_destroy(floatingSurface); wl_surface_destroy(surface); wl_output_destroy(output); wl_shm_destroy(shm); wl_compositor_destroy(compositor); client_disconnect(&c); return 0;
+fail_exclusive_zone: fprintf(stderr, "wlr-layer-shell exclusive-zone failure at stage %u: top_exclusive=%d valid_top=%d normal_y=%d\n", stage, ez.output_top_exclusive, ez.valid_top, ez.normal_y);
 fail_removal: fprintf(stderr, "wlr-layer-shell output-removal failure at stage %u: primary=(before=%d after=%d) outputs=(before=%d after=%d) closed=(floating=%u explicit=%u) window=(mapped=%d owns-primary=%d owns-output=%d inside-own-output=%d)\n", stage, removal.primary_before, removal.primary_after, removal.outputs_before, removal.outputs_after, ef.closed, e.closed, window_state.mapped, window_state.owns_primary, window_state.owns_output, window_state.inside_own_output); if(window.toplevel)xdg_toplevel_client_destroy(&window); if(floating)zwlr_layer_surface_v1_destroy(floating); if(floatingBuffer)wl_buffer_destroy(floatingBuffer); if(floatingSurface)wl_surface_destroy(floatingSurface); zwlr_layer_surface_v1_destroy(layer); zwlr_layer_shell_v1_destroy(shell); wl_buffer_destroy(buffer); wl_surface_destroy(surface); wl_output_destroy(output); wl_shm_destroy(shm); wl_compositor_destroy(compositor); client_disconnect(&c); return 1;
 fail_layer: fprintf(stderr, "wlr-layer-shell failure at stage %u: configure=%u serial=%u size=%ux%u state=(wrapper=%d container=%d layer=%d anchor=%d exclusive-zone=%d top-margin=%d keyboard-exclusive=%d focused=%d)\n", stage, e.configure, e.serial, e.width, e.height, state.wrapper, state.container, state.layer, state.anchor, state.exclusive_zone, state.top_margin, state.keyboard_exclusive, state.focused); zwlr_layer_surface_v1_destroy(layer); if(buffer)wl_buffer_destroy(buffer); if(surface)wl_surface_destroy(surface); fail: if(stage < 2) fprintf(stderr, "wlr-layer-shell failure at stage %u: missing required global or wl_surface\n", stage); if(shell)zwlr_layer_shell_v1_destroy(shell); if(output)wl_output_destroy(output); if(shm)wl_shm_destroy(shm); if(compositor)wl_compositor_destroy(compositor); client_disconnect(&c); return 1;
 }

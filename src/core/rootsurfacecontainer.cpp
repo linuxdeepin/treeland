@@ -635,13 +635,13 @@ void RootSurfaceContainer::ensureSurfaceNormalPositionValid(SurfaceWrapper *surf
     QList<QRectF> outputRects;
     outputRects.reserve(outputs().size());
     for (auto o : std::as_const(outputs()))
-        outputRects << o->validGeometry();
+        outputRects << o->validGeometryForSurface(surface);
 
-    normalGeo = Placement::recoverVisibility(normalGeo,
-                                             surface->titlebarGeometry(),
-                                             outputRects);
-
-    surface->moveNormalGeometryInOutput(normalGeo.topLeft());
+    const auto recovered = Placement::recoverVisibility(normalGeo,
+                                                        surface->titlebarGeometry(),
+                                                        outputRects);
+    if (recovered.topLeft() != normalGeo.topLeft())
+        surface->moveNormalGeometryInOutput(recovered.topLeft());
 }
 
 OutputListModel *RootSurfaceContainer::outputModel() const

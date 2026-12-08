@@ -20,6 +20,7 @@ waylib 发布版本由 v4 修正为 v5，故 XML 的 `set_exclusive_edge` 已可
 | configure 后映射 | 对最新 configure serial 调用 `ack_configure`，再 attach 1920×40 shm buffer 并 commit | 同一 surface 映射为真实 `WLayerSurface` / `SurfaceWrapper`，进入 top-layer 的 output container；其 anchor、exclusive-zone、top margin、keyboard interactivity 与请求一致 | E |
 | exclusive keyboard | 映射 top-layer exclusive surface | 默认 seat container 的真实 `keyboardFocusSurface()` 是该 layer wrapper | E |
 | layer 变更 | `set_layer(overlay)` 后 commit | 同一 production wrapper 从 top container 迁移到 overlay container，`WLayerSurface::layer()` 为 overlay | E |
+| 独占区域扩大与拖拽窗口避让 | 将 CSD xdg-toplevel 拖到顶部 40px 面板内后调用 `ensureSurfaceNormalPositionValid()`；随后通过 `set_size` + `set_exclusive_zone` 把顶部独占区扩到 100px，再切换为角锚定（`TOP|LEFT`）+ v5 `set_exclusive_edge(TOP)` 扩到 140px | 拖拽释放后 CSD 窗口顶部被夹到 `>= 40`；独占区扩到 100px 与 140px 后，output `exclusiveZone().top()` 同步更新，拖拽后的窗口顶部下移至新独占区下方 | E |
 | output 移除（迁移） | 再创建一个 `get_layer_surface(output=NULL)` 的浮动 layer surface 与一个 mapped xdg-toplevel；compositor 线程 `wlr_output_destroy()` 当前主屏 | 主屏切到剩余 output；带显式 output 的 surface 收到 `closed`；浮动 surface 不被关闭（迁移到新主屏）；toplevel 的 `ownsOutput()` 仍非空且其几何中心落在该 output 内 | E |
 | output 移除（全部） | 继续销毁剩下的 output，直到没有 output | `primaryOutput()` 变为 `nullptr`，浮动 layer surface 收到 `closed`；compositor 不 abort（本用例回归 `Q_ASSERT(container)`） | E |
 | output 移除后所有权清理 | 全部 output 移除后读取仍然存活的 xdg-toplevel | toplevel 的 `ownsOutput()` 为 `nullptr`：不允许留下指向已删除 `Output` 的悬垂指针 | E |
