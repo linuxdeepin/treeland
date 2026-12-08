@@ -18,8 +18,6 @@
 #include <QSGNode>
 #include <QSGSimpleRectNode>
 #include <QVector>
-
-#include <utility>
 #include <algorithm>
 
 WAYLIB_SERVER_BEGIN_NAMESPACE
@@ -241,7 +239,7 @@ WRegionOverlay::OverlayQuads WRegionOverlay::overlayRects(const QRect &outputRec
     WPixmanRegion coveredRender;
     bool flushFullDone = false;
     bool renderFullDone = false;
-    for (const Entry *e : std::as_const(order)) {
+    for (const Entry *e : order) {
         const float alpha = alphaFor(*e, now);
         const QColor fill = colorWithFade(m_fillColor, alpha);
         const QColor border = colorWithFade(m_borderColor, alpha);
@@ -306,9 +304,6 @@ WRegionHighlightItem::WRegionHighlightItem(WOutputViewport *viewport, QQuickItem
     m_layer->setZ(1000000);
     m_layer->setOutputs({ viewport });
 
-    // update() is enough: inspectSceneAndScheduleFrames() marks the layer
-    // viewport dirty from the item's dirty list, so the output schedules the
-    // frame that lets sync() clear the expired quads.
     m_fadeTimer.setSingleShot(true);
     connect(&m_fadeTimer, &QTimer::timeout, this, &QQuickItem::update);
 }
@@ -366,23 +361,15 @@ void WRegionHighlightItem::setLayerEnabled(bool on)
 
 void WRegionHighlightItem::hide()
 {
-    if (!m_quads.isEmpty() || !m_renderQuads.isEmpty()) {
-        // Clear the quads and repaint once with the layer still enabled: the
-        // render pass then draws an empty (cleared) layer buffer. Disabling the
-        // layer here would leave the last red buffer on the plane, because
-        // nothing schedules the extra frame that would make it disappear.
-        m_quads.clear();
-        m_renderQuads.clear();
-        setVisible(true);
-        setLayerEnabled(true);
-        update();
-        return;
-    }
-    // The cleared frame has been drawn. Dropping the now-transparent layer
-    // changes nothing on screen, so this second step needs no frame.
-    if (isVisible())
+    const bool hadContent = !m_quads.isEmpty() || !m_renderQuads.isEmpty();
+    const bool wasVisible = isVisible();
+    m_quads.clear();
+    m_renderQuads.clear();
+    if (wasVisible)
         setVisible(false);
     setLayerEnabled(false);
+    if (wasVisible || hadContent)
+        update();
 }
 
 void WRegionHighlightItem::sync()
@@ -401,19 +388,13 @@ void WRegionHighlightItem::sync()
     const QRect output(0, 0,
                        qMax(1, qRound(m_viewport->width())),
                        qMax(1, qRound(m_viewport->height())));
-    // The overlay item is a sibling of the viewport (same parent), so its
-    // position is parent-relative, while damage arrives in window scene
-    // coordinates. Shift by the viewport's *scene* origin: on the primary
-    // output both are 0, but a secondary output sits at its layout position
-    // (e.g. 1440,0) and subtracting 0 put every quad 1440px off.
-    const QPointF itemPos = m_viewport->position();
-    const QPointF sceneOrigin = m_viewport->mapToScene(QPointF(0, 0));
+    const QPointF origin = m_viewport->position();
     // Read the process-wide appearance on every sync: treeland-debug changes
     // then apply to the next rendered frame without any per-output forwarding.
     m_overlay.setFillColor(highlightColor());
     m_overlay.setBorderColor(outlineColor());
     m_overlay.setFadeOutMs(fadeOutMs());
-    const auto quads = m_overlay.overlayRects(output, sceneOrigin.toPoint());
+    const auto quads = m_overlay.overlayRects(output, origin.toPoint());
     if (quads.flush.isEmpty() && quads.render.isEmpty()) {
         WSGDamageLog::debug() << "highlight: no overlay quads for" << output
                               << "- hiding";
@@ -421,17 +402,11 @@ void WRegionHighlightItem::sync()
         return;
     }
 
-    // A hidden item / disabled layer from an earlier hide() must come back
-    // for new entries; otherwise the overlay would never show again after
-    // one empty sync.
-    if (!isVisible())
-        setVisible(true);
-    setLayerEnabled(true);
-    // The item is a sibling of the viewport: place it at the viewport's
-    // parent-relative position, and let the nodes carry viewport-local
-    // coordinates (scene coordinates shifted by the scene origin).
-    if (position() != itemPos)
-        setPosition(itemPos);
+    // The item stays pinned at the viewport origin at full output size; the
+    // nodes carry viewport-local coordinates (scene coordinates shifted by
+    // that origin), so item position and node rects share one space.
+    if (position() != origin)
+        setPosition(origin);
     const QSizeF outputSize(output.width(), output.height());
     if (size() != outputSize)
         setSize(outputSize);
@@ -531,7 +506,7 @@ QSGNode *WRegionHighlightItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNode
     while (flushRoot->childCount() < m_quads.size())
         flushRoot->appendChildNode(new QSGSimpleRectNode);
     QSGNode *child = flushRoot->firstChild();
-    for (const auto &quad : std::as_const(m_quads)) {
+    for (const auto &quad : m_quads) {
         auto *rect = static_cast<QSGSimpleRectNode*>(child);
         rect->setRect(QRectF(quad.rect));
         rect->setColor(quad.fill);
@@ -550,7 +525,7 @@ QSGNode *WRegionHighlightItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNode
     }
     Q_ASSERT(!sgContext || renderRoot->childCount() == wantRender);
     child = renderRoot->firstChild();
-    for (const auto &quad : std::as_const(m_renderQuads)) {
+    for (const auto &quad : m_renderQuads) {
         if (!child)
             break;
         auto *rect = static_cast<QSGInternalRectangleNode*>(child);
