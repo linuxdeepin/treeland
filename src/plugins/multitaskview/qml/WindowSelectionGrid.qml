@@ -333,22 +333,25 @@ Item {
                         }
                     }
                     Keys.onPressed: function (event) {
+                        const workspace = root.multitaskview.desktop.workspace
+                        const workspaceIndex = root.multitaskview.workspaceIndexForShortcut(
+                            event.nativeScanCode, event.key, event.modifiers)
+                        // Only move to a workspace that exists; otherwise the key keeps its
+                        // navigation meaning.
+                        const targetWorkspace = workspaceIndex >= 0 && wrapper
+                            ? workspace.modelAt(workspaceIndex) : null
+                        if (targetWorkspace) {
+                            // KeyNavigation would move the focus here, because Shift turns a keypad
+                            // digit into a navigation key; accept the event and move the window.
+                            event.accepted = true
+                            workspace.moveSurfaceTo(wrapper, targetWorkspace.id)
+                            return
+                        }
                         if (event.modifiers === Qt.NoModifier) {
                             if (event.key === Qt.Key_Enter || event.key === Qt.Key_Return) {
                                 multitaskview.exit(wrapper)
                             } else if (event.key === Qt.Key_Delete) {
                                 wrapper.closeSurface()
-                            }
-                        } else if (event.modifiers === (Qt.MetaModifier | Qt.ShiftModifier)) {
-                            const workspaceNumKeys = [Qt.Key_1, Qt.Key_2, Qt.Key_3, Qt.Key_4, Qt.Key_5, Qt.Key_6]
-                            const workspaceNumComposedKeys = [Qt.Key_Exclam, Qt.Key_At, Qt.Key_NumberSign, Qt.Key_Dollar, Qt.Key_Percent, Qt.Key_AsciiCircum]
-                            if (workspaceNumKeys.includes(event.key)
-                                    || workspaceNumComposedKeys.includes(event.key)) {
-                                let index = workspaceNumKeys.includes(event.key) ?
-                                        workspaceNumKeys.indexOf(event.key) : workspaceNumComposedKeys.indexOf(event.key)
-                                const ws = root.multitaskview.desktop.workspace.modelAt(index)
-                                if (ws && wrapper)
-                                    root.multitaskview.desktop.workspace.moveSurfaceTo(wrapper, ws.id)
                             }
                         } else if (event.modifiers === Qt.AltModifier
                                    && event.key === Qt.Key_QuoteLeft && loaderFinished) {

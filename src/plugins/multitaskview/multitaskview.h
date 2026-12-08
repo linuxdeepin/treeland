@@ -7,6 +7,8 @@
 #include <QAbstractListModel>
 #include <QQuickItem>
 #include <QPointer>
+#include <Qt>
+
 Q_MOC_INCLUDE("surface/surfacecontainer.h")
 Q_MOC_INCLUDE("workspace/workspacemodel.h")
 Q_MOC_INCLUDE("output/output.h")
@@ -66,6 +68,13 @@ public:
     ActiveReason activeReason() const;
     qreal partialFactor() const override;
     void setActiveReason(ActiveReason activeReason);
+
+    // Returns the index (0-8) of the workspace that the Super+Shift shortcut moves the focused
+    // window to, or -1 when the key is not that shortcut. Whether that workspace exists is up to
+    // the caller.
+    Q_INVOKABLE int workspaceIndexForShortcut(quint32 nativeScanCode,
+                                             int key,
+                                             Qt::KeyboardModifiers modifiers) const;
 
 Q_SIGNALS:
     void desktopChanged();
