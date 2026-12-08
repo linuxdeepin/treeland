@@ -42,8 +42,8 @@
 4. runtime 目录：Debug 构建只加自己的；Release 构建扫描 `/run/user/*`（root 可访问任何用户的会话 socket）
 
 Debug 构建的候选名顺序是 `-dev` 再 Release 名，因此构建类型偏好优先于后缀实例。
-`--timeout-ms` 在各候选间共享，每个候选至少留约 3 秒的探测预算；一个死 socket 只会
-拖慢而不会饿死首选实例，所以探测总耗时可达 `--timeout-ms` 加每个候选一次探测。
+`--connect-timeout-ms` 在各候选间共享，每个候选至少留约 3 秒的探测预算；一个死 socket 只会
+拖慢而不会饿死首选实例，所以探测总耗时可达 `--connect-timeout-ms` 加每个候选一次探测。
 显式给了 `--url` 或 `$TREELAND_DEBUG_SOCKET` 就只用它，不再探测其它候选。
 
 `$TREELAND_DEBUG_SOCKET` 取 socket 路径或裸名（等价 `local:<值>`），带 scheme 的值原样

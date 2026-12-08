@@ -9,6 +9,8 @@
 --url <url>          远程对象 host URL（默认：$TREELAND_DEBUG_SOCKET，否则按构建类型探测）
 --name <name>        远程对象名（默认 WindowTree）
 --timeout-ms <n>     请求超时，毫秒（默认 30000）
+--connect-timeout-ms <n>
+                     启动时等待连接服务端，毫秒（默认 25000）
 --json               检查命令输出机器可读 JSON（与 listen API 返回的记录一致）
 --preview            强制在终端内联预览截图（默认自动探测）
 --no-preview         关闭内联预览

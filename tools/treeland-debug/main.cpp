@@ -530,6 +530,9 @@ QString helpText()
         "  --url <url>          Remote object host URL (default: $TREELAND_DEBUG_SOCKET,\n"
         "                       else the build-specific socket found by probing)\n"        "  --name <name>        Remote object name (default: WindowTree)\n"
         "  --timeout-ms <n>     Request timeout in milliseconds (default: 30000)\n"
+        "  --connect-timeout-ms <n>\n"
+        "                       How long to wait for the compositor on startup, in\n"
+        "                       milliseconds (default: 25000)\n"
         "  --json               Emit machine-readable JSON for every inspection command\n"
         "                       (the same JSON the `listen` API returns)\n"
         "  --preview            Force inline image preview in terminal (auto-detected by default)\n"
@@ -795,8 +798,8 @@ static void printSocketNotes(const QStringList &leftover, const QStringList &ina
 // Without root, a release socket that is switched off is not merely "slower to
 // answer": it is mode 0000 inside a directory we may not traverse, so
 // `geteuid() != 0` can neither stat() it nor connect to it -- a probe on it just
-// burns the whole --timeout-ms (30 s by default) before the password prompt that
-// would make it reachable.  Keep only the candidates our own credentials can
+// burns the whole --connect-timeout-ms (25 s by default) before the password
+// prompt that would make it reachable.  Keep only the candidates our own credentials can
 // reach.  The mode is a sufficient test because the only socket modes here are
 // 0000 (root only) and 0666 (open to every user, either the no-auth window or a
 // debug build) -- see treelandDebugSetSocketAccess().
@@ -1021,6 +1024,8 @@ int main(int argc, char *argv[])
     QString name = QStringLiteral("WindowTree");
     int timeoutMs = 30000;
     bool timeoutOk = true;
+    int connectTimeoutMs = 25000;
+    bool connectTimeoutOk = true;
     bool json = false;
     bool previewOpt = 0; // 0=auto-detect, 1=force on, 2=force off
     bool compatTree = false;
@@ -1056,6 +1061,16 @@ int main(int argc, char *argv[])
             timeoutMs = arg.mid(13).toInt(&ok);
             if (!ok)
                 timeoutOk = false;
+        } else if (arg == QLatin1String("--connect-timeout-ms")) {
+            bool ok = false;
+            connectTimeoutMs = next().toInt(&ok);
+            if (!ok)
+                connectTimeoutOk = false;
+        } else if (arg.startsWith(QLatin1String("--connect-timeout-ms="))) {
+            bool ok = false;
+            connectTimeoutMs = arg.mid(21).toInt(&ok);
+            if (!ok)
+                connectTimeoutOk = false;
         }
         else if (arg == QLatin1String("--preview"))
             previewOpt = 1;
@@ -1093,6 +1108,9 @@ int main(int argc, char *argv[])
 
     if (!timeoutOk || timeoutMs < 0)
         return fail("--timeout-ms must be a non-negative integer");
+
+    if (!connectTimeoutOk || connectTimeoutMs < 0)
+        return fail("--connect-timeout-ms must be a non-negative integer");
 
     if (!logLevelOk)
         return fail("--log-level must be one of error, warning, info, debug");
@@ -1168,7 +1186,7 @@ int main(int argc, char *argv[])
         const ParseResult parsed = parseCommand(command, commandArgs);
         if (!parsed.ok)
             return fail(parsed.error);
-        DebugServer server(candidateUrls, name, timeoutMs);
+        DebugServer server(candidateUrls, name, timeoutMs, connectTimeoutMs);
         if (!server.listen(parsed.host, parsed.port))
             return fail(QStringLiteral("listen: failed to bind to %1:%2").arg(parsed.host).arg(parsed.port));
         QTextStream(stdout) << "treeland-debug listening on " << parsed.host << ":" << parsed.port << "\n";
@@ -1178,7 +1196,7 @@ int main(int argc, char *argv[])
 
     // A local candidate whose socket file is absent cannot connect, so skip it
     // instead of spending a probe timeout on it: with several runtime
-    // directories a short --timeout-ms would otherwise be exhausted before a
+    // directories a short --connect-timeout-ms would otherwise be exhausted before a
     // live socket later in the list is reached.  If none exists, keep the full
     // list so the diagnostics below still name every place that was searched.
     const QStringList connectUrls = treelandDebugExistingSocketUrls(candidateUrls);
@@ -1194,7 +1212,7 @@ int main(int argc, char *argv[])
 
     Session session;
     QString connectedUrl;
-    if (!connectSession(session, probeUrls, name, timeoutMs, &connectedUrl)) {
+    if (!connectSession(session, probeUrls, name, connectTimeoutMs, &connectedUrl)) {
 #ifndef TREELAND_DEBUG_DEV_BUILD
         // Only now, with the socket proven unreachable as ourselves, is a polkit
         // password prompt worth asking for.  --no-escalate never prompts: it

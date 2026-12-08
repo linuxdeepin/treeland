@@ -22,7 +22,7 @@ class DebugServer : public QObject
 
 public:
     explicit DebugServer(const QStringList &urls, const QString &name, int timeoutMs,
-                         QObject *parent = nullptr);
+                         int connectTimeoutMs, QObject *parent = nullptr);
 
     // Binds the HTTP and WebSocket listener to @p host:@p port.  Returns true
     // on success.
@@ -123,6 +123,7 @@ private:
     QStringList m_urls;
     QString m_name;
     int m_timeoutMs;
+    int m_connectTimeoutMs;
     QHttpServer m_httpServer;
 };
 
