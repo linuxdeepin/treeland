@@ -272,7 +272,6 @@ void RootSurfaceContainer::cancelMoveResize(SurfaceWrapper *surface)
     for (auto *container : std::as_const(m_seatContainers)) {
         if (container->moveResizeSurface() == surface) {
             container->endMoveResize();
-            return;
         }
     }
 }
@@ -363,11 +362,7 @@ void RootSurfaceContainer::addBySubContainer(SurfaceContainer *sub, SurfaceWrapp
 void RootSurfaceContainer::removeBySubContainer(SurfaceContainer *sub, SurfaceWrapper *surface)
 {
     // End move/resize for this surface in all containers
-    for (auto *container : std::as_const(m_seatContainers)) {
-        if (container->moveResizeSurface() == surface) {
-            container->endMoveResize();
-        }
-    }
+    cancelMoveResize(surface);
 
     SurfaceContainer::removeBySubContainer(sub, surface);
 }
@@ -996,14 +991,15 @@ QQuickItem *RootSurfaceContainer::ensureEdgeTilePreview()
 
 void RootSurfaceContainer::updateEdgeTilePreview(SurfaceWrapper::TileMode mode, Output *out, WSeat *seat)
 {
+    if (mode == SurfaceWrapper::TileMode::None || !out) {
+        if (m_edgeTilePreview)
+            m_edgeTilePreview->setVisible(false);
+        return;
+    }
+
     auto *preview = ensureEdgeTilePreview();
     if (!preview)
         return;
-
-    if (mode == SurfaceWrapper::TileMode::None || !out) {
-        preview->setVisible(false);
-        return;
-    }
 
     const QRectF geo = out->tileGeometry(mode);
     if (!geo.isValid()) {
@@ -1138,7 +1134,7 @@ void RootSurfaceContainer::endMoveResizeForSeat(WSeat *seat)
 {
     auto *container = getSeatContainerOrDefault(seat);
     if (container) {
-        container->endMoveResize(/*alignLayerPosition=*/true);
+        container->endMoveResize(true, true);
     }
     updateEdgeTilePreview(SurfaceWrapper::TileMode::None, nullptr);
 }
