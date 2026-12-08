@@ -9,6 +9,7 @@
 
 #include <QQuickItem>
 #include <QTransform>
+#include <wtextureproviderprovider.h>
 
 #include <memory>
 
@@ -30,7 +31,7 @@ class WOutputViewportPrivate;
 class WSGTextureProvider;
 class WSGViewport;
 
-class WAYLIB_SERVER_EXPORT WBufferRenderer : public QQuickItem
+class WAYLIB_SERVER_EXPORT WBufferRenderer : public QQuickItem, public WTextureProviderProvider
 {
     Q_OBJECT
     Q_DECLARE_PRIVATE(WBufferRenderer)
@@ -89,7 +90,8 @@ public:
 
     bool isTextureProvider() const override;
     QSGTextureProvider *textureProvider() const override;
-    WSGTextureProvider *wTextureProvider() const;
+    WSGTextureProvider *wTextureProvider() const override;
+    WOutputRenderWindow *outputRenderWindow() const override;
 
     QTransform inputMapToOutput(const QSize &pixelSize) const;
     static QTransform inputMapToOutput(const QRectF &sourceRect, const QRectF &targetRect,

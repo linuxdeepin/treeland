@@ -400,6 +400,11 @@ QTransform WBufferRenderer::inputMapToOutput(const QSize &pixelSize) const
                             pixelSize, d->devicePixelRatio);
 }
 
+WOutputRenderWindow *WBufferRenderer::outputRenderWindow() const
+{
+    return qobject_cast<WOutputRenderWindow*>(window());
+}
+
 QTransform WBufferRenderer::inputMapToOutput(const QRectF &sourceRect, const QRectF &targetRect,
                                              const QSize &pixelSize, const qreal devicePixelRatio)
 {
