@@ -47,6 +47,7 @@ Item {
 
     Column {
         id: userCol
+        width: loginGroup.width
         spacing: 15
         anchors.centerIn: parent
 
