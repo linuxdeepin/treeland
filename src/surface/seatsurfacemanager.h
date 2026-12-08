@@ -50,7 +50,7 @@ public:
     const MoveResizeState &moveResizeState() const { return m_moveResizeState; }
     void beginMoveResize(SurfaceWrapper *surface, Qt::Edges edges, bool overrideCursor);
     void doMoveResize(const QPointF &delta);
-    void endMoveResize(bool alignLayerPosition = false);
+    void endMoveResize(bool alignLayerPosition = false, bool applyDetectedTile = false);
     SurfaceWrapper *moveResizeSurface() const;
     void cancelMoveResize(SurfaceWrapper *surface);
     void cancelMoveResize();

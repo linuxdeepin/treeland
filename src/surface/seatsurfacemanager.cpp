@@ -277,7 +277,7 @@ void SeatSurfaceManager::doMoveResize(const QPointF &delta)
     }
 }
 
-void SeatSurfaceManager::endMoveResize(bool alignLayerPosition)
+void SeatSurfaceManager::endMoveResize(bool alignLayerPosition, bool applyDetectedTile)
 {
     stopEdgeTileDelay();
     if (!m_moveResizeState.surface)
@@ -287,7 +287,8 @@ void SeatSurfaceManager::endMoveResize(bool alignLayerPosition)
     const bool alignPosition = alignLayerPosition && m_moveResizeState.edges != Qt::Edges()
         && surface->type() == SurfaceWrapper::Type::Layer && surface->ownsOutput();
     const auto detectedMode = m_moveResizeState.detectedTileMode;
-    const bool previewActive = m_moveResizeState.edgeTilePreviewActive;
+    const bool wasPreviewActive = m_moveResizeState.edgeTilePreviewActive;
+    const bool previewActive = applyDetectedTile && wasPreviewActive;
 
     // Clear state first so filterSurfaceStateChange won't intercept the
     // subsequent setSurfaceState(Tiling) issued by SurfaceWrapper::applyTileMode.
@@ -300,6 +301,9 @@ void SeatSurfaceManager::endMoveResize(bool alignLayerPosition)
     m_moveResizeState.edgeTilePreviewActive = false;
     m_moveResizeState.edgeTileInnerBorder = false;
     m_moveResizeState.detectedTileOutput = nullptr;
+
+    if (wasPreviewActive && m_rootContainer)
+        m_rootContainer->updateEdgeTilePreview(SurfaceWrapper::TileMode::None, nullptr);
 
     if (m_resizeCursor) {
         const auto cursor = m_resizeCursor;
@@ -343,14 +347,9 @@ void SeatSurfaceManager::cancelMoveResize()
 
     auto surface = m_moveResizeState.surface;
     auto startGeo = m_moveResizeState.startGeometry;
-    // Cancel discards any edge-tiling detected during the move: restore the
-    // original (normal) geometry captured at beginMoveResize.
-    m_moveResizeState.detectedTileMode = SurfaceWrapper::TileMode::None;
-    m_moveResizeState.detectedTileOutput = nullptr;
-    m_moveResizeState.edgeTilePreviewActive = false;
-    m_moveResizeState.edgeTileInnerBorder = false;
 
-    // Restore original geometry before ending
+    // Restore original geometry before ending; endMoveResize() defaults to
+    // applyDetectedTile = false so any detected edge-tile preview is discarded.
     if (m_moveResizeState.edges != Qt::Edges()) {
         surface->resize(surface->alignGeometryToPixelGrid(startGeo).size());
     } else {
