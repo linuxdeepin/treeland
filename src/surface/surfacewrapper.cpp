@@ -622,75 +622,24 @@ void SurfaceWrapper::setup()
             // never clamped. Recording the request and letting the normal arrange
             // pass (placeClientRequstPos clamps both size and position) apply it
             // once the surface is added to its output keeps the initial request
-            // inside the normal placement path. Later ConfigureRequests still
-            // follow the X11 position path wired up above
-            // (m_xwaylandPositionFromSurface is never cleared), so only this
-            // initial request is validated here.
-            setClientRequstPos(xwaylandSurfaceItem->implicitPosition().toPoint());
+            // inside the normal placement path. An override-redirect surface is
+            // the one exception: Output::arrangeNonLayerSurface() applies its
+            // request verbatim and never clamps it, because X11 leaves such a
+            // window to its client. Later ConfigureRequests still follow the X11
+            // position path wired up above (m_xwaylandPositionFromSurface is
+            // never cleared), so only this initial request is decoded here.
+            setClientRequstPos(xwaylandSurfaceItem->implicitPosition());
         }
-
-        auto updateX11SkipFlags = [this]() {
-            // TODO: support missing type in waylib
-            // https://github.com/linuxdeepin/dde-shell/blob/b94a3cec4e01cba64f56e040e74419248985d03d/panels/dock/taskmanager/x11window.cpp#L81-L107
-            auto xwaylandSurface = qobject_cast<WXWaylandSurface *>(this->shellSurface());
-            if (!xwaylandSurface)
-                return;
-            auto atoms = xwaylandSurface->windowTypes();
-            bool skipDock = false;
-            skipDock |= xwaylandSurface->isBypassManager();
-            // skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::_NET_WM_WINDOW_TYPE_DIALOG)
-            // && !isActionMinimizeAllowed();
-            skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_UTILITY);
-            skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_COMBO);
-            // skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DESKTOP);
-            skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DND);
-            // skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DOCK);
-            skipDock |=
-                atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DROPDOWN_MENU);
-            skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_MENU);
-            skipDock |=
-                atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_NOTIFICATION);
-            skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_POPUP_MENU);
-            skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_SPLASH);
-            // skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_TOOLBAR);
-            skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_TOOLTIP);
-            setSkipDockPreView(skipDock);
-
-            bool notSkipSwitcher = false;
-            notSkipSwitcher |=
-                atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_NORMAL);
-            notSkipSwitcher |=
-                atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DIALOG);
-            setSkipSwitcher(!notSkipSwitcher);
-            setSkipMutiTaskView(!notSkipSwitcher);
-        };
 
         connect(xwaylandSurface,
                 &WXWaylandSurface::bypassManagerChanged,
                 this,
-                [this, xwaylandSurface, xwaylandSurfaceItem, updateX11SkipFlags]() {
-                    updateX11SkipFlags();
-                    updateSizeCapabilities();
-                    updateActivateCapability();
-                    updateFocusCapability();
-                    // Became client-positioned after setup(): the window now belongs
-                    // to its client alone, so adopt the position it already has in X
-                    // instead of recording a request for a later arrange. This
-                    // property change touches neither the size nor the container, so
-                    // no placement would run for it, and the arrange that eventually
-                    // did would treat the window as freshly placed and move it. The
-                    // rollback guard keeps this move off the X side, exactly like
-                    // the implicitPositionChanged() handler above.
-                    if (xwaylandSurface->isBypassManager()) {
-                        QScopedValueRollback<bool> guard(m_applyingXwaylandImplicitPosition, true);
-                        moveNormalGeometryInOutput(xwaylandSurfaceItem->implicitPosition());
-                    }
-                });
+                &SurfaceWrapper::handleXWaylandBypassManagerChanged);
         connect(xwaylandSurface,
                 &WXWaylandSurface::windowTypesChanged,
                 this,
-                [this, updateX11SkipFlags]() {
-                    updateX11SkipFlags();
+                [this]() {
+                    updateXWaylandSkipFlags();
                     updateSizeCapabilities();
                 });
         connect(xwaylandSurface,
@@ -701,7 +650,7 @@ void SurfaceWrapper::setup()
                 &WXWaylandSurface::belowChanged,
                 this,
                 &SurfaceWrapper::updateXWaylandStackingState);
-        updateX11SkipFlags();
+        updateXWaylandSkipFlags();
         updateXWaylandStackingState();
     }
 #endif
@@ -3697,23 +3646,26 @@ void SurfaceWrapper::updateSurfaceSizeRatio()
 
 void SurfaceWrapper::resyncXWaylandClientRequstPos()
 {
-    // Only the not yet applied request is rewritten: once arrange consumed it
-    // the window belongs to the user (and to whatever move came after), and
-    // implicitPositionChanged() keeps tracking the client from then on.
-    //
-    // This therefore depends on the request being recorded before the first
-    // arrange pass consumes it: setup() runs in the constructor, while
-    // Output::layoutSurface() only picks the surface up once
-    // hasInitializeContainer() is set, i.e. once it has an output and a
-    // container. A ratio that settles only after that placement cannot be
-    // corrected here, and the window keeps the position it was moved to with
-    // the stale ratio (see updateSurfaceSizeRatio()).
-    if (m_type != Type::XWayland || m_isProxy || !m_clientRequstPos)
+    if (m_type != Type::XWayland || m_isProxy)
         return;
 
 #ifndef DISABLE_XWAYLAND
-    if (auto *item = qobject_cast<WXWaylandSurfaceItem *>(m_surfaceItem))
-        setClientRequstPos(item->implicitPosition().toPoint());
+    auto *item = qobject_cast<WXWaylandSurfaceItem *>(m_surfaceItem);
+    if (!item)
+        return;
+
+    if (m_clientRequstPos) {
+        // Not applied yet: rewrite it from the live X geometry, so the arrange
+        // pass converts it with the ratio that is in effect now instead of the
+        // one setup() had (see updateSurfaceSizeRatio()).
+        setClientRequstPos(item->implicitPosition());
+        return;
+    }
+
+    // Already applied with the stale ratio. That is only correctable for a
+    // client-positioned surface: a managed one is placed by the compositor and
+    // implicitPosition() would just report back the position we wrote to X.
+    adoptXWaylandClientPosition();
 #endif
 }
 
@@ -3726,6 +3678,103 @@ bool SurfaceWrapper::isXWaylandBypassManager() const
     return surface && surface->isBypassManager();
 #else
     return false;
+#endif
+}
+
+void SurfaceWrapper::updateXWaylandSkipFlags()
+{
+#ifndef DISABLE_XWAYLAND
+    // TODO: support missing type in waylib
+    // https://github.com/linuxdeepin/dde-shell/blob/b94a3cec4e01cba64f56e040e74419248985d03d/panels/dock/taskmanager/x11window.cpp#L81-L107
+    auto xwaylandSurface = qobject_cast<WXWaylandSurface *>(this->shellSurface());
+    if (!xwaylandSurface)
+        return;
+    auto atoms = xwaylandSurface->windowTypes();
+    bool skipDock = false;
+    skipDock |= xwaylandSurface->isBypassManager();
+    // skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::_NET_WM_WINDOW_TYPE_DIALOG)
+    // && !isActionMinimizeAllowed();
+    skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_UTILITY);
+    skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_COMBO);
+    // skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DESKTOP);
+    skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DND);
+    // skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DOCK);
+    skipDock |=
+        atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DROPDOWN_MENU);
+    skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_MENU);
+    skipDock |=
+        atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_NOTIFICATION);
+    skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_POPUP_MENU);
+    skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_SPLASH);
+    // skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_TOOLBAR);
+    skipDock |= atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_TOOLTIP);
+    setSkipDockPreView(skipDock);
+
+    bool notSkipSwitcher = false;
+    notSkipSwitcher |=
+        atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_NORMAL);
+    notSkipSwitcher |=
+        atoms.testFlag(WXWaylandSurface::WindowType::NET_WM_WINDOW_TYPE_DIALOG);
+    setSkipSwitcher(!notSkipSwitcher);
+    setSkipMutiTaskView(!notSkipSwitcher);
+#endif
+}
+
+void SurfaceWrapper::handleXWaylandBypassManagerChanged()
+{
+#ifndef DISABLE_XWAYLAND
+    updateXWaylandSkipFlags();
+    updateSizeCapabilities();
+    updateActivateCapability();
+    updateFocusCapability();
+    adoptXWaylandClientPosition();
+#endif
+}
+
+void SurfaceWrapper::adoptXWaylandClientPosition()
+{
+#ifndef DISABLE_XWAYLAND
+    // Only an override-redirect surface is positioned by its client: X11 leaves
+    // both position and size to it once it is bypass-managed, so every placement
+    // decision taken before that has to be dropped here.
+    if (!isXWaylandBypassManager())
+        return;
+
+    auto *item = qobject_cast<WXWaylandSurfaceItem *>(m_surfaceItem);
+    if (!item)
+        return;
+
+    // A request recorded while the window was still managed is a placement
+    // decision of the compositor; leaving it pending lets the next arrange pass
+    // re-apply it and move the window away from where the client now has it.
+    m_clientRequstPos.reset();
+
+    // The client position is not a transition target: an animation would
+    // configure every intermediate position back to X through the x/y handlers.
+    abortGeometryAnimation();
+
+    // The rollback guard keeps every move below off the X side, exactly like the
+    // implicitPositionChanged() handler: the window is already where its client
+    // put it, and nothing here may configure it elsewhere.
+    QScopedValueRollback<bool> guard(m_applyingXwaylandImplicitPosition, true);
+
+    // A maximized or fullscreen restore rect says nothing about an
+    // override-redirect window, and moveNormalGeometryInOutput() would only
+    // update that hidden rect, so leave the state first. Only the state value and
+    // the shell notification: setSurfaceStateDirectly() would also land the
+    // stale restore rect through applyGeometry(), which resizes the X window
+    // synchronously and moves it there, so implicitPosition() would afterwards
+    // report that rect instead of the client's position. The window's current
+    // geometry belongs to the client and becomes the restore rect instead.
+    if (!isNormal()) {
+        if (!checkSetSurfaceState(State::Normal, false))
+            return;
+        setSurfaceStateValue(State::Normal);
+        applyShellSurfaceState();
+        setNormalGeometry(QRectF(m_normalGeometry.topLeft(), size()));
+    }
+
+    moveNormalGeometryInOutput(item->implicitPosition());
 #endif
 }
 
@@ -4017,12 +4066,12 @@ void SurfaceWrapper::setAutoPlaceCursorOffset(QPoint offset)
     setPositionAutomatic(false);
 }
 
-std::optional<QPoint> SurfaceWrapper::clientRequstPos() const
+std::optional<QPointF> SurfaceWrapper::clientRequstPos() const
 {
     return m_clientRequstPos;
 }
 
-void SurfaceWrapper::setClientRequstPos(QPoint pos)
+void SurfaceWrapper::setClientRequstPos(QPointF pos)
 {
     if (m_clientRequstPos == pos)
         return;
@@ -4035,7 +4084,7 @@ void SurfaceWrapper::setClientRequstPos(QPoint pos)
     setPositionAutomatic(false);
 }
 
-std::optional<QPoint> SurfaceWrapper::takeClientRequstPos()
+std::optional<QPointF> SurfaceWrapper::takeClientRequstPos()
 {
     const auto pos = m_clientRequstPos;
     m_clientRequstPos.reset();

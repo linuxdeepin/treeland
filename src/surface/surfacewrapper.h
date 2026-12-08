@@ -450,14 +450,18 @@ public:
     std::optional<QPoint> autoPlaceCursorOffset() const;
     void setAutoPlaceCursorOffset(QPoint offset);
 
-    std::optional<QPoint> clientRequstPos() const;
-    void setClientRequstPos(QPoint pos);
+    // Kept fractional on purpose: an X11 position is in device pixels, and at a
+    // fractional output scale it maps to a fractional logical coordinate. Rounding
+    // it to a QPoint would snap the window by up to one device pixel once the
+    // placement converts it back to X coordinates.
+    std::optional<QPointF> clientRequstPos() const;
+    void setClientRequstPos(QPointF pos);
     // Placement hints only affect the initial placement, so the position
     // request is taken (returned and cleared) by the one arrange pass that
     // applies it. Making the consumption atomic is what keeps a later arrange
     // from re-applying the hint and snapping a window the user has dragged
     // elsewhere back to its initial position.
-    std::optional<QPoint> takeClientRequstPos();
+    std::optional<QPointF> takeClientRequstPos();
 
     bool blur() const;
     // Personalization-driven blur (deprecated treeland-personalization-manager-v1 path).
@@ -482,6 +486,14 @@ public:
     // Rewrites the pending X11 position request with the surface size ratio that
     // is current now, for the case where it settled after setup() recorded it.
     void resyncXWaylandClientRequstPos();
+    // Applies the capability and position updates that follow a bypass-manager
+    // change: an override-redirect window is positioned by its client alone.
+    void handleXWaylandBypassManagerChanged();
+    // Takes over the position the window has in X, dropping any pending request.
+    void adoptXWaylandClientPosition();
+    // Feeds the window types of the X11 surface into the dock, switcher and
+    // multi-task-view filters.
+    void updateXWaylandSkipFlags();
 
     bool hasInitializeContainer() const;
     void setHasInitializeContainer(bool value);
@@ -812,7 +824,7 @@ private:
 
     SurfaceRole m_surfaceRole = SurfaceRole::Normal;
     std::optional<QPoint> m_autoPlaceCursorOffset;
-    std::optional<QPoint> m_clientRequstPos;
+    std::optional<QPointF> m_clientRequstPos;
 
     bool m_socketEnabled{ false };
     bool m_renderingEnabled{ false };
