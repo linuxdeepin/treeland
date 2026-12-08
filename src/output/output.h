@@ -213,7 +213,7 @@ private:
     void arrangeAllSurfaces();
     std::pair<WOutputViewport *, QQuickItem *> getOutputItemProperty();
     void placeUnderCursor(SurfaceWrapper *surface);
-    void placeClientRequstPos(SurfaceWrapper *surface, QPoint clientRequstPos);
+    void placeClientRequstPos(SurfaceWrapper *surface, QPointF clientRequstPos);
     // windowSize is the size all placement math has to use, normally
     // surface->placementSize(). It is a parameter instead of something these
     // helpers read themselves because the initial placement clamps the size and

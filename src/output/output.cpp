@@ -318,7 +318,7 @@ void Output::placeUnderCursor(SurfaceWrapper *surface)
     moveSurfaceWithTitlebarClamp(surface, pos, placementSize);
 }
 
-void Output::placeClientRequstPos(SurfaceWrapper *surface, QPoint clientRequstPos)
+void Output::placeClientRequstPos(SurfaceWrapper *surface, QPointF clientRequstPos)
 {
     const auto validGeo = validGeometryForSurface(surface);
 
@@ -344,7 +344,7 @@ void Output::placeClientRequstPos(SurfaceWrapper *surface, QPoint clientRequstPo
     // partially off-screen; boundedTopLeft pulls the whole rect back in, rather
     // than only keeping the titlebar reachable.
     const QPointF constrainedTopLeft =
-        Placement::boundedTopLeft(QPointF(clientRequstPos), windowSize, validGeo);
+        Placement::boundedTopLeft(clientRequstPos, windowSize, validGeo);
     moveSurfaceWithTitlebarClamp(surface, constrainedTopLeft, windowSize);
 }
 
