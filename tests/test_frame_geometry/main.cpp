@@ -284,8 +284,9 @@ private Q_SLOTS:
         if (componentName == QStringLiteral("GeometryAnimation")
             || componentName == QStringLiteral("WindowTransition")) {
             properties = {{"surface", QVariant::fromValue(surface.get())},
-                          {"fromGeometry", initial.rect()}, {"toGeometry", initial.rect()},
-                          {"enableBlur", true}};
+                          {"fromGeometry", initial.rect()}, {"toGeometry", initial.rect()}};
+            if (componentName == QStringLiteral("GeometryAnimation"))
+                properties.insert("enableBlur", true);
         } else {
             properties = {{"target", QVariant::fromValue(surface.get())}};
             if (componentName == QStringLiteral("ShowDesktopAnimation")) {
@@ -307,7 +308,8 @@ private Q_SLOTS:
         const bool blurOnly = componentName == QStringLiteral("NewAnimation")
             || componentName == QStringLiteral("LayerShellAnimation");
         const bool shadowOnly = componentName == QStringLiteral("MinimizeAnimation")
-            || componentName == QStringLiteral("ShowDesktopAnimation");
+            || componentName == QStringLiteral("ShowDesktopAnimation")
+            || componentName == QStringLiteral("WindowTransition");
         if (!blurOnly) {
             QVERIFY(shadow);
             QCOMPARE(shadow->property("cornerRadius").toReal(), initialRadius);

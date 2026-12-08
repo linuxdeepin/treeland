@@ -4,7 +4,6 @@
 import QtQuick
 import Treeland
 import Waylib.Server
-import QtQuick.Effects
 
 Item {
     id: root
@@ -18,7 +17,6 @@ Item {
     required property rect fromGeometry
     required property rect toGeometry
     property int duration: 400 * WaylandServer.animationSpeed
-    property var enableBlur: false
     property var sourceSurface: null
     property int direction: 0
 
@@ -47,16 +45,6 @@ Item {
         shadowOffsetX: surface.shadowOffsetX
         shadowOffsetY: surface.shadowOffsetY
         shadowColor: surface.shadowColor
-    }
-
-    Loader {
-        active: root.enableBlur
-        anchors.fill: parent
-        sourceComponent: Blur {
-            anchors.fill: parent
-            effectConfig: root.surface.desktop?.config ?? WaylandServer.config
-            radius: surface.presentationFrameGeometry.radius
-        }
     }
 
     ShaderEffectSource {
