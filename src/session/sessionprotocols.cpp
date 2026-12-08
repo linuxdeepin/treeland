@@ -272,10 +272,14 @@ SessionProtocols::SessionProtocols(Session *session)
     : SessionComponent(session)
 {
     session->sessionWorkspace()->installProtocol();
-    session->attachInterface(new NativeSessionProtocol<wlr_data_device_manager_create, wlr_data_device_manager_destroy>("wl_data_device_manager"));
-    session->attachInterface(new NativeSessionProtocol<wlr_primary_selection_v1_device_manager_create, wlr_primary_selection_v1_device_manager_destroy>("zwp_primary_selection_device_manager_v1"));
-    session->attachInterface(new NativeSessionProtocol<wlr_data_control_manager_v1_create, wlr_data_control_manager_v1_destroy>("zwlr_data_control_manager_v1"));
-    session->attachInterface(new NativeSessionProtocol<createExtDataControl, wlr_ext_data_control_manager_v1_destroy>("ext_data_control_manager_v1"));
+    session->attachInterface(new NativeSessionProtocol<wlr_data_device_manager_create,
+                                                       wlr_data_device_manager_destroy>("wl_data_device_manager"));
+    session->attachInterface(new NativeSessionProtocol<wlr_primary_selection_v1_device_manager_create,
+                                                       wlr_primary_selection_v1_device_manager_destroy>("zwp_primary_selection_device_manager_v1"));
+    session->attachInterface(new NativeSessionProtocol<wlr_data_control_manager_v1_create,
+                                                       wlr_data_control_manager_v1_destroy>("zwlr_data_control_manager_v1"));
+    session->attachInterface(new NativeSessionProtocol<createExtDataControl,
+                                                       wlr_ext_data_control_manager_v1_destroy>("ext_data_control_manager_v1"));
     auto foreignRegistry = std::make_shared<SessionForeignRegistry>();
     session->attachInterface(new SessionForeignInterface(foreignRegistry, SessionForeignInterface::Exporter));
     session->attachInterface(new SessionForeignInterface(foreignRegistry, SessionForeignInterface::Importer));
@@ -285,7 +289,8 @@ SessionProtocols::SessionProtocols(Session *session)
     session->attachInterface(new SessionCaptureProtocol<createImageCopyCapture,
                                                         wlr_ext_image_copy_capture_manager_v1_destroy,
                                                         wlr_ext_image_copy_capture_manager_v1_set_paused>(session, "ext_image_copy_capture_manager_v1"));
-    session->attachInterface(new NativeSessionProtocol<createOutputCaptureSource, wlr_ext_output_image_capture_source_manager_v1_destroy>("ext_output_image_capture_source_manager_v1"));
+    session->attachInterface(new NativeSessionProtocol<createOutputCaptureSource,
+                                                       wlr_ext_output_image_capture_source_manager_v1_destroy>("ext_output_image_capture_source_manager_v1"));
     session->attachInterface(new SessionToplevelCapture(session));
 
     m_xdgShell = new WXdgShell(5);
