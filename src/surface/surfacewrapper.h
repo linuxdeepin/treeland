@@ -471,6 +471,15 @@ public:
     bool socketEnabled() const;
     void setXwaylandPositionFromSurface(bool value);
 
+    // True for an override-redirect X11 surface (menus, tooltips, dropdown menus,
+    // DND icons ...). X11 leaves both position and size to the client for those:
+    // there is no ConfigureRequest to answer and no WM role to play, so the
+    // placement path neither places nor clamps them and applies the one-shot
+    // initial request verbatim. What it does not suppress is the ordinary
+    // position synchronisation: a compositor-driven move is still written back
+    // to the X window, exactly as for a managed surface.
+    bool isXWaylandBypassManager() const;
+
     bool hasInitializeContainer() const;
     void setHasInitializeContainer(bool value);
     void disableWindowAnimation(bool disable = true);
