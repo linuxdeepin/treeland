@@ -308,7 +308,14 @@ WRegionHighlightItem::WRegionHighlightItem(WOutputViewport *viewport, QQuickItem
     // viewport dirty from the item's dirty list, so the output schedules the
     // frame that lets sync() clear the expired quads.
     m_fadeTimer.setSingleShot(true);
-    connect(&m_fadeTimer, &QTimer::timeout, this, &QQuickItem::update);
+    connect(&m_fadeTimer, &QTimer::timeout, this, [this] {
+        update();
+        // An idle output has no damage that would schedule a frame, so the
+        // expired quads would never be cleared (they stayed highlighted until
+        // something else repainted). Force one frame for this window.
+        if (auto *win = qobject_cast<WOutputRenderWindow*>(window()))
+            win->render();
+    });
 }
 
 void WRegionHighlightItem::addFrame(const WDamageRegion &flush, const WDamageRegion &render)
