@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace Placement {
 
@@ -158,25 +159,29 @@ QRectF recoverVisibility(QRectF geometry,
     // screen edge, use a point 20px in from the top-right corner instead so
     // a window dragged fully past the left edge isn't "visible" merely
     // because a sliver of its right edge pokes back in.
-    QPointF mustVisiblePos((std::min)(geometry.right(), geometry.x() + 20),
-                           (std::min)(geometry.bottom(), geometry.y() + 20));
+    QPointF mustVisiblePos((std::min)(geometry.right(), geometry.x() + MinVisibleExtent),
+                           (std::min)(geometry.bottom(), geometry.y() + MinVisibleExtent));
     if (geometry.x() < minScreenX)
-        mustVisiblePos.setX((std::max)(geometry.left(), geometry.right() - 20));
+        mustVisiblePos.setX((std::max)(geometry.left(), geometry.right() - MinVisibleExtent));
 
     geometry = adjustRectToMakePointVisible(geometry, mustVisiblePos, visibleAreas);
 
-    // Ensure the titlebar is not pushed above the screen's top edge.
-    const auto translatedTitlebar = titlebarGeometry.translated(geometry.topLeft());
-    if (translatedTitlebar.isValid()) {
-        for (const auto &area : visibleAreas) {
-            if ((area & translatedTitlebar).isEmpty())
-                continue;
-            if (translatedTitlebar.top() < area.top()) {
-                geometry.moveTop(geometry.top() + area.top() - translatedTitlebar.top());
-                break; // Only need to adjust once, based on the intersected output.
-            }
-        }
+    // Keep the titlebar below the top edge/panel unless its top edge is
+    // already visible on another screen.
+    const qreal titlebarTop = titlebarGeometry.isValid()
+        ? geometry.top() + titlebarGeometry.top()
+        : geometry.top();
+    std::optional<qreal> minAreaTop;
+    for (const auto &area : visibleAreas) {
+        if ((area & geometry).isEmpty())
+            continue;
+        if (titlebarTop >= area.top())
+            return geometry;
+        if (!minAreaTop || area.top() < *minAreaTop)
+            minAreaTop = area.top();
     }
+    if (minAreaTop)
+        geometry.moveTop(geometry.top() + *minAreaTop - titlebarTop);
 
     return geometry;
 }
