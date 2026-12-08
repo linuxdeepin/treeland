@@ -117,10 +117,13 @@ void WXWaylandSurfacePrivate::init()
     q->listeners()->add(&m_handle->events.set_input_shape, q, &WXWaylandSurface::inputShapeChanged);
     q->listeners()->add(&m_handle->events.set_clip_shape, this, &WXWaylandSurfacePrivate::updateClipShape);
     q->listeners()->add(&m_handle->events.set_size_hints, this, &WXWaylandSurfacePrivate::updateSizeHints);
+    q->listeners()->add(&m_handle->events.set_hints, q, &WXWaylandSurface::hintsChanged);
     q->listeners()->add(&m_handle->events.set_window_type, this, &WXWaylandSurfacePrivate::updateWindowTypes);
     q->listeners()->add(&m_handle->events.set_decorations, q, &WXWaylandSurface::decorationsFlagsChanged);
     q->listeners()->add(&m_handle->events.set_title, q, &WXWaylandSurface::titleChanged);
     q->listeners()->add(&m_handle->events.set_class, q, &WXWaylandSurface::appIdChanged);
+    q->listeners()->add(&m_handle->events.focus_in, q, &WXWaylandSurface::focusIn);
+    q->listeners()->add(&m_handle->events.grab_focus, q, &WXWaylandSurface::grabFocus);
     updateChildren();
     updateParent();
     updateSizeHints();
@@ -405,13 +408,37 @@ bool WXWaylandSurface::hasCapability(Capability cap) const
                     | NET_WM_WINDOW_TYPE_DROPDOWN_MENU | NET_WM_WINDOW_TYPE_POPUP_MENU
                     | NET_WM_WINDOW_TYPE_COMBO | NET_WM_WINDOW_TYPE_MENU
                     | NET_WM_WINDOW_TYPE_NOTIFICATION | NET_WM_WINDOW_TYPE_SPLASH));
-    // TODO(xwayland): To implement ICCCM focus model, refer to
-    // https://github.com/labwc/labwc/blob/9ba3303246b1b1bf4dbf13793faa62ec74872e3b/src/xwayland.c#L108
-    case Activate: [[fallthrough]];
+    case Activate:
+        if (isBypassManager())
+            return false;
+        switch (wlr_xwayland_surface_icccm_input_model(d->handle())) {
+        case WLR_ICCCM_INPUT_MODEL_NONE:
+            return false;
+        case WLR_ICCCM_INPUT_MODEL_GLOBAL:
+            // Globally Active windows with NORMAL/DIALOG (or untyped) are likely to want
+            // focus and can be activated/switched to; auxiliary ones only receive keyboard
+            // focus when explicitly clicked and accepting WM_TAKE_FOCUS.
+            return d->handle()->window_type_len == 0
+                || wlr_xwayland_surface_has_window_type(d->handle(), WLR_XWAYLAND_NET_WM_WINDOW_TYPE_NORMAL)
+                || wlr_xwayland_surface_has_window_type(d->handle(), WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DIALOG);
+        case WLR_ICCCM_INPUT_MODEL_PASSIVE:
+        case WLR_ICCCM_INPUT_MODEL_LOCAL:
+            return wlr_xwayland_surface_override_redirect_wants_focus(d->handle());
+        }
+        Q_UNREACHABLE();
     case Focus:
-        return !isBypassManager()
-            && wlr_xwayland_surface_override_redirect_wants_focus(d->handle())
-            && wlr_xwayland_surface_icccm_input_model(d->handle()) != WLR_ICCCM_INPUT_MODEL_NONE;
+        if (isBypassManager())
+            return false;
+        switch (wlr_xwayland_surface_icccm_input_model(d->handle())) {
+        case WLR_ICCCM_INPUT_MODEL_NONE:
+            return false;
+        case WLR_ICCCM_INPUT_MODEL_GLOBAL:
+            return true;
+        case WLR_ICCCM_INPUT_MODEL_PASSIVE:
+        case WLR_ICCCM_INPUT_MODEL_LOCAL:
+            return wlr_xwayland_surface_override_redirect_wants_focus(d->handle());
+        }
+        Q_UNREACHABLE();
     case FullScreen:
         return !isBypassManager();
     default:
@@ -706,6 +733,10 @@ void WXWaylandSurface::setActivate(bool on)
 
     d->activated = on;
     wlr_xwayland_surface_activate(handle(), on);
+    if (d->xwayland) {
+        if (auto *conn = d->xwayland->xcbConnection())
+            xcb_flush(conn);
+    }
     Q_EMIT activateChanged();
 }
 

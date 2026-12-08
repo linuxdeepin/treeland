@@ -48,6 +48,7 @@ public:
         _NET_WM_WINDOW_TYPE_SPLASH,
         _NET_WM_WINDOW_TYPE_DIALOG,
         _NET_SUPPORTED,
+        WM_PROTOCOLS,
         AtomCount
     };
     Q_ENUM(XcbAtom)

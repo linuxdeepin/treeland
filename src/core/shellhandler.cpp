@@ -418,6 +418,9 @@ WXWayland *ShellHandler::createXWayland(WServer *server,
         auto session = WaylandServer::instance()->sessionManager()->sessionForXWayland(xwayland);
         if (auto *panels = candidatePanels(session.get()))
             panels->setupXWayland(xwayland);
+        connect(xwayland, &WXWayland::windowPropertyChanged,
+                this, &ShellHandler::onXWaylandWindowPropertyChanged,
+                Qt::UniqueConnection);
     });
     return xwayland;
 }
@@ -475,12 +478,405 @@ void ShellHandler::onXdgToplevelSurfaceAdded(WXdgToplevelSurface *surface)
 void ShellHandler::onXWaylandSurfaceRemoved(WXWaylandSurface *surface)
 {
     auto *wrapper = m_rootSurfaceContainer->getSurface(surface);
-    if (!wrapper || wrapper->isAboutToRemove())
+    if (!wrapper || wrapper->isAboutToRemove()) {
+        m_pendingXWaylandFocus.remove(surface);
         return;
+    }
+    // Hand the keyboard back before the popup wrapper that grabbed it goes away.
+    clearXWaylandFocusState(surface, wrapper);
     if (auto *xwayland = surface->xwayland())
         xwayland->cancelAsyncProperties(surface->handle()->window_id);
     Q_EMIT surfaceWrapperAboutToRemove(wrapper);
     m_rootSurfaceContainer->destroyForSurface(wrapper);
+}
+
+void ShellHandler::onXWaylandSurfaceGrabFocus()
+{
+    auto *surface = qobject_cast<WXWaylandSurface *>(sender());
+    if (!surface || !surface->isBypassManager())
+        return;
+    // X11 clients use keyboard grabs to steal focus, most commonly for popup
+    // menus and combos. The grab may arrive before the wrapper/surface is
+    // mapped; latch it and replay on map.
+    auto *wrapper = m_rootSurfaceContainer->getSurface(surface);
+    if (!wrapper || !wrapper->surface() || !wrapper->surface()->mapped()) {
+        m_pendingXWaylandFocus.insert(surface, PendingXWaylandFocus::GrabFocus);
+        return;
+    }
+    grantXWaylandGrabFocus(wrapper);
+}
+
+static WSeat *xwaylandSeat(WXWaylandSurface *surface)
+{
+    return surface && surface->xwayland() ? surface->xwayland()->seat() : nullptr;
+}
+
+static bool canGrantXWaylandFocus(WaylandServer *server)
+{
+    return server->showDesktopState() != ShowDesktop::State::Show
+        && server->currentMode() == WaylandServer::CurrentMode::Normal
+        && !server->blockActivateSurface();
+}
+
+// True when a compositor-internal QML control (e.g. switcher/multitaskview)
+// holds activeFocusItem. When no Wayland surface owns keyboard focus, neither
+// grab-grant nor grab-release may steal focus away from that internal UI.
+static bool hasInternalQmlFocus(WaylandServer *server, RootSurfaceContainer *rootContainer)
+{
+    auto *win = server->window();
+    auto *focusItem = win ? win->activeFocusItem() : nullptr;
+    return focusItem && focusItem != win->contentItem() && focusItem != rootContainer;
+}
+
+void ShellHandler::grantXWaylandGrabFocus(SurfaceWrapper *wrapper)
+{
+    if (!wrapper || wrapper->isAboutToRemove() || !wrapper->acceptKeyboardFocus())
+        return;
+
+    auto *xwaylandSurface = qobject_cast<WXWaylandSurface *>(wrapper->shellSurface());
+    // Only grabbed (or owner-activated) override-redirect surfaces take keyboard
+    // focus without changing the activated window. Managed toplevels already
+    // hold the keyboard when they grab and must not jump the activation/workspace gates.
+    if (!xwaylandSurface || !xwaylandSurface->isBypassManager())
+        return;
+
+    auto *surface = wrapper->surface();
+    if (!surface || !surface->mapped() || wrapper->isMinimized())
+        return;
+
+    auto *server = WaylandServer::instance();
+    if (!server->sessionManager()->isActiveWindow(wrapper) || !canGrantXWaylandFocus(server))
+        return;
+    // TODO(xwayland): updateWrapperContainer() moves isPopupLike() surfaces out
+    // of Workspace into m_popupContainer, which resets workspaceId to -1 and
+    // makes showOnWorkspace() return false for grabs/maps arriving after
+    // ensureXwaylandWrapper() (including reused menu reopens); conversely,
+    // setupXWaylandFocusWatcher() currently runs before parent/container
+    // placement. Deferred until focus management is refactored to stop
+    // depending strongly on workspace membership.
+    if (!wrapper->showOnWorkspace(m_workspace->current()->id()))
+        return;
+
+    WSeat *seat = xwaylandSeat(xwaylandSurface);
+    auto *seatContainer = server->rootContainer()->getSeatContainerOrDefault(seat);
+    if (!seatContainer)
+        return;
+    // Do not steal focus from an active compositor-internal QML control.
+    if (!seatContainer->keyboardFocusSurface()
+        && hasInternalQmlFocus(server, m_rootSurfaceContainer))
+        return;
+
+    // Clear any pending grab before raising focus capability so
+    // hasFocusCapabilityChanged() cannot re-enter grantXWaylandGrabFocus().
+    m_pendingXWaylandFocus.remove(xwaylandSurface);
+    wrapper->setXwaylandBypassFocusGranted(true);
+    if (!wrapper->hasFocusCapability()) {
+        wrapper->setXwaylandBypassFocusGranted(false);
+        return;
+    }
+
+    // Prune stale or duplicate entries and preserve the underlying non-grab restore
+    // target across nested popups (submenus must not overwrite the main window).
+    m_xwaylandGrabStack.removeIf([wrapper](const XWaylandGrabEntry &entry) {
+        return !entry.surface || entry.surface->isAboutToRemove() || entry.surface == wrapper;
+    });
+    auto *current = seatContainer->keyboardFocusSurface();
+    const bool currentInStack = std::any_of(
+        m_xwaylandGrabStack.cbegin(),
+        m_xwaylandGrabStack.cend(),
+        [current](const XWaylandGrabEntry &entry) {
+            return entry.surface == current;
+        });
+    if (current && current != wrapper && !currentInStack)
+        m_xwaylandGrabRestoreTarget = current;
+
+    m_xwaylandGrabStack.append({wrapper, seat});
+
+    // Give the underlying XWayland seat keyboard focus without changing the
+    // activated window; OR surfaces do not have Capability::Activate.
+    seatContainer->setKeyboardFocusSurface(wrapper, Qt::ActiveWindowFocusReason);
+}
+
+void ShellHandler::releaseXWaylandGrabFocus(SurfaceWrapper *wrapper)
+{
+    if (!wrapper)
+        return;
+
+    const auto it = std::find_if(m_xwaylandGrabStack.cbegin(),
+                                 m_xwaylandGrabStack.cend(),
+                                 [wrapper](const XWaylandGrabEntry &entry) {
+                                     return entry.surface == wrapper;
+                                 });
+    if (it == m_xwaylandGrabStack.cend())
+        return;
+
+    WSeat *entrySeat = it->seat.data();
+    m_xwaylandGrabStack.erase(it);
+    m_xwaylandGrabStack.removeIf([](const XWaylandGrabEntry &entry) {
+        return !entry.surface || entry.surface->isAboutToRemove();
+    });
+
+    SurfaceWrapper *savedTarget = m_xwaylandGrabRestoreTarget.data();
+    if (m_xwaylandGrabStack.isEmpty())
+        m_xwaylandGrabRestoreTarget.clear();
+
+    auto *server = WaylandServer::instance();
+    auto *seatContainer = server->rootContainer()->getSeatContainerOrDefault(entrySeat);
+    if (!seatContainer)
+        return;
+
+    // Focus already moved elsewhere (the user clicked another window, or an
+    // inner popup still holds focus when an outer popup closed out-of-order):
+    // keep it where it is. An empty focus means the seat cleared it on unmap,
+    // which is exactly the case to restore from.
+    auto *current = seatContainer->keyboardFocusSurface();
+    if (current && current != wrapper)
+        return;
+
+    // Clear stale focus on this unmapped OR popup whenever policy gates or lack
+    // of a usable fallback prevent handing focus to another surface.
+    auto clearStaleGrabFocus = [seatContainer, current, wrapper]() {
+        if (current == wrapper)
+            seatContainer->setKeyboardFocusSurface(nullptr, Qt::OtherFocusReason);
+    };
+
+    if (!canGrantXWaylandFocus(server)) {
+        clearStaleGrabFocus();
+        return;
+    }
+    // Do not overwrite focus if a compositor-internal QML control already owns it.
+    if (!current && hasInternalQmlFocus(server, m_rootSurfaceContainer))
+        return;
+
+    auto isUsable = [this, server](SurfaceWrapper *surface) {
+        return surface && !surface->isAboutToRemove()
+            && server->sessionManager()->isActiveWindow(surface)
+            && surface->showOnWorkspace(m_workspace->current()->id())
+            && surface->hasFocusCapability();
+    };
+
+    SurfaceWrapper *target = nullptr;
+    for (auto rit = m_xwaylandGrabStack.crbegin(); rit != m_xwaylandGrabStack.crend(); ++rit) {
+        if (rit->seat.data() == entrySeat && isUsable(rit->surface.data())) {
+            target = rit->surface.data();
+            break;
+        }
+    }
+    if (!target)
+        target = savedTarget;
+    if (!isUsable(target))
+        target = seatContainer->activatedSurface();
+    if (!isUsable(target)) {
+        clearStaleGrabFocus();
+        return;
+    }
+
+    seatContainer->setKeyboardFocusSurface(target, Qt::ActiveWindowFocusReason);
+}
+
+void ShellHandler::clearXWaylandFocusState(WXWaylandSurface *surface, SurfaceWrapper *wrapper)
+{
+    if (surface)
+        m_pendingXWaylandFocus.remove(surface);
+    if (wrapper) {
+        wrapper->setXwaylandBypassFocusGranted(false);
+        releaseXWaylandGrabFocus(wrapper);
+    }
+}
+
+void ShellHandler::onXWaylandSurfaceFocusIn()
+{
+    auto *surface = qobject_cast<WXWaylandSurface *>(sender());
+    if (!surface || surface->isBypassManager())
+        return;
+    auto *wrapper = m_rootSurfaceContainer->getSurface(surface);
+    // Latch only until a wrapper and mapped surface exist so pre-map FocusIn
+    // (e.g. splash->main window handoff) replays on map.
+    if (!wrapper || !wrapper->surface() || !wrapper->surface()->mapped()) {
+        m_pendingXWaylandFocus.insert(surface, PendingXWaylandFocus::FocusIn);
+        return;
+    }
+    m_pendingXWaylandFocus.remove(surface);
+    if (wrapper->isAboutToRemove())
+        return;
+
+    WaylandServer::instance()->acceptXWaylandFocusIn(wrapper, xwaylandSeat(surface));
+}
+
+void ShellHandler::applyXWaylandPendingFocus(SurfaceWrapper *wrapper)
+{
+    auto *xs = wrapper ? qobject_cast<WXWaylandSurface *>(wrapper->shellSurface()) : nullptr;
+    if (!xs || !wrapper->surface() || !wrapper->surface()->mapped())
+        return;
+    const auto it = m_pendingXWaylandFocus.find(xs);
+    if (it == m_pendingXWaylandFocus.end())
+        return;
+
+    const PendingXWaylandFocus pending = it.value();
+    if (xs->isBypassManager()) {
+        if (pending != PendingXWaylandFocus::GrabFocus)
+            return;
+        m_pendingXWaylandFocus.erase(it);
+        grantXWaylandGrabFocus(wrapper);
+        return;
+    }
+
+    if (pending != PendingXWaylandFocus::FocusIn || !wrapper->hasFocusCapability())
+        return;
+    m_pendingXWaylandFocus.erase(it);
+    WaylandServer::instance()->acceptXWaylandFocusIn(wrapper, xwaylandSeat(xs));
+}
+
+// TODO(xwayland): Drop this WM_PROTOCOLS windowPropertyChanged relay (and
+// WXWayland::WM_PROTOCOLS) once dde-wlroots emits wlr_xwayland_surface
+// events.set_protocols from read_surface_protocols().
+void ShellHandler::onXWaylandWindowPropertyChanged(WXWaylandSurface *surface, xcb_atom_t atom)
+{
+    auto *xwayland = qobject_cast<WXWayland *>(sender());
+    if (!xwayland || !surface)
+        return;
+    const xcb_atom_t wmProtocolsAtom = xwayland->atom(WXWayland::WM_PROTOCOLS);
+    if (wmProtocolsAtom == XCB_ATOM_NONE || atom != wmProtocolsAtom)
+        return;
+    if (auto *wrapper = m_rootSurfaceContainer->getSurface(surface)) {
+        QMetaObject::invokeMethod(wrapper,
+                                  &SurfaceWrapper::updateFocusCapabilities,
+                                  Qt::QueuedConnection);
+    }
+}
+
+void ShellHandler::onXWaylandSurfaceBypassManagerChanged()
+{
+    auto *surface = qobject_cast<WXWaylandSurface *>(sender());
+    if (!surface)
+        return;
+    clearXWaylandFocusState(surface, m_rootSurfaceContainer->getSurface(surface));
+}
+
+void ShellHandler::onXWaylandSurfacePreWrapperUnmap()
+{
+    auto *ws = qobject_cast<WSurface *>(sender());
+    if (!ws || ws->mapped())
+        return;
+    if (auto *surface = WXWaylandSurface::fromSurface(ws);
+        surface && !m_rootSurfaceContainer->getSurface(surface)) {
+        m_pendingXWaylandFocus.remove(surface);
+    }
+}
+
+void ShellHandler::onXWaylandWrapperMappedChanged(bool mapped)
+{
+    auto *wrapper = qobject_cast<SurfaceWrapper *>(sender());
+    auto *surface = wrapper ? qobject_cast<WXWaylandSurface *>(wrapper->shellSurface()) : nullptr;
+    if (!surface)
+        return;
+    if (!mapped) {
+        m_pendingXWaylandFocus.remove(surface);
+        return;
+    }
+    applyXWaylandPendingFocus(wrapper);
+}
+
+void ShellHandler::onXWaylandSurfaceFocusCapabilityChanged()
+{
+    auto *wrapper = qobject_cast<SurfaceWrapper *>(sender());
+    if (!wrapper)
+        return;
+    if (!wrapper->hasFocusCapability()) {
+        wrapper->setXwaylandBypassFocusGranted(false);
+        releaseXWaylandGrabFocus(wrapper);
+        // Non-activatable managed X11 windows (e.g. Globally Active auxiliary
+        // windows) can take keyboard focus without holding ActiveCapability, so
+        // they never emit inactivationRequested when losing focus capability
+        // (unmap, close, minimize, lockscreen, or ICCCM hints/protocols changes).
+        // Restore fallback focus via onSurfaceInactivationRequested(), matching LayerSurface.
+        if (auto *xs = qobject_cast<WXWaylandSurface *>(wrapper->shellSurface());
+            xs && !xs->isBypassManager()
+            && !wrapper->hasCapability(WToplevelSurface::Capability::Activate)) {
+            onSurfaceInactivationRequested(wrapper);
+        }
+        return;
+    }
+    applyXWaylandPendingFocus(wrapper);
+}
+
+void ShellHandler::setupXWaylandFocusWatcher(SurfaceWrapper *wrapper)
+{
+    Q_ASSERT(wrapper && wrapper->type() == SurfaceWrapper::Type::XWayland);
+
+    QObject::connect(wrapper, &SurfaceWrapper::mappedChanged,
+                     this, &ShellHandler::onXWaylandWrapperMappedChanged,
+                     Qt::UniqueConnection);
+
+    // Track focus-capability changes (minimize, lockscreen, acceptKeyboardFocus,
+    // ICCCM hints/window types) for pending FocusIn replay, grab release, and
+    // non-activatable managed window fallback restoration.
+    QObject::connect(wrapper, &SurfaceWrapper::hasFocusCapabilityChanged,
+                     this, &ShellHandler::onXWaylandSurfaceFocusCapabilityChanged,
+                     Qt::UniqueConnection);
+
+    // Replay immediately if the grab/focus-in and map completed before this
+    // watcher was installed (e.g. prelaunch takeover).
+    applyXWaylandPendingFocus(wrapper);
+}
+
+void ShellHandler::onXWaylandSurfaceRequestActivate()
+{
+    auto *surface = qobject_cast<WXWaylandSurface *>(sender());
+    if (!surface)
+        return;
+    auto *wrapper = m_rootSurfaceContainer->getSurface(surface);
+    if (!wrapper || wrapper->isAboutToRemove())
+        return;
+
+    auto *server = WaylandServer::instance();
+    WSeat *seat = xwaylandSeat(surface);
+
+    // Managed toplevels go through activateSurface(), which requires the
+    // surface to belong to the active session, sit on the current workspace,
+    // and have ActiveCapability (setActivatedSurface() asserts
+    // showOnWorkspace(current), cancels ShowDesktop, and logs qCCritical when
+    // ActiveCapability is missing). Gate those preconditions explicitly and
+    // surface off-workspace/minimized/show-desktop requests as attention
+    // instead of stealing focus.
+    if (!surface->isBypassManager()) {
+        if (!server->sessionManager()->isActiveWindow(wrapper))
+            return;
+        if (!wrapper->surface() || !wrapper->surface()->mapped())
+            return;
+        if (!wrapper->acceptKeyboardFocus())
+            return;
+        if (!wrapper->hasCapability(WToplevelSurface::Capability::Activate))
+            return;
+
+        if (server->showDesktopState() == ShowDesktop::State::Show
+            || wrapper->isMinimized()
+            || !wrapper->showOnWorkspace(m_workspace->current()->id())) {
+            if (!wrapper->isActivated())
+                wrapper->setAttention(true);
+            return;
+        }
+        if (!wrapper->hasActiveCapability())
+            return;
+
+        server->activateSurface(wrapper, Qt::ActiveWindowFocusReason, seat);
+        return;
+    }
+
+    // Override-redirect surfaces (menus, combos) have no Activate capability by
+    // design. _NET_ACTIVE_WINDOW is not authenticated, so only honor it when the
+    // requester belongs to the process that already owns the active window.
+    if (!surface->surface() || !surface->surface()->mapped())
+        return;
+
+    auto *seatContainer = server->rootContainer()->getSeatContainerOrDefault(seat);
+    auto *active = seatContainer ? seatContainer->activatedSurface() : nullptr;
+    const pid_t reqPid = surface->pid();
+    if (reqPid <= 0 || !active || !active->shellSurface()
+        || active->shellSurface()->pid() != reqPid)
+        return;
+
+    grantXWaylandGrabFocus(wrapper);
 }
 #endif
 
@@ -689,12 +1085,25 @@ void ShellHandler::onXdgPopupSurfaceRemoved(WXdgPopupSurface *surface)
 #ifndef DISABLE_XWAYLAND
 void ShellHandler::onXWaylandSurfaceAdded(WXWaylandSurface *surface)
 {
+    QObject::connect(surface, &WXWaylandSurface::grabFocus,
+                     this, &ShellHandler::onXWaylandSurfaceGrabFocus);
+    QObject::connect(surface, &WXWaylandSurface::focusIn,
+                     this, &ShellHandler::onXWaylandSurfaceFocusIn);
+    QObject::connect(surface, &WXWaylandSurface::requestActivate,
+                     this, &ShellHandler::onXWaylandSurfaceRequestActivate);
+    QObject::connect(surface, &WXWaylandSurface::bypassManagerChanged,
+                     this, &ShellHandler::onXWaylandSurfaceBypassManagerChanged);
     QObject::connect(surface, &WXWaylandSurface::associated,
                          this,
                          [this, surface = QPointer<WXWaylandSurface>(surface)] {
                              auto raw = surface.data();
                              if (!raw)
                                  return; // surface destroyed before callback
+                             if (auto *ws = raw->surface()) {
+                                 QObject::connect(ws, &WSurface::mappedChanged,
+                                                  this, &ShellHandler::onXWaylandSurfacePreWrapperUnmap,
+                                                  Qt::UniqueConnection);
+                             }
                              // If prelaunch wrappers or closed splash appIds exist and resolver is
                              // available, attempt async resolve; if started, remaining logic
                              // handled in callback, then return
@@ -746,6 +1155,7 @@ void ShellHandler::onXWaylandSurfaceAdded(WXWaylandSurface *surface)
 
         // Cancel pending async resolve if still present. If wrapper never created, return.
         if (!wrapper) {
+            m_pendingXWaylandFocus.remove(surface);
             if (!m_pendingAppIdResolveToplevels.removeOne(surface)) {
                 qCWarning(lcTlShell)
                     << "WXWayland::aboutToDissociate for unknown surface" << surface;
@@ -763,6 +1173,8 @@ void ShellHandler::onXWaylandSurfaceAdded(WXWaylandSurface *surface)
                 wrapper->session()->windowConfigStore()->saveLastSize(wrapper->appId(), s);
             }
         }
+        // Hand the keyboard back before the popup wrapper that grabbed it goes away.
+        clearXWaylandFocusState(surface, wrapper);
         Q_EMIT surfaceWrapperAboutToRemove(wrapper);
         m_rootSurfaceContainer->destroyForSurface(wrapper);
     });
@@ -841,6 +1253,11 @@ void ShellHandler::ensureXwaylandWrapper(WXWaylandSurface *surface, const QStrin
         Q_EMIT surfaceWrapperAdded(wrapper);
         return;
     }
+
+    // Installed for prelaunch takeovers too: the grab may have been latched
+    // before the splash surface became this wrapper. Placed after IM candidate
+    // panel detection so candidate panels never register a focus watcher.
+    setupXWaylandFocusWatcher(wrapper);
 
     // Initialize wrapper
     wrapper->setModal(surface->isModal());

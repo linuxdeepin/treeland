@@ -1156,6 +1156,13 @@ void WaylandServer::requestKeyboardFocus(SurfaceWrapper *wrapper, Qt::FocusReaso
     m_focusController->requestKeyboardFocus(wrapper, reason, seat);
 }
 
+#ifndef DISABLE_XWAYLAND
+void WaylandServer::acceptXWaylandFocusIn(SurfaceWrapper *wrapper, WSeat *seat)
+{
+    m_focusController->acceptXWaylandFocusIn(wrapper, seat);
+}
+#endif
+
 SurfaceWrapper *WaylandServer::keyboardFocusSurface() const
 {
     return m_focusController->keyboardFocusSurface();

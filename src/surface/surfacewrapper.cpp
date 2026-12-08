@@ -375,8 +375,7 @@ void SurfaceWrapper::setup()
     Q_ASSERT(m_shellSurface);
     Q_ASSERT(m_type != Type::SplashScreen);
 
-    updateActivateCapability();
-    updateFocusCapability();
+    updateFocusCapabilities();
 
     switch (m_type) {
     case Type::XdgToplevel:
@@ -542,7 +541,7 @@ void SurfaceWrapper::setup()
             connect(layerSurface,
                     &WLayerSurface::keyboardInteractivityChanged,
                     this,
-                    &SurfaceWrapper::updateFocusCapability);
+                    &SurfaceWrapper::updateFocusCapabilities);
         }
     }
 
@@ -658,17 +657,22 @@ void SurfaceWrapper::setup()
                 &WXWaylandSurface::bypassManagerChanged,
                 this,
                 [this, updateX11SkipFlags]() {
+                    m_xwaylandBypassFocusGranted = 0;
                     updateX11SkipFlags();
                     updateSizeCapabilities();
-                    updateActivateCapability();
-                    updateFocusCapability();
+                    updateFocusCapabilities();
                 });
+        connect(xwaylandSurface,
+                &WXWaylandSurface::hintsChanged,
+                this,
+                &SurfaceWrapper::updateFocusCapabilities);
         connect(xwaylandSurface,
                 &WXWaylandSurface::windowTypesChanged,
                 this,
                 [this, updateX11SkipFlags]() {
                     updateX11SkipFlags();
                     updateSizeCapabilities();
+                    updateFocusCapabilities();
                 });
         connect(xwaylandSurface,
                 &WXWaylandSurface::aboveChanged,
@@ -682,8 +686,7 @@ void SurfaceWrapper::setup()
         updateXWaylandStackingState();
     }
 #endif
-    updateActivateCapability();
-    updateFocusCapability();
+    updateFocusCapabilities();
     if (m_prelaunchSplash) {
         m_surfaceItem->setVisible(false);
 
@@ -2368,10 +2371,16 @@ void SurfaceWrapper::onMappedChanged()
         m_coverContent->setProperty("mapped", mapped);
     }
 
+#ifndef DISABLE_XWAYLAND
+    if (!mapped)
+        setXwaylandBypassFocusGranted(false);
+#endif
+
     // Splash can't call onMappedChanged, just use mapped state to update
     updateHasActiveCapability(ActiveControlState::MappedOrSplash, mapped);
     updateFocusControlState(FocusControlState::Mapped, mapped);
     updateVisible();
+    Q_EMIT mappedChanged(mapped);
 }
 
 void SurfaceWrapper::bindVisibilitySocket(WSocket *socket)
@@ -3471,7 +3480,12 @@ bool SurfaceWrapper::hasInitializeContainer() const
 
 bool SurfaceWrapper::hasFocusCapability() const
 {
-    return m_focusControlStates == FocusControlState::Full;
+    constexpr auto baseMask = FocusControlStates(FocusControlState::Mapped)
+        | FocusControlState::UnMinimized
+        | FocusControlState::AcceptKeyboardFocus;
+    if ((m_focusControlStates & baseMask) != baseMask)
+        return false;
+    return shellHasFocusCapability();
 }
 
 void SurfaceWrapper::setHasInitializeContainer(bool value)
@@ -3582,34 +3596,56 @@ void SurfaceWrapper::updateSizeCapabilities()
 
 void SurfaceWrapper::updateHasActiveCapability(ActiveControlState state, bool value)
 {
-    bool oldValue = hasActiveCapability();
+    const bool oldValue = (m_hasActiveCapability == ActiveControlState::Full);
     m_hasActiveCapability.setFlag(state, value);
-    if (oldValue != hasActiveCapability()) {
-        if (hasActiveCapability())
+    const bool newValue = (m_hasActiveCapability == ActiveControlState::Full);
+    if (oldValue != newValue) {
+        if (newValue)
             Q_EMIT activationRequested();
         else
             Q_EMIT inactivationRequested();
     }
 }
 
-void SurfaceWrapper::updateActivateCapability()
+bool SurfaceWrapper::shellHasFocusCapability() const
 {
-    updateHasActiveCapability(ActiveControlState::HasActivateCapability,
-                                m_shellSurface
-                                    && m_shellSurface->hasCapability(WToplevelSurface::Capability::Activate));
+    if (hasCapability(WToplevelSurface::Capability::Focus))
+        return true;
+#ifndef DISABLE_XWAYLAND
+    if (m_xwaylandBypassFocusGranted) {
+        auto *xs = qobject_cast<WXWaylandSurface *>(m_shellSurface.data());
+        return xs && xs->isBypassManager();
+    }
+#endif
+    return false;
 }
 
-void SurfaceWrapper::updateFocusCapability()
+void SurfaceWrapper::updateFocusCapabilities()
 {
-    updateFocusControlState(FocusControlState::HasFocusCapability,
-                            m_shellSurface && m_shellSurface->hasCapability(WToplevelSurface::Capability::Focus));
+    if (m_wrapperAboutToRemove)
+        return;
+    updateHasActiveCapability(ActiveControlState::HasActivateCapability,
+                              m_shellSurface
+                                  && m_shellSurface->hasCapability(
+                                      WToplevelSurface::Capability::Activate));
+    updateFocusControlState(FocusControlState::HasFocusCapability, shellHasFocusCapability());
 }
+
+#ifndef DISABLE_XWAYLAND
+void SurfaceWrapper::setXwaylandBypassFocusGranted(bool granted)
+{
+    if (m_xwaylandBypassFocusGranted == granted)
+        return;
+    m_xwaylandBypassFocusGranted = granted;
+    updateFocusCapabilities();
+}
+#endif
 
 void SurfaceWrapper::updateFocusControlState(FocusControlState state, bool value)
 {
-    auto old = hasFocusCapability();
+    const bool old = (m_focusControlStates == FocusControlState::Full);
     m_focusControlStates.setFlag(state, value);
-    auto now = hasFocusCapability();
+    const bool now = (m_focusControlStates == FocusControlState::Full);
     if (old != now) {
         if (m_surfaceItem)
             m_surfaceItem->setFocusPolicy(now ? Qt::StrongFocus : Qt::NoFocus);
@@ -3619,7 +3655,12 @@ void SurfaceWrapper::updateFocusControlState(FocusControlState state, bool value
 
 bool SurfaceWrapper::hasActiveCapability() const
 {
-    return m_hasActiveCapability == ActiveControlState::Full;
+    constexpr auto baseMask = ActiveControlStates(ActiveControlState::MappedOrSplash)
+        | ActiveControlState::UnMinimized
+        | ActiveControlState::HasInitializeContainer;
+    if ((m_hasActiveCapability & baseMask) != baseMask)
+        return false;
+    return hasCapability(WToplevelSurface::Capability::Activate);
 }
 
 bool SurfaceWrapper::hasCapability(WToplevelSurface::Capability cap) const

@@ -180,6 +180,37 @@ private:
     bool checkAndApplyPrivilegedOverlay(SurfaceWrapper *wrapper);
     void applyPrivilegedOverlay(SurfaceWrapper *wrapper);
     void revokePrivilegedOverlay(SurfaceWrapper *wrapper);
+#ifndef DISABLE_XWAYLAND
+    void onXWaylandSurfaceGrabFocus();
+    void onXWaylandSurfaceFocusIn();
+    void onXWaylandSurfaceRequestActivate();
+    void onXWaylandWindowPropertyChanged(WAYLIB_SERVER_NAMESPACE::WXWaylandSurface *surface,
+                                         xcb_atom_t atom);
+    void onXWaylandSurfaceBypassManagerChanged();
+    void onXWaylandSurfacePreWrapperUnmap();
+    void onXWaylandWrapperMappedChanged(bool mapped);
+    void onXWaylandSurfaceFocusCapabilityChanged();
+    void grantXWaylandGrabFocus(SurfaceWrapper *wrapper);
+    void releaseXWaylandGrabFocus(SurfaceWrapper *wrapper);
+    void clearXWaylandFocusState(WAYLIB_SERVER_NAMESPACE::WXWaylandSurface *surface,
+                                 SurfaceWrapper *wrapper);
+    void applyXWaylandPendingFocus(SurfaceWrapper *wrapper);
+    void setupXWaylandFocusWatcher(SurfaceWrapper *wrapper);
+    enum class PendingXWaylandFocus {
+        GrabFocus,
+        FocusIn,
+    };
+    QHash<WAYLIB_SERVER_NAMESPACE::WXWaylandSurface *, PendingXWaylandFocus> m_pendingXWaylandFocus;
+    struct XWaylandGrabEntry {
+        QPointer<SurfaceWrapper> surface;
+        QPointer<WSeat> seat;
+    };
+    // Stack of active X11 override-redirect keyboard focus holders (bottom =
+    // first popup, top = innermost nested popup), plus the non-grab surface to
+    // restore once the whole stack unwinds.
+    QList<XWaylandGrabEntry> m_xwaylandGrabStack;
+    QPointer<SurfaceWrapper> m_xwaylandGrabRestoreTarget;
+#endif
     TreelandWallpaperShellInterfaceV1 *m_wallpaperShell = nullptr;
 #ifndef DISABLE_XWAYLAND
     QList<WAYLIB_SERVER_NAMESPACE::WXWayland *> m_xwaylands;
