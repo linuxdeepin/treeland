@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -562,6 +563,11 @@ QString helpText()
         "  --no-preview         Disable inline image preview\n"
         "  --no-escalate        Do not attempt polkit privilege escalation; report the\n"
         "                       requirement instead (scripts, CI)\n"
+        "  --tui                Ask polkit for the password on this terminal instead of\n"
+        "                       through the desktop agent (the default in a tty or ssh\n"
+        "                       session)\n"
+        "  --gui                Ask polkit through the desktop agent (the default in a\n"
+        "                       wayland or x11 session)\n"
         "  --log-level <level>  Verbosity of this client's own stderr diagnostics:\n"
         "                       error, warning, info (default) or debug.  Only info\n"
         "                       and debug differ today; debug also names the socket\n"
@@ -625,6 +631,7 @@ QString helpText()
         "                             30 minutes (needs the connection this command arrives\n"
         "                             on, and in a release build that is root alone); every later\n"
         "                             call extends the window, an idle half hour closes it.\n"
+        "                             Where that root prompt appears follows --tui/--gui.\n"
         "\n"
         "Switch (no connection needed):\n"
         "  debug [on|off|status]      Read or write treeland's `remoteDebug` switch\n"
@@ -647,13 +654,65 @@ QString helpText()
         "the `tree` and `cursor` commands.\n");
 }
 
+// Re-executes this program as root through @p pkexec, forwarding the original
+// arguments so the elevated copy runs the same command.  A terminal prompt first
+// registers pkttyagent for our own pid: polkit prefers an agent bound to the
+// exact subject over the session-wide desktop agent, so the password is asked
+// for in this terminal even while a desktop agent is running.
+int escalateThroughPkexec(const QString &pkexec, const QStringList &selfArgs,
+                          PolkitPrompt prompt)
+{
+    // Only the escalation paths end up here, so --no-escalate, help and listen
+    // keep working without a terminal.
+    if (prompt == PolkitPrompt::NoTerminal)
+        return fail(QStringLiteral("a polkit prompt needs a terminal here, but there is none; "
+                                   "use --gui, or run it from a terminal (ssh -t for a "
+                                   "remote shell)"));
+
+    QProcess agent;
+    if (prompt == PolkitPrompt::Terminal) {
+        const QString ttyAgent = QStandardPaths::findExecutable(QStringLiteral("pkttyagent"));
+        if (ttyAgent.isEmpty())
+            return fail(QStringLiteral("the terminal polkit prompt needs pkttyagent, but it was "
+                                       "not found — install polkit or use --gui"));
+        // stdin is forwarded so the agent inherits our terminal; its stdout
+        // stays a pipe because --notify-fd closes it once polkitd knows the agent.
+        agent.setInputChannelMode(QProcess::ForwardedInputChannel);
+        agent.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        agent.start(ttyAgent,
+                    { QStringLiteral("--notify-fd=1"), QStringLiteral("-p"),
+                      QString::number(::getpid()) });
+        // Waiting for that EOF keeps pkexec from racing ahead and handing the
+        // challenge to a desktop agent already registered for the session.
+        QEventLoop registered;
+        QTimer::singleShot(3000, &registered, &QEventLoop::quit);
+        QObject::connect(&agent, &QProcess::readChannelFinished, &registered,
+                         &QEventLoop::quit);
+        registered.exec();
+        if (agent.state() == QProcess::NotRunning)
+            return fail(QStringLiteral("the terminal polkit prompt is unavailable here; "
+                                       "use --gui"));
+    }
+
+    QStringList pkArgs;
+    pkArgs << QCoreApplication::applicationFilePath() << selfArgs;
+    const int rc = QProcess::execute(pkexec, pkArgs);
+
+    if (agent.state() != QProcess::NotRunning) {
+        agent.terminate();
+        agent.waitForFinished(1000);
+    }
+    return rc;
+}
+
 // `debug [on|off|status]`: the only command that does not go through the debug
 // socket, because it is what makes a socket exist at all.  The switch is a
 // per-user DConfig key that treeland reads for its own user, so the uid of the
 // running compositor decides which key matters, and another user's key can only
 // be written as root.  The key access itself lives in debugswitch.cpp, shared
 // with the `listen` HTTP API.
-int runDebugSwitch(const QStringList &args, const QStringList &selfArgs, bool noEscalate)
+int runDebugSwitch(const QStringList &args, const QStringList &selfArgs, bool noEscalate,
+                   PolkitPrompt prompt)
 {
     const QString action = args.isEmpty() ? QStringLiteral("status") : args.first().toLower();
     const bool on = action == QLatin1String("on") || action == QLatin1String("true");
@@ -686,9 +745,7 @@ int runDebugSwitch(const QStringList &args, const QStringList &selfArgs, bool no
                             .arg(treelandUserName(uid))
                             .arg(uid));
         }
-        QStringList pkArgs;
-        pkArgs << QCoreApplication::applicationFilePath() << selfArgs;
-        return QProcess::execute(pkexec, pkArgs);
+        return escalateThroughPkexec(pkexec, selfArgs, prompt);
     }
 
     bool enabled = false;
@@ -1056,6 +1113,8 @@ int main(int argc, char *argv[])
     bool compatTree = false;
     bool compatCursor = false;
     bool noEscalate = false;
+    bool forceTui = false;
+    bool forceGui = false;
     bool logLevelOk = true;
     QStringList rest;
 
@@ -1105,6 +1164,10 @@ int main(int argc, char *argv[])
             json = true;
         else if (arg == QLatin1String("--no-escalate"))
             noEscalate = true;
+        else if (arg == QLatin1String("--tui"))
+            forceTui = true;
+        else if (arg == QLatin1String("--gui"))
+            forceGui = true;
         else if (arg == QLatin1String("--log-level")) {
             bool ok = false;
             g_logLevel = parseLogLevel(next(), &ok);
@@ -1143,6 +1206,26 @@ int main(int argc, char *argv[])
     if (urlExplicit && url.isEmpty())
         return fail("--url requires a non-empty value");
 
+    if (forceTui && forceGui)
+        return fail("--tui and --gui are mutually exclusive");
+
+    // Where a polkit prompt can reach the caller: a text agent needs a
+    // controlling terminal, and a graphical session has its own agent.  The
+    // session type comes from logind via pam_systemd, so a VT login counts like
+    // an ssh session does.  --tui/--gui override the result.
+    bool hasTty = false;
+    {
+        QFile tty(QStringLiteral("/dev/tty"));
+        hasTty = tty.open(QIODevice::ReadWrite);
+    }
+    const PolkitPrompt prompt = polkitPromptMode(
+        forceTui, forceGui, hasTty,
+        qEnvironmentVariable("XDG_SESSION_TYPE").toLower(),
+        qEnvironmentVariableIsSet("SSH_CONNECTION") || qEnvironmentVariableIsSet("SSH_TTY"));
+    QStringList originalArgs;
+    for (int i = 1; i < argc; ++i)
+        originalArgs.append(QString::fromUtf8(argv[i]));
+
     // Resolution order: `--url` (already in `url`), then $TREELAND_DEBUG_SOCKET,
     // then the built-in probing below.  The variable is read only when the flag
     // was not given, so a script can override an exported default.
@@ -1173,10 +1256,7 @@ int main(int argc, char *argv[])
     // The switch command runs without the socket -- it is what makes one exist --
     // so it is dispatched before any connection or escalation below.
     if (command == QLatin1String("debug")) {
-        QStringList selfArgs;
-        for (int i = 1; i < argc; ++i)
-            selfArgs.append(QString::fromUtf8(argv[i]));
-        return runDebugSwitch(commandArgs, selfArgs, noEscalate);
+        return runDebugSwitch(commandArgs, originalArgs, noEscalate, prompt);
     }
 
 #ifndef TREELAND_DEBUG_DEV_BUILD
@@ -1258,14 +1338,10 @@ int main(int argc, char *argv[])
                                             "but pkexec was not found — install polkit "
                                             "or run as root"));
             }
-            // Re-exec ourselves through pkexec, forwarding every original
-            // argument so the elevated copy runs the same command.
-            const QString exe = QCoreApplication::applicationFilePath();
-            QStringList pkArgs;
-            pkArgs << exe;
-            for (int i = 1; i < argc; ++i)
-                pkArgs << QString::fromUtf8(argv[i]);
-            return QProcess::execute(pkexec, pkArgs);
+            // Re-exec ourselves through pkexec (or the terminal agent it needs),
+            // forwarding every original argument so the elevated copy runs the
+            // same command.
+            return escalateThroughPkexec(pkexec, originalArgs, prompt);
         }
 #endif
         if (!urlConfigured)

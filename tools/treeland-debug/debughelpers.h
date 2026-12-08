@@ -164,6 +164,26 @@ enum class LogLevel {
 // Sets *ok=false (and returns the default Info) for anything else.
 LogLevel parseLogLevel(const QString &name, bool *ok);
 
+// Where polkit should ask for the password: on this terminal (a text agent), or
+// through the desktop agent.  NoTerminal means a terminal was the right place
+// but there is none, which the caller turns into an error instead of silently
+// prompting where nobody can see it.
+enum class PolkitPrompt {
+    Terminal,
+    Graphical,
+    NoTerminal,
+};
+
+// Picks the polkit prompt for this run from the two independent facts that decide
+// it: whether a controlling terminal can be opened to prompt on, and whether the
+// session itself is graphical.  @p sessionType is $XDG_SESSION_TYPE ("wayland",
+// "x11", "tty", empty when unset), which pam_systemd exports for the logind
+// session, so a VT login and an ssh session both count as tty.  @p remote only
+// chooses the error when a remote caller has no terminal at all.
+// --tui/--gui force either side.
+PolkitPrompt polkitPromptMode(bool forceTui, bool forceGui, bool hasTty,
+                              const QString &sessionType, bool remoteSession);
+
 // The command verbs the REPL accepts and completes: every parseCommand() verb,
 // plus the REPL-only `debug` (one-shot only, it may escalate through polkit),
 // `exit` and `quit`. Kept in the order the help text groups them, and mirrored

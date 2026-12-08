@@ -15,6 +15,8 @@
 --preview            强制在终端内联预览截图（默认自动探测）
 --no-preview         关闭内联预览
 --no-escalate        不走 polkit 提权，只报告需要 root（脚本/CI 用）
+--tui                强制在本终端里弹 polkit 认证（tty/ssh 会话的默认）
+--gui                强制走桌面 agent 弹认证（wayland/x11 会话的默认）
 --log-level <level>  本客户端自身 stderr 诊断的详细度：error、warning、info（默认）、
                      debug。目前只有 info 与 debug 有差别，debug 还会标出回退连接的来源
 -h, --help           帮助

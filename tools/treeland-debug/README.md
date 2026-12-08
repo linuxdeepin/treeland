@@ -108,7 +108,8 @@ treeland-debug debug on    # or: treeland-debug debug off / treeland-debug debug
 The switch is a per-user DConfig key and Treeland reads the one of the user it
 runs as, so the command finds that user through the running compositor and
 escalates through `pkexec` when it is not you (`--no-escalate` reports the
-requirement instead of prompting). With root, the same thing by hand is
+requirement instead of prompting, and `--tui`/`--gui` pick where the prompt
+appears -- see Access control). With root, the same thing by hand is
 `dde-dconfig -u <compositor uid> set -a org.deepin.dde.treeland -r
 org.deepin.dde.treeland -k remoteDebug -v true`.
 
@@ -129,7 +130,8 @@ another one off.
   attempt is skipped rather than probed for the whole timeout -- and, only if it
   fails, re-executes itself through `pkexec` (polkit), which prompts for
   authentication. Pass `--no-escalate` to
-  skip the prompt and fail instead (useful in scripts or CI).
+  skip the prompt and fail instead (useful in scripts or CI). Where that prompt
+  appears follows `--tui`/`--gui`.
   `treeland-debug no-auth` lifts this for a temporary debugging window: it asks
   the compositor (the `requestNoAuth` method of `WindowTreeRemote`) to make the
   socket (0666) and its own debug directory (0711) reachable for every local
@@ -149,6 +151,25 @@ another one off.
   server directory. The socket name keeps it separate from a release instance,
   whose sealed socket still requires root. Non-Debug session instances use their
   runtime directory and remain subject to that directory's permissions.
+
+When the prompt appears is decided before it is shown, from two facts the
+session already carries. If `/dev/tty` can be opened there is a terminal to
+prompt on; that alone is not enough, because a terminal window inside a desktop
+session would then steal the prompt from the screen the user is looking at. So
+the second fact is the logind session type, which `pam_systemd` exports as
+`$XDG_SESSION_TYPE`: a `wayland` or `x11` session uses the desktop agent, while
+a `tty` session (VT login, serial console) and an ssh session prompt on their
+own terminal. In that case `treeland-debug` registers `pkttyagent` for its own
+process before running `pkexec`, and polkit prefers an agent bound to the exact
+subject over the desktop agent registered for the whole session, so the prompt
+really does appear in the caller's terminal. `--tui` and `--gui` force either
+side and are mutually exclusive. A prompt that cannot be shown does not fall
+back silently: `--tui` without a controlling terminal, and an ssh session
+without one (`ssh` without `-t`) that would otherwise reach a desktop agent
+nobody is watching, both fail with an error naming the way out (`--gui`, or
+`ssh -t`). That error is raised where the escalation happens, so it only hits
+commands that really need root: `--no-escalate`, `help` and `listen` still work
+without a terminal.
 
 `listen` and `debug` are the exceptions to all of this: `listen` starts the
 HTTP/WebSocket server before any connection exists, and `debug` writes the
@@ -178,6 +199,11 @@ receive an error explaining how to proceed.
 --json               Emit machine-readable JSON instead of the text view
 --no-escalate        Do not attempt polkit privilege escalation; report the
                      requirement instead (scripts, CI)
+--tui                Ask polkit for the password on this terminal instead of
+                     through the desktop agent (the default in a tty or ssh
+                     session)
+--gui                Ask polkit through the desktop agent (the default in a
+                     wayland or x11 session)
 --log-level <level>  Verbosity of this client's own stderr diagnostics: error,
                      warning, info (default) or debug. Only info and debug differ
                      today; debug adds discovery detail such as the socket a
