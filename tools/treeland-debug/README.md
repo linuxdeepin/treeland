@@ -217,7 +217,10 @@ socket therefore delays the preferred instance without starving it, and discover
 can take up to `--connect-timeout-ms` plus one probe per candidate -- which also
 gives a compositor that publishes its source late the time to do so. An explicit
 `--url` or `$TREELAND_DEBUG_SOCKET` is used verbatim and tries
-nothing else.
+nothing else. Ctrl+C ends the program at any point, including while it waits on
+that probe: the tool takes SIGINT over at startup, so a launcher that ignores it
+(a background job, the `pkexec` re-exec) cannot leave a stalled connect
+uninterruptible.
 
 ## Output format
 
