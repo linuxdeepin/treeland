@@ -304,6 +304,9 @@ WRegionHighlightItem::WRegionHighlightItem(WOutputViewport *viewport, QQuickItem
     m_layer->setZ(1000000);
     m_layer->setOutputs({ viewport });
 
+    // update() is enough: inspectSceneAndScheduleFrames() marks the layer
+    // viewport dirty from the item's dirty list, so the output schedules the
+    // frame that lets sync() clear the expired quads.
     m_fadeTimer.setSingleShot(true);
     connect(&m_fadeTimer, &QTimer::timeout, this, &QQuickItem::update);
 }
