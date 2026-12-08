@@ -845,6 +845,21 @@ void Output::arrangeNonLayerSurface(SurfaceWrapper *surface,
             surface->setTilingGeometry(tileGeo);
     }
 
+    // An override-redirect X11 surface (menu, tooltip, dropdown, DND icon ...) is
+    // positioned by its client alone. X11 gives the compositor neither a
+    // ConfigureRequest nor a WM role for it, so placing, clamping or migrating it
+    // here moves a window that was never handed to the compositor for management;
+    // and since a compositor-driven move is synchronised back to X, the window
+    // really jumps (on a scaled output by position * scale, because the initial
+    // request was recorded before the size ratio was known). Only the one-shot
+    // initial request is applied here, verbatim, and every later client move is
+    // tracked by WXWaylandSurfaceItem::implicitPositionChanged().
+    if (surface->isXWaylandBypassManager()) {
+        if (const auto pos = surface->takeClientRequstPos())
+            surface->moveNormalGeometryInOutput(*pos);
+        return;
+    }
+
     // A mode or transform change maps the content into a different work area, so
     // the restore rect has to move together with the area it was laid out in; a
     // scale-only change (which keeps the logical layout, as in kwin), a panel

@@ -602,8 +602,15 @@ void SurfaceWrapper::setup()
         // ConfigureRequest, when the flags are still empty and the window's own
         // position is all there is to go on.
         const auto configureFlags = xwaylandSurface->requestConfigureFlags();
-        const bool hasRequestedPosition =
-            configureFlags.testAnyFlags(WXWaylandSurface::XCB_CONFIG_WINDOW_POSITION)
+        // An override-redirect surface is positioned by its client by protocol and
+        // never sends a ConfigureRequest: its own geometry is the only source of
+        // truth, and (0, 0) is a legal position that QPoint::isNull() reports as
+        // null. Treating such a window as "no position requested" made
+        // Output::arrangeNonLayerSurface() center it (placeCentered()) and then
+        // write that position back to X, i.e. a menu mapped at (0, 0) travelled to
+        // the middle of the screen.
+        const bool hasRequestedPosition = xwaylandSurface->isBypassManager()
+            || configureFlags.testAnyFlags(WXWaylandSurface::XCB_CONFIG_WINDOW_POSITION)
             || !requestPos.isNull();
         if (hasRequestedPosition) {
             // NOTE: need a better check whether set positionAutomatic, WindowTypes?
@@ -661,11 +668,23 @@ void SurfaceWrapper::setup()
         connect(xwaylandSurface,
                 &WXWaylandSurface::bypassManagerChanged,
                 this,
-                [this, updateX11SkipFlags]() {
+                [this, xwaylandSurface, xwaylandSurfaceItem, updateX11SkipFlags]() {
                     updateX11SkipFlags();
                     updateSizeCapabilities();
                     updateActivateCapability();
                     updateFocusCapability();
+                    // Became client-positioned after setup(): the window now belongs
+                    // to its client alone, so adopt the position it already has in X
+                    // instead of recording a request for a later arrange. This
+                    // property change touches neither the size nor the container, so
+                    // no placement would run for it, and the arrange that eventually
+                    // did would treat the window as freshly placed and move it. The
+                    // rollback guard keeps this move off the X side, exactly like
+                    // the implicitPositionChanged() handler above.
+                    if (xwaylandSurface->isBypassManager()) {
+                        QScopedValueRollback<bool> guard(m_applyingXwaylandImplicitPosition, true);
+                        moveNormalGeometryInOutput(xwaylandSurfaceItem->implicitPosition());
+                    }
                 });
         connect(xwaylandSurface,
                 &WXWaylandSurface::windowTypesChanged,
@@ -3658,6 +3677,18 @@ void SurfaceWrapper::updateSurfaceSizeRatio()
         else
             m_surfaceItem->setSurfaceSizeRatio(1.0);
     }
+}
+
+bool SurfaceWrapper::isXWaylandBypassManager() const
+{
+#ifndef DISABLE_XWAYLAND
+    if (m_type != Type::XWayland)
+        return false;
+    auto surface = qobject_cast<WXWaylandSurface *>(m_shellSurface);
+    return surface && surface->isBypassManager();
+#else
+    return false;
+#endif
 }
 
 void SurfaceWrapper::setXwaylandPositionFromSurface(bool value)
