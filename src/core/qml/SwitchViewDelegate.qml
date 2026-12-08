@@ -13,7 +13,7 @@ Item {
 
     property real ratio: surface.width / surface.height
     property ListView sourceView: ListView.view
-    property real contanReftWidth: (sourceView.fullheight - sourceView.titleheight - sourceView.vMargin) * ratio + 2 * (sourceView.vSpacing + sourceView.borderMargin)
+    property real contanReftWidth: Math.round((sourceView.fullheight - sourceView.titleheight - sourceView.vMargin) * ratio) + 2 * (sourceView.vSpacing + sourceView.borderMargin)
     property bool widthLimit: contanReftWidth > sourceView.delegateMaxWidth
     height: sourceView.fullheight
     width: contanReftWidth < sourceView.delegateMinWidth ? sourceView.delegateMinWidth
@@ -23,6 +23,7 @@ Item {
     Item {
         id: contentItem
         layer.enabled: true
+        layer.smooth: true
         smooth: true
         opacity: 0
 
@@ -101,22 +102,13 @@ Item {
                 }
             }
         }
-
-        Rectangle {
-            visible: sourceView.enableDelegateBorders
-            anchors.fill: parent
-            color: "transparent"
-            opacity: 0.1
-            border {
-                color: "#000000"
-                width: 1
-            }
-        }
     }
 
     Shape {
         x: contentItem.x
         y: contentItem.y
+        width: contentItem.width
+        height: contentItem.height
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
             strokeWidth: 0
@@ -126,6 +118,22 @@ Item {
                 height: contentItem.height
                 radius: sourceView.enableDelegateRadius ? surface.radius : 0
             }
+        }
+    }
+
+    Rectangle {
+        visible: sourceView.enableDelegateBorders
+        x: contentItem.x
+        y: contentItem.y
+        width: contentItem.width
+        height: contentItem.height
+        color: "transparent"
+        opacity: 0.1
+        antialiasing: true
+        radius: sourceView.enableDelegateRadius ? surface.radius : 0
+        border {
+            color: "#000000"
+            width: 1
         }
     }
 }
