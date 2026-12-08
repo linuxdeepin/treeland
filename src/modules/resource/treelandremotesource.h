@@ -7,6 +7,8 @@
 #include "rep_treelandwindowtree_source.h"
 #include "treelanddebugsocket.h"
 
+#include <wglobal.h>
+
 
 #include <QPointF>
 #include <QPointer>
@@ -15,6 +17,13 @@
 class SurfaceWrapper;
 class SurfaceContainer;
 class WorkspaceModel;
+
+WAYLIB_SERVER_BEGIN_NAMESPACE
+class WOutputRenderJob;
+class WOutputRenderWindow;
+WAYLIB_SERVER_END_NAMESPACE
+
+WAYLIB_SERVER_USE_NAMESPACE
 
 class TreelandRemoteSource : public WindowTreeRemoteSource
 {
@@ -63,7 +72,9 @@ public:
     // ---- image capture (asynchronous) ----
     // Starts an async grab; the encoded PNG bytes are delivered via the
     // captureResult signal. The compositor main thread is never blocked.
-    void captureOutput(QString outputName) override;
+    // @p layerItemId is the scene item id printed by getSceneTree(), or 0 to
+    // capture the output's last committed buffer.
+    void captureOutput(QString outputName, qint64 layerItemId, bool compose) override;
     void captureWindow(qint64 id) override;
 
     // ---- real-time monitoring ----
@@ -170,4 +181,9 @@ private:
     // whether peers may be holding a connection that has to be revoked.
     bool m_noAuthWindowOpen = false;
     bool m_published = false;
+    // Mirrors what every output actually committed, fed by a render job
+    // registered on the current render window. The window can be recreated, so
+    // the job is moved to the new one on the next capture.
+    QPointer<WOutputRenderWindow> m_commitWindow;
+    WOutputRenderJob *m_commitTracker = nullptr;
 };

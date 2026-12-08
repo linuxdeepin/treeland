@@ -100,6 +100,8 @@ treeland-debug event button left click
 
 # 截图
 treeland-debug screenshot output DP-1 /tmp/ss.png   # 语法：screenshot output [name] [file]
+treeland-debug screenshot output DP-1 /tmp/layer.png --layer '#42'  # 截某个 layer（#42 为 scene 输出里的项 id）
+treeland-debug screenshot output DP-1 /tmp/all.png --compose   # 所有 layer 合成后再截
 treeland-debug screenshot window 93824992268800
 ```
 

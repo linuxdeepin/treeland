@@ -447,17 +447,25 @@ treeland-debug top — 2026-11-18T14:32:07  (clients: 2  windows: 3)
 ```
 
 `scene [id] [item]` -- the QtQuick item tree behind a window (or the whole
-render scene), pre-formatted by the compositor: `ClassName "objectName" [x,y WxH]
-vis=<0|1> z=<z> op=<opacity>`, where `vis=0` marks an item that is not
-visible (its own or an ancestor's `visible` is false):
+render scene), pre-formatted by the compositor: `#<id> ClassName "objectName"
+[x,y WxH] vis=<0|1> z=<z> op=<opacity>`, where `vis=0` marks an item that is not
+visible (its own or an ancestor's `visible` is false). `#<id>` is the item's
+scene id: assigned the first time the item is dumped, never reused, and stable
+across dumps for as long as the item lives. An item that carries an output layer
+also shows that layer on its line, which is how a layer is picked for
+`screenshot output --layer`:
 
 ```console
 $ treeland-debug scene 93824992268800
-TreelandWindow [0.0,0.0 800.0x600.0] vis=1 z=0.0 op=1.00
-  QQuickRectangle [0.0,0.0 800.0x40.0] vis=1 z=1.0 op=1.00
-    QQuickText "titleLabel" [12.0,8.0 120.0x24.0] vis=1 z=0.0 op=1.00
-  QQuickItem "surfaceContent" [0.0,40.0 800.0x560.0] vis=1 z=0.0 op=1.00
-  QQuickPopupItem "popup" [200.0,300.0 240.0x120.0] vis=0 z=3.0 op=0.00
+#1 TreelandWindow [0.0,0.0 800.0x600.0] vis=1 z=0.0 op=1.00
+  #2 QQuickRectangle [0.0,0.0 800.0x40.0] vis=1 z=1.0 op=1.00
+    #3 QQuickText "titleLabel" [12.0,8.0 120.0x24.0] vis=1 z=0.0 op=1.00
+  #4 QQuickItem "surfaceContent" [0.0,40.0 800.0x560.0] vis=1 z=0.0 op=1.00
+  #5 QQuickPopupItem "popup" [200.0,300.0 240.0x120.0] vis=0 z=3.0 op=0.00
+$ treeland-debug scene
+#1 TreelandWindow [0.0,0.0 1920.0x1080.0] vis=1 z=0.0 op=1.00
+  ...
+  #42 QQuickItem "cursor" [0.0,0.0 24.0x24.0] vis=1 z=0.0 op=1.00 layer[z=0 enabled=1 flags=cursor]
 ```
 
 With a second argument, `scene` prints every property of that one item instead
@@ -561,6 +569,8 @@ $ treeland-debug screenshot output
 /tmp/treeland-debug-1763447100123.png
 $ treeland-debug screenshot window 93824992268800 ~/shots/win.png
 /home/demo/shots/win.png
+$ treeland-debug screenshot output eDP-1 --layer '#42'
+/tmp/treeland-debug-1763447100456.png
 ```
 
 ### The debug switch and access
@@ -688,7 +698,7 @@ Run `treeland-debug <command>` for any of the following.
 | `idle` | Show the idle state (time since the last input activity), whether idle is inhibited, and every idle-inhibit source (window/idle-inhibitor or screensaver) holding it off. |
 | `shortcuts` | List the registered shortcuts (key bindings and touchpad gestures). |
 | `top [interval-ms]` | Live, `top`-like refreshing view of clients and windows (default 1000 ms, Ctrl+C to quit). Includes an idle summary line. |
-| `scene [id] [item]` | Dump the QtQuick scene tree of one window (by `id`/`appId`) or, with no id, the whole render scene. Useful for inspecting menus, popups and decorations that do not show up in the layout `tree`. With `item` (an `objectName` or a `/`-separated child index path), print every property of that item instead of the tree. |
+| `scene [id] [item]` | Dump the QtQuick scene tree of one window (by `id`/`appId`) or, with no id, the whole render scene. Every line starts with the item's `#<id>` and items carrying an output layer show that layer. Useful for inspecting menus, popups and decorations that do not show up in the layout `tree`. With `item` (an `objectName` or a `/`-separated child index path), print every property of that item instead of the tree. |
 
 `shortcuts` prints a header row and then one line per registered shortcut —
 name, trigger (`Ctrl+Alt+T`, `swipe 3-finger left`, `hold 4-finger`), target
@@ -777,10 +787,16 @@ itself never touches the filesystem.
 
 | Command | Description |
 | --- | --- |
-| `screenshot output [name] [file]` | Grab an output (by id/name; primary if omitted). |
+| `screenshot output [name] [file]` | Grab the last committed primary buffer of an output (by id/name; primary if omitted). |
+| `screenshot output [name] [file] --layer #<id>` | Grab one output layer's own buffer, as committed with the last frame. `<id>` is the scene id the `scene` dump prints for the item the layer hangs on. |
+| `screenshot output [name] [file] --compose` | Render one frame with every layer composited onto the primary buffer, then grab that buffer. |
 | `screenshot window <id> [file]` | Grab a single window. |
 
-If `file` is omitted a path under `/tmp` is generated.
+If `file` is omitted a path under `/tmp` is generated. Without options the
+capture reads what the output last committed, so no frame is rendered. `--layer`
+and `--compose` are mutually exclusive; the layer must belong to the captured
+output, and `--compose` switches that one frame to software compositing before
+restoring the previous setting.
 
 ```bash
 treeland-debug screenshot window 93824992268800
@@ -864,7 +880,7 @@ OPTIONS preflight is handled, so a browser frontend can call the API directly.
 | POST | `/api/debug` | `{"state":"on\|off"}` | Turn the switch on or off. The server cannot escalate, so a switch that needs root fails with the reason instead of prompting. It also blocks its event loop while `dde-dconfig` answers (a 3 s budget for the set and the read-back together), so live subscriptions stall for that long at worst. |
 | GET | `/api/scene` | `?target=...&item=...` | QtQuick scene tree of a window (or the whole scene if `target` is omitted), as pre-formatted text; with `item`, that item's properties instead |
 | GET | `/api/events` | `?since=N` | Debug events after seq N |
-| GET | `/api/screenshot/output` | `?name=...` | PNG bytes (`image/png`) |
+| GET | `/api/screenshot/output` | `?name=...&layer=<scene-id>&compose=1` | PNG bytes (`image/png`); `layer` picks the layer of that scene item, `compose` composites every layer, and omitting both grabs the committed primary buffer |
 | GET | `/api/screenshot/window` | `?target=...` | PNG bytes (`image/png`) |
 | POST | `/api/activate` | `{"target":"..."}` | Activate window |
 | POST | `/api/close` | `{"target":"..."}` | Close window |
@@ -953,7 +969,7 @@ The 27 available tools mirror the HTTP REST API and CLI commands:
 | `event_motion` | `x, y` | Pointer motion |
 | `event_button` | `button, action?` | Pointer button (left/right/middle) |
 | `event_key` | `key, action?` | Key event (Qt key name or code) |
-| `screenshot_output` | `name?` | Screenshot of an output (PNG image) |
+| `screenshot_output` | `name?, layer?, compose?` | Screenshot of an output (PNG image): the committed primary buffer by default, the layer of scene item `layer`, every layer composited with `compose` |
 | `screenshot_window` | `target` | Screenshot of a window (PNG image) |
 
 `target` accepts a numeric window id or an `appId` string. Screenshots are

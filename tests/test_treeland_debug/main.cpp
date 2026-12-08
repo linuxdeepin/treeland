@@ -171,6 +171,12 @@ private Q_SLOTS:
     void testParseScreenshotOutputWithName();
     void testParseScreenshotOutputWithNameAndFile();
     void testParseScreenshotOutputEmptyName();
+    void testParseScreenshotOutputCompose();
+    void testParseScreenshotOutputLayer();
+    void testParseScreenshotOutputLayerNeedsIndex();
+    void testParseScreenshotOutputLayerAndCompose();
+    void testParseScreenshotOutputUnknownOption();
+    void testParseScreenshotOutputTooManyArgs();
     void testParseScreenshotWindowTooFewArgs();
     void testParseScreenshotWindow();
     void testParseScreenshotWindowWithFile();
@@ -1947,6 +1953,86 @@ void TreelandDebugTest::testParseScreenshotOutputEmptyName()
     QVERIFY(r.ok);
     QCOMPARE(r.command, DebugCommand::ScreenshotOutput);
     QVERIFY(r.outputName.isEmpty());
+}
+
+void TreelandDebugTest::testParseScreenshotOutputCompose()
+{
+    const auto r = parseCommand(QStringLiteral("screenshot"),
+                                { QStringLiteral("output"), QStringLiteral("eDP-1"),
+                                  QStringLiteral("/tmp/cap.png"), QStringLiteral("--compose") });
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::ScreenshotOutput);
+    QCOMPARE(r.outputName, QStringLiteral("eDP-1"));
+    QCOMPARE(r.filePath, QStringLiteral("/tmp/cap.png"));
+    QVERIFY(r.compose);
+    QCOMPARE(r.layerItemId, qint64(0));
+}
+
+void TreelandDebugTest::testParseScreenshotOutputLayer()
+{
+    // Options may come before the positional output name and file. A layer is
+    // named by the scene id of the item it hangs on.
+    const auto r = parseCommand(QStringLiteral("screenshot"),
+                                { QStringLiteral("output"), QStringLiteral("--layer"),
+                                  QStringLiteral("#2"), QStringLiteral("eDP-1") });
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::ScreenshotOutput);
+    QCOMPARE(r.layerItemId, qint64(2));
+    QCOMPARE(r.outputName, QStringLiteral("eDP-1"));
+    QVERIFY(!r.compose);
+}
+
+void TreelandDebugTest::testParseScreenshotOutputLayerNeedsIndex()
+{
+    const QString expected =
+        QStringLiteral("screenshot output: --layer needs a scene id like --layer #12");
+    auto r = parseCommand(QStringLiteral("screenshot"),
+                          { QStringLiteral("output"), QStringLiteral("--layer") });
+    QVERIFY(!r.ok);
+    QCOMPARE(r.error, expected);
+
+    // A bare number, a non-numeric id and a zero id are all rejected: only an
+    // id the scene dump printed names a layer.
+    r = parseCommand(QStringLiteral("screenshot"),
+                     { QStringLiteral("output"), QStringLiteral("--layer"), QStringLiteral("12") });
+    QVERIFY(!r.ok);
+    QCOMPARE(r.error, expected);
+
+    r = parseCommand(QStringLiteral("screenshot"),
+                     { QStringLiteral("output"), QStringLiteral("--layer"), QStringLiteral("#x") });
+    QVERIFY(!r.ok);
+    QCOMPARE(r.error, expected);
+
+    r = parseCommand(QStringLiteral("screenshot"),
+                     { QStringLiteral("output"), QStringLiteral("--layer"), QStringLiteral("#0") });
+    QVERIFY(!r.ok);
+    QCOMPARE(r.error, expected);
+}
+
+void TreelandDebugTest::testParseScreenshotOutputLayerAndCompose()
+{
+    const auto r = parseCommand(QStringLiteral("screenshot"),
+                                { QStringLiteral("output"), QStringLiteral("--layer"),
+                                  QStringLiteral("#12"), QStringLiteral("--compose") });
+    QVERIFY(!r.ok);
+    QCOMPARE(r.error, QStringLiteral("screenshot output: --layer and --compose are mutually exclusive"));
+}
+
+void TreelandDebugTest::testParseScreenshotOutputUnknownOption()
+{
+    const auto r = parseCommand(QStringLiteral("screenshot"),
+                                { QStringLiteral("output"), QStringLiteral("--layers") });
+    QVERIFY(!r.ok);
+    QCOMPARE(r.error, QStringLiteral("screenshot output: unknown option '--layers'"));
+}
+
+void TreelandDebugTest::testParseScreenshotOutputTooManyArgs()
+{
+    const auto r = parseCommand(QStringLiteral("screenshot"),
+                                { QStringLiteral("output"), QStringLiteral("eDP-1"),
+                                  QStringLiteral("a.png"), QStringLiteral("b.png") });
+    QVERIFY(!r.ok);
+    QCOMPARE(r.error, QStringLiteral("screenshot output: too many arguments 'b.png'"));
 }
 
 void TreelandDebugTest::testParseScreenshotWindowTooFewArgs()

@@ -9,6 +9,7 @@
 #include <wpointer.h>
 #include <woutputrenderwindow.h>
 #include <wrenderhelper.h>
+#include <wtextureproviderprovider.h>
 
 #include <wlr_all.h>
 
@@ -30,7 +31,7 @@ struct pixman_region32;
 WAYLIB_SERVER_BEGIN_NAMESPACE
 
 class WSGTextureProvider;
-class WAYLIB_SERVER_EXPORT WBufferRenderer : public QQuickItem
+class WAYLIB_SERVER_EXPORT WBufferRenderer : public QQuickItem, public WTextureProviderProvider
 {
     friend class WOutputRenderWindow;
     friend class WOutputRenderWindowPrivate;
@@ -78,7 +79,8 @@ public:
 
     bool isTextureProvider() const override;
     QSGTextureProvider *textureProvider() const override;
-    WSGTextureProvider *wTextureProvider() const;
+    WSGTextureProvider *wTextureProvider() const override;
+    WOutputRenderWindow *outputRenderWindow() const override;
 
     // True when the sources have changed since they were last rendered together.
     bool isSceneDirty() const;

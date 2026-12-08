@@ -247,7 +247,9 @@ public:
 private:
     WOutputViewport *m_output = nullptr;
     QList<LayerData*> m_layers;
-    WBufferRenderer *m_lastCommitBuffer = nullptr;
+    // Last renderer whose buffer was committed successfully. A QPointer because
+    // the composited (shadow) renderer is destroyed when compositing stops.
+    QPointer<WBufferRenderer> m_lastCommitBuffer;
     // only for render cursor
     QPointer<WBufferRenderer> m_cursorRenderer;
     BufferRendererProxy *m_cursorLayerProxy = nullptr;
@@ -399,6 +401,10 @@ public:
     }
 
     int indexOfOutputHelper(const WOutputViewport *output) const;
+    // Runs the jobs of @p stage for one commit of @p helper, describing the
+    // buffer and layers that commit is about.
+    void runCommitJobs(WOutputRenderJob::Stage stage, OutputHelper *helper,
+                       WBufferRenderer *buffer);
     inline OutputHelper *getOutputHelper(const WOutputViewport *output) const {
         int index = indexOfOutputHelper(output);
         if (index < 0)
@@ -480,6 +486,10 @@ public:
     QList<OutputHelper*> outputs;
     QList<OutputLayer*> layers;
     bool disableLayers = false;
+
+    // Registered commit jobs; a destroyed job leaves a null entry, dropped on
+    // the next run.
+    QList<QPointer<WOutputRenderJob>> renderJobs;
 
     QOpenGLContext *glContext = nullptr;
 #ifdef ENABLE_VULKAN_RENDER
@@ -1115,9 +1125,13 @@ bool OutputHelper::commit(WBufferRenderer *buffer)
             setDamage(&buffer->damageRing()->current);
     }
 
-    m_lastCommitBuffer = buffer;
+    if (!WOutputHelper::commit())
+        return false;
 
-    return WOutputHelper::commit();
+    // Only a buffer that reached the screen is worth remembering for damage
+    // propagation of the next commit of the same buffer.
+    m_lastCommitBuffer = buffer;
+    return true;
 }
 
 bool OutputHelper::tryToHardwareCursor(const LayerData *layer)
@@ -1567,6 +1581,35 @@ static void QQuickAnimatorController_advance(QQuickAnimatorController *ac)
         W_PRIVATE_MEMBER(*ac, QQuickAnimCtrl_m_window_tag{})->update();
 }
 
+void WOutputRenderWindowPrivate::runCommitJobs(WOutputRenderJob::Stage stage,
+                                               OutputHelper *helper,
+                                               WBufferRenderer *buffer)
+{
+    if (renderJobs.isEmpty())
+        return;
+
+    WOutputCommitInfo info;
+    info.output = helper->outputViewport();
+    info.buffer = buffer;
+    const auto &layerData = helper->layers();
+    info.layers.reserve(layerData.size());
+    for (auto *data : layerData) {
+        WOutputLayer *layer = data->layer->layer;
+        info.layers.append(layer);
+        if (auto *renderer = data->renderer.data())
+            info.layerBuffers.insert(layer, renderer);
+    }
+
+    // A job may register or unregister jobs from run(); iterate over a copy and
+    // prune the entries of jobs that are gone.
+    const auto jobs = renderJobs;
+    renderJobs.removeAll(QPointer<WOutputRenderJob>());
+    for (const auto &job : jobs) {
+        if (job && job->stage() == stage)
+            job->run(info);
+    }
+}
+
 void WOutputRenderWindowPrivate::doRender(wlr_output *needsFrameOutput,
                                           const QList<OutputHelper *> &outputs,
                                           bool forceRender, bool doCommit)
@@ -1622,7 +1665,15 @@ void WOutputRenderWindowPrivate::doRender(wlr_output *needsFrameOutput,
             // transactions. It must not be suppressed merely because the
             // transaction itself scheduled the next frame.
             if (forceRender || Q_UNLIKELY(!i.first->framePending())) {
+                // A state-only commit has no freshly rendered buffer: the
+                // on-screen content does not change, so a job has nothing new
+                // to see.
+                const bool rendered = i.second && i.second->currentBuffer();
+                if (rendered)
+                    runCommitJobs(WOutputRenderJob::BeforeCommit, i.first, i.second);
                 if (Q_LIKELY(i.first->commit(i.second))) {
+                    if (rendered)
+                        runCommitJobs(WOutputRenderJob::AfterCommit, i.first, i.second);
                     // Make sure the output is still valid after commit
                     auto output = i.first->outputViewport()->output();
                     if (Q_LIKELY(needsFrameOutput)) {
@@ -1913,6 +1964,34 @@ WOutputHelper *WOutputRenderWindow::getOutputHelper(WOutputViewport *output) con
 {
     Q_D(const WOutputRenderWindow);
     return d->getOutputHelper(output);
+}
+
+WOutputRenderJob::WOutputRenderJob(Stage stage, QObject *parent)
+    : QObject(parent)
+    , m_stage(stage)
+{
+}
+
+WOutputRenderJob::~WOutputRenderJob() = default;
+
+WOutputRenderJob::Stage WOutputRenderJob::stage() const
+{
+    return m_stage;
+}
+
+void WOutputRenderWindow::addRenderJob(WOutputRenderJob *job)
+{
+    Q_D(WOutputRenderWindow);
+    if (!job || d->renderJobs.contains(job))
+        return;
+
+    d->renderJobs.append(job);
+}
+
+void WOutputRenderWindow::removeRenderJob(WOutputRenderJob *job)
+{
+    Q_D(WOutputRenderWindow);
+    d->renderJobs.removeAll(job);
 }
 
 

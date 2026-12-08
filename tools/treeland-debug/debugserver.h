@@ -98,10 +98,11 @@ private:
     // --- Screenshot byte helpers (used by MCP to return base64 images) ---
     struct ScreenshotBytes {
         bool ok = false;
+        bool badRequest = false;
         QByteArray data;
         QString error;
     };
-    ScreenshotBytes captureOutputBytes(const QString &outputName);
+    ScreenshotBytes captureOutputBytes(const QString &outputName, qint64 layerItemId, bool compose);
     ScreenshotBytes captureWindowBytes(const QString &target);
 
     // --- MCP (Model Context Protocol) over Streamable HTTP ---
