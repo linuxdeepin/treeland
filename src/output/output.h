@@ -222,10 +222,9 @@ private:
     // client commits.
     void placeCentered(SurfaceWrapper *surface, const QSizeF &windowSize);
     void placeSmartCascaded(SurfaceWrapper *surface, const QSizeF &windowSize);
-    // Move surface to pos and then clamp it so that its titlebar remains
-    // visible within this output's validGeometry.  Always prefer this helper
-    // over calling surface->moveNormalGeometryInOutput() directly when the
-    // window is expected to stay on this output.
+    // Move surface to pos and clamp its titlebar into this output's
+    // validGeometry. Single-output placement/arrange only; multi-output drag
+    // release must use Placement::recoverVisibility().
     //
     // windowSize is the size pos was computed for, when the caller placed the
     // window for a size the wrapper does not report yet (a migrated restore rect,

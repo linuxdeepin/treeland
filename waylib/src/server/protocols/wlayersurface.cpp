@@ -39,6 +39,7 @@ public:
     bool setLayer(WLayerSurface::LayerType layer);
     bool setAncher(WLayerSurface::AnchorTypes ancher);
     bool setExclusiveZone(int32_t zone);
+    bool setExclusiveEdge(WLayerSurface::AnchorType edge);
     bool setLeftMargin(int32_t margin);
     bool setRightMargin(int32_t margin);
     bool setTopMargin(int32_t margin);
@@ -54,6 +55,7 @@ public:
     int32_t leftMargin = 0, rightMargin = 0;
     int32_t topMargin = 0, bottomMargin = 0;
     int32_t exclusiveZone = 0;
+    WLayerSurface::AnchorType exclusiveEdge = WLayerSurface::AnchorType::None;
     WLayerSurface::KeyboardInteractivity keyboardInteractivity = WLayerSurface::KeyboardInteractivity::None;
     WOutput *output = nullptr;
 
@@ -119,6 +121,7 @@ void WLayerSurfacePrivate::updateLayerProperty()
     hasChange |= setLayer(static_cast<WLayerSurface::LayerType>(state.layer));
     hasChange |= setAncher(WLayerSurface::AnchorTypes::fromInt(state.anchor));
     hasChange |= setExclusiveZone(state.exclusive_zone);
+    hasChange |= setExclusiveEdge(static_cast<WLayerSurface::AnchorType>(state.exclusive_edge));
     hasChange |= setLeftMargin(state.margin.left);
     hasChange |= setRightMargin(state.margin.right);
     hasChange |= setTopMargin(state.margin.top);
@@ -169,6 +172,14 @@ bool WLayerSurfacePrivate::setExclusiveZone(int32_t zone)
         return false;
     exclusiveZone = zone;
     Q_EMIT q->exclusiveZoneChanged();
+    return true;
+}
+
+bool WLayerSurfacePrivate::setExclusiveEdge(WLayerSurface::AnchorType edge)
+{
+    if (exclusiveEdge == edge)
+        return false;
+    exclusiveEdge = edge;
     return true;
 }
 
@@ -409,6 +420,9 @@ WLayerSurface::AnchorType WLayerSurface::getExclusiveZoneEdge() const
 {
     W_DC(WLayerSurface);
     using enum WLayerSurface::AnchorType;
+
+    if (d->exclusiveEdge != None)
+        return d->exclusiveEdge;
 
     auto ancher = d->ancher;
     if (ancher == Top || ancher == (Top|Left|Right))

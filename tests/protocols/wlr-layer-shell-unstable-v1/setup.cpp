@@ -11,11 +11,12 @@
 #include <wlayersurface.h>
 #include <woutput.h>
 #include <wlr_all.h>
+#include <QPointer>
 #include <QSignalSpy>
 
 namespace {
-SurfaceWrapper *g_wrapper = nullptr;
-SurfaceWrapper *g_window = nullptr;
+QPointer<SurfaceWrapper> g_wrapper;
+QPointer<SurfaceWrapper> g_window;
 }
 void protocol_test_setup(WaylandServer *server) {
     add_headless_output(server->backend(), false);
@@ -93,4 +94,24 @@ extern "C" void layer_shell_read_window_state(void *data) {
         state.inside_own_output = owns && owns->geometry().contains(g_window->geometry().center());
     }
     *static_cast<layer_shell_window_state *>(data) = state;
+}
+extern "C" void layer_shell_read_exclusive_zone_state(void *data) {
+    layer_shell_exclusive_zone_state state {};
+    if (g_window && g_window->ownsOutput()) {
+        auto *out = g_window->ownsOutput();
+        const auto valid = out->validGeometry();
+        state.output_top_exclusive = out->exclusiveZone().top();
+        state.valid_top = qRound(valid.top());
+        state.normal_y = qRound(g_window->y());
+    }
+    *static_cast<layer_shell_exclusive_zone_state *>(data) = state;
+}
+extern "C" void layer_shell_simulate_drag_near_top(void *data) {
+    if (auto *root = WaylandServer::instance()->rootSurfaceContainer(); g_window && root) {
+        g_window->setPositionAutomatic(false);
+        g_window->setPosition(QPointF(100, 20));
+        root->ensureSurfaceNormalPositionValid(g_window);
+    }
+    if (data)
+        layer_shell_read_exclusive_zone_state(data);
 }
