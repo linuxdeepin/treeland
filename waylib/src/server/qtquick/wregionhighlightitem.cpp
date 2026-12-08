@@ -410,6 +410,12 @@ void WRegionHighlightItem::sync()
         return;
     }
 
+    // A hidden item / disabled layer from an earlier hide() must come back
+    // for new entries; otherwise the overlay would never show again after
+    // one empty sync.
+    if (!isVisible())
+        setVisible(true);
+    setLayerEnabled(true);
     // The item stays pinned at the viewport origin at full output size; the
     // nodes carry viewport-local coordinates (scene coordinates shifted by
     // that origin), so item position and node rects share one space.
