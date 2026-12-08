@@ -272,7 +272,14 @@ Item {
                     }
                 }
                 highlight: SwitchViewHighlightDelegate {}
-                highlightFollowsCurrentItem: false
+                highlightFollowsCurrentItem: !root.enableAnimation
+                highlightRangeMode: ListView.ApplyRange
+                preferredHighlightBegin: Math.min(delegateMinWidth / 2, width / 2)
+                preferredHighlightEnd: Math.max(width - delegateMinWidth / 2, width / 2)
+                highlightMoveDuration: root.enableAnimation ? 200 : 0
+                highlightMoveVelocity: -1
+                highlightResizeDuration: root.enableAnimation ? 200 : 0
+                highlightResizeVelocity: -1
 
                 Component.onCompleted: {
                     if (root.model.activeIndex >= 0 && root.model.activeIndex < switchView.count)
@@ -555,10 +562,6 @@ Item {
 
         var nextIndex = (switchView.currentIndex - 1 + switchView.count) % switchView.count
 
-        switchView.positionViewAtIndex(nextIndex, ListView.Beginning)
-        if (switchView.contentWidth > root.width && nextIndex !== 0)
-            switchView.contentX -= switchView.delegateMinWidth / 2
-
         focusReason = Qt.BacktabFocusReason
         switchIndex(nextIndex)
     }
@@ -569,10 +572,6 @@ Item {
             return;
 
         var nextIndex = (switchView.currentIndex + 1) % switchView.count
-
-        switchView.positionViewAtIndex(nextIndex, ListView.End)
-        if (switchView.contentWidth > root.width && nextIndex !== switchView.count - 1)
-            switchView.contentX += switchView.delegateMinWidth / 2
 
         focusReason = Qt.TabFocusReason
         switchIndex(nextIndex)

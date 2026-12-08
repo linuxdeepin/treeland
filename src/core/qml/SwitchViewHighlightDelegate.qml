@@ -4,35 +4,57 @@
 import QtQuick
 
 
-Rectangle {
+Item {
+    id: root
     property ListView sourceView: ListView.view
-    readonly property int aniDuration: 400
+    readonly property int aniDuration: 200
+    readonly property bool customFollow: sourceView !== null && !sourceView.highlightFollowsCurrentItem
 
-    visible: sourceView.currentItem
-    x: sourceView.currentItem ? sourceView.currentItem.x + sourceView.borderMargin : 0
-    y: sourceView.currentItem ? sourceView.currentItem.y + (sourceView.vMargin / 2 - 2 * sourceView.borderMargin) : 0
-    height: sourceView.currentItem ? sourceView.currentItem.height - 2 * (sourceView.vMargin / 2 - 2 * sourceView.borderMargin) : 0
-    width: sourceView.currentItem ? sourceView.currentItem.width - 2 * sourceView.vSpacing + 2 * sourceView.borderMargin : 0
-    color: "transparent"
-    radius: sourceView.radius
-    border {
-        width: sourceView.borderWidth
-        color: "#0081FF"
+    visible: sourceView && sourceView.currentItem !== null
+
+    states: State {
+        name: "customFollow"
+        when: root.customFollow && root.sourceView.currentItem !== null
+
+        PropertyChanges {
+            target: root
+            restoreEntryValues: false
+            x: root.sourceView && root.sourceView.currentItem ? root.sourceView.currentItem.x : 0
+            y: root.sourceView && root.sourceView.currentItem ? root.sourceView.currentItem.y : 0
+            width: root.sourceView && root.sourceView.currentItem ? root.sourceView.currentItem.width : 0
+            height: root.sourceView && root.sourceView.currentItem ? root.sourceView.currentItem.height : 0
+        }
     }
 
     Behavior on x {
-        enabled: sourceView.enableDelegateAnimation
+        enabled: root.customFollow && root.width > 0
         NumberAnimation {
-            duration: aniDuration
+            duration: root.aniDuration
             easing.type: Easing.OutExpo
         }
     }
 
     Behavior on width {
-        enabled: sourceView.enableDelegateAnimation
+        enabled: root.customFollow && root.width > 0
         NumberAnimation {
-            duration: aniDuration
+            duration: root.aniDuration
             easing.type: Easing.OutExpo
+        }
+    }
+
+    Rectangle {
+        anchors {
+            fill: parent
+            leftMargin: root.sourceView ? root.sourceView.borderMargin : 0
+            rightMargin: root.sourceView ? 2 * root.sourceView.vSpacing - 3 * root.sourceView.borderMargin : 0
+            topMargin: root.sourceView ? root.sourceView.vMargin / 2 - 2 * root.sourceView.borderMargin : 0
+            bottomMargin: root.sourceView ? root.sourceView.vMargin / 2 - 2 * root.sourceView.borderMargin : 0
+        }
+        color: "transparent"
+        radius: root.sourceView ? root.sourceView.radius : 0
+        border {
+            width: root.sourceView ? root.sourceView.borderWidth : 0
+            color: "#0081FF"
         }
     }
 }
