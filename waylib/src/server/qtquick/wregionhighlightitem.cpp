@@ -361,15 +361,23 @@ void WRegionHighlightItem::setLayerEnabled(bool on)
 
 void WRegionHighlightItem::hide()
 {
-    const bool hadContent = !m_quads.isEmpty() || !m_renderQuads.isEmpty();
-    const bool wasVisible = isVisible();
-    m_quads.clear();
-    m_renderQuads.clear();
-    if (wasVisible)
+    if (!m_quads.isEmpty() || !m_renderQuads.isEmpty()) {
+        // Clear the quads and repaint once with the layer still enabled: the
+        // render pass then draws an empty (cleared) layer buffer. Disabling the
+        // layer here would leave the last red buffer on the plane, because
+        // nothing schedules the extra frame that would make it disappear.
+        m_quads.clear();
+        m_renderQuads.clear();
+        setVisible(true);
+        setLayerEnabled(true);
+        update();
+        return;
+    }
+    // The cleared frame has been drawn. Dropping the now-transparent layer
+    // changes nothing on screen, so this second step needs no frame.
+    if (isVisible())
         setVisible(false);
     setLayerEnabled(false);
-    if (wasVisible || hadContent)
-        update();
 }
 
 void WRegionHighlightItem::sync()
