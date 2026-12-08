@@ -88,6 +88,9 @@ void Workspace::moveSurfaceTo(SurfaceWrapper *surface, int workspaceId)
         moveSurfaceTo(surface->parentSurface(), workspaceId);
     }
 
+    if (surface->isMinimized())
+        surface->restoreFromMinimized(false);
+
     // TODO(rewine): Unified Activation Capability Check
     if (surface->hasActiveCapability()) {
         this->removeActivedSurface(surface);
