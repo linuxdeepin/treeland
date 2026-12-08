@@ -576,6 +576,7 @@ QString helpText()
         "  event motion <x> <y>       Move the cursor to (x, y)\n"
         "  event button <btn> [act]   Send a pointer button; btn = left|right|middle|<code>,\n"
         "                             act = press|release|click (default click)\n"
+        "  event scroll <steps>       Scroll vertically (positive up, negative down)\n"
         "  event key <key> [act]      Send a keyboard event; key = name|<code>,\n"
         "                             name = Qt::Key enum (Escape, Return, Space, ...),\n"
         "                             act = press|release|tap (default tap)\n"
@@ -1440,6 +1441,13 @@ static int runCommand(Session &session, int timeoutMs, bool json, int previewOpt
                 return fail("sendPointerButton() failed");
             result = r1 && r2;
         }
+        QTextStream(stdout) << (result ? "ok" : "failed") << Qt::endl;
+        return result ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    case DebugCommand::EventScroll: {
+        bool result = false;
+        if (!waitSlot(replica->sendPointerScroll(parsed.steps), timeoutMs, &result))
+            return fail("sendPointerScroll() failed");
         QTextStream(stdout) << (result ? "ok" : "failed") << Qt::endl;
         return result ? EXIT_SUCCESS : EXIT_FAILURE;
     }

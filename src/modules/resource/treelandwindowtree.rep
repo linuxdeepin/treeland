@@ -182,5 +182,6 @@ class WindowTreeRemote {
     // A non-empty item (objectName, or a '/'-separated child index path from
     // the root) prints that one item's properties instead.
     SLOT(QString getSceneTree(qint64 id, QString item));
+    SLOT(bool sendPointerScroll(int steps));
     PROP(QPointF cursorPosition READONLY)
 };

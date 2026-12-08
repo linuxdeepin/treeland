@@ -57,6 +57,7 @@ public:
     // ---- input / event injection ----
     bool moveCursor(QPointF pos) override;
     bool sendPointerButton(int button, bool pressed) override;
+    bool sendPointerScroll(int steps) override;
     bool sendKey(int qtKey, bool pressed) override;
 
     // ---- image capture (asynchronous) ----

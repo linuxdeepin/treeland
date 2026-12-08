@@ -29,6 +29,7 @@
 #include <wayland-server-core.h>
 #include <xkbcommon/xkbcommon.h>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 #include <sys/socket.h>
@@ -1101,6 +1102,29 @@ bool TreelandRemoteSource::sendPointerButton(int button, bool pressed)
                                    static_cast<uint32_t>(button),
                                    pressed ? WL_POINTER_BUTTON_STATE_PRESSED
                                            : WL_POINTER_BUTTON_STATE_RELEASED);
+    wlr_seat_pointer_notify_frame(seat->handle());
+    return true;
+}
+
+bool TreelandRemoteSource::sendPointerScroll(int steps)
+{
+    noteActivity();
+    auto *seat = WaylandServer::instance()->seat();
+    constexpr int distancePerStep = 10;
+    const int maxSteps = wl_fixed_to_int(std::numeric_limits<wl_fixed_t>::max()) / distancePerStep;
+    if (!seat || !seat->handle() || steps < -maxSteps || steps > maxSteps)
+        return false;
+    if (steps == 0)
+        return true;
+    if (!seat->pointerFocusSurface())
+        return false;
+
+    const auto timestamp = QDateTime::currentMSecsSinceEpoch();
+    wlr_seat_pointer_notify_axis(seat->handle(), timestamp, WL_POINTER_AXIS_VERTICAL_SCROLL,
+                                 -steps * distancePerStep,
+                                 -steps * WLR_POINTER_AXIS_DISCRETE_STEP,
+                                 WL_POINTER_AXIS_SOURCE_WHEEL,
+                                 WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
     wlr_seat_pointer_notify_frame(seat->handle());
     return true;
 }
