@@ -28,6 +28,7 @@
 #include <wlr_all.h>
 #include <wayland-server-core.h>
 #include <xkbcommon/xkbcommon.h>
+#include <algorithm>
 #include <cstring>
 #include <utility>
 
@@ -259,14 +260,15 @@ int qtKeyToEvdev(int qtKey, wlr_keyboard *keyboard)
     // QXkbCommon::keysymToQtKey (the same table used by XWayland), so we never
     // need a hand-maintained Qt::Key name -> keysym alias table.
     xkb_keymap *keymap = xkb_state_get_keymap(keyboard->xkb_state);
-    const xkb_keycode_t min_kc = xkb_keymap_min_keycode(keymap);
+    constexpr xkb_keycode_t evdevOffset = 8;
+    const xkb_keycode_t min_kc = std::max(xkb_keymap_min_keycode(keymap), evdevOffset + 1);
     const xkb_keycode_t max_kc = xkb_keymap_max_keycode(keymap);
     for (xkb_keycode_t kc = min_kc; kc <= max_kc; ++kc) {
         const xkb_keysym_t *syms = nullptr;
         const int count = xkb_keymap_key_get_syms_by_level(keymap, kc, 0, 0, &syms);
         for (int i = 0; i < count; ++i) {
             if (QXkbCommon::keysymToQtKey(syms[i], Qt::NoModifier, keyboard->xkb_state, kc) == qtKey)
-                return kc;
+                return kc - evdevOffset;
         }
     }
     return 0;
@@ -1111,26 +1113,21 @@ bool TreelandRemoteSource::sendKey(int qtKey, bool pressed)
     auto *seat = WaylandServer::instance()->seat();
     if (!seat || !seat->handle())
         return false;
-    // Make sure the seat has a keyboard bound so the key event is delivered.
-    wlr_keyboard *keyboard = nullptr;
-    if (auto *kbdDevice = seat->keyboardGroupKeyboard()) {
-        if (kbdDevice->handle()
-            && kbdDevice->handle()->type == WLR_INPUT_DEVICE_KEYBOARD) {
-            keyboard = wlr_keyboard_from_input_device(kbdDevice->handle());
-            if (keyboard)
-                wlr_seat_set_keyboard(seat->handle(), keyboard);
-        }
-    }
-    // Convert the portable Qt::Key value to a Linux evdev keycode using the
-    // keyboard's current xkb keymap. The client sends Qt::Key values (resolved
-    // from names like "Escape" via QMetaEnum); the evdev conversion lives here
-    // on the server side where wlr_seat expects evdev codes.
+    auto *device = seat->keyboardGroupKeyboard();
+    if (!device || !device->handle() || device->handle()->type != WLR_INPUT_DEVICE_KEYBOARD)
+        return false;
+
+    auto *keyboard = wlr_keyboard_from_input_device(device->handle());
     const int evdevCode = qtKeyToEvdev(qtKey, keyboard);
     if (evdevCode == 0)
         return false;
-    wlr_seat_keyboard_notify_key(seat->handle(), QDateTime::currentMSecsSinceEpoch(),
-                                 static_cast<uint32_t>(evdevCode),
-                                 pressed ? 1u : 0u);
+    wlr_keyboard_key_event event{
+        .time_msec = static_cast<uint32_t>(QDateTime::currentMSecsSinceEpoch()),
+        .keycode = static_cast<uint32_t>(evdevCode),
+        .update_state = true,
+        .state = pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED,
+    };
+    wlr_keyboard_notify_key(keyboard, &event);
     return true;
 }
 
