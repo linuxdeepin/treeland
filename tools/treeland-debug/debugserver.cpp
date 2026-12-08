@@ -679,9 +679,10 @@ QJsonObject DebugServer::handleEventKey(const QJsonObject &body)
                 return QJsonObject{{"ok", false}, {"error", "sendKey() failed"}};
         } else {
             bool r1 = false, r2 = false;
-            if (!waitSlot(session.replica->sendKey(code, true), m_timeoutMs, &r1))
-                return QJsonObject{{"ok", false}, {"error", "sendKey() failed"}};
-            if (!waitSlot(session.replica->sendKey(code, false), m_timeoutMs, &r2))
+            auto press = session.replica->sendKey(code, true);
+            auto release = session.replica->sendKey(code, false);
+            const bool pressReplied = waitSlot(press, m_timeoutMs, &r1);
+            if (!pressReplied || !waitSlot(release, m_timeoutMs, &r2))
                 return QJsonObject{{"ok", false}, {"error", "sendKey() failed"}};
             result = r1 && r2;
         }
@@ -1526,9 +1527,11 @@ void DebugServer::handleWebSocketMessage(QWebSocket *socket, const QString &mess
                         waitSlot(session.replica->sendKey(code, false), m_timeoutMs, &res);
                     } else {
                         bool r1 = false, r2 = false;
-                        waitSlot(session.replica->sendKey(code, true), m_timeoutMs, &r1);
-                        waitSlot(session.replica->sendKey(code, false), m_timeoutMs, &r2);
-                        res = r1 && r2;
+                        auto press = session.replica->sendKey(code, true);
+                        auto release = session.replica->sendKey(code, false);
+                        const bool pressReplied = waitSlot(press, m_timeoutMs, &r1);
+                        const bool releaseReplied = pressReplied && waitSlot(release, m_timeoutMs, &r2);
+                        res = pressReplied && releaseReplied && r1 && r2;
                     }
                     return QJsonObject{{"ok", true}, {"data", res}};
                 });

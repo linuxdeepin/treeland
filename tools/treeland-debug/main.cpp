@@ -1454,9 +1454,10 @@ static int runCommand(Session &session, int timeoutMs, bool json, int previewOpt
                 return fail("sendKey() failed");
         } else { // tap
             bool r1 = false, r2 = false;
-            if (!waitSlot(replica->sendKey(code, true), timeoutMs, &r1))
-                return fail("sendKey() failed");
-            if (!waitSlot(replica->sendKey(code, false), timeoutMs, &r2))
+            auto press = replica->sendKey(code, true);
+            auto release = replica->sendKey(code, false);
+            const bool pressReplied = waitSlot(press, timeoutMs, &r1);
+            if (!pressReplied || !waitSlot(release, timeoutMs, &r2))
                 return fail("sendKey() failed");
             result = r1 && r2;
         }

@@ -700,10 +700,10 @@ treeland-debug maximize 93824992268800
 | `move-cursor <x> <y>` | Warp the cursor to `(x, y)` and inject the matching pointer motion (hover, cursor shape and client hover effects update). |
 | `event motion <x> <y>` | Same as `move-cursor`. |
 | `event button <btn> [press\|release\|click]` | Send a pointer button; `btn` = `left\|right\|middle\|<code>` (default `click`). |
-| `event key <key> [press\|release\|tap]` | Send a keyboard event; `key` = name or raw Linux evdev keycode (default `tap`). |
+| `event key <key> [press\|release\|tap]` | Send a keyboard event; `key` = name or Qt::Key enum value (default `tap`). |
 
 Pointer buttons use Linux input codes (`BTN_LEFT` = 0x110, `BTN_RIGHT` = 0x111,
-`BTN_MIDDLE` = 0x112). Keyboard keys use Linux evdev keycodes; common names are
+`BTN_MIDDLE` = 0x112). Keyboard keys use Qt::Key enum values; common names are
 recognised (`enter`, `esc`, `space`, `tab`, `left`/`right`/`up`/`down`, `a`–`z`,
 `0`–`9`, `f1`–`f12`, …). Keys are delivered to the currently keyboard-focused
 surface, so `activate` a window first to target it. Pointer buttons are
