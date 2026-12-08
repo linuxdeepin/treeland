@@ -2089,7 +2089,6 @@ void SurfaceWrapper::beginWindowTransition(int direction,
                                                          container(),
                                                          m_windowTransition->sourceSurface(),
                                                          direction);
-    m_windowAnimation->setProperty("enableBlur", blur());
 }
 
 void SurfaceWrapper::createNewOrClose(uint direction)
