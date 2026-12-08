@@ -95,10 +95,12 @@
 
 #include <DGuiApplicationHelper>
 
+#include <QGuiApplication>
 #include <QLoggingCategory>
 #include <QQmlContext>
 #include <QQuickWindow>
 #include <QPropertyAnimation>
+#include <QStyleHints>
 
 #include <unistd.h>
 #include <utility>
@@ -574,6 +576,10 @@ void WaylandServer::applyCurrentUserConfig(const QString &userName,
                        &TreelandUserConfig::x11GtkIMModuleChanged,
                        m_sessionManager,
                        &SessionManager::syncActiveSessionXSettings);
+            disconnect(m_config,
+                       &TreelandUserConfig::dndDragThresholdChanged,
+                       this,
+                       &WaylandServer::applyDragThreshold);
         }
         m_config = config;
         Q_EMIT configChanged();
@@ -594,6 +600,12 @@ void WaylandServer::applyCurrentUserConfig(const QString &userName,
             m_sessionManager,
             &SessionManager::syncActiveSessionXSettings,
             Qt::UniqueConnection);
+    connect(m_config,
+            &TreelandUserConfig::dndDragThresholdChanged,
+            this,
+            &WaylandServer::applyDragThreshold,
+            Qt::UniqueConnection);
+    applyDragThreshold();
 
     if (m_wallpaperInitialized) {
         wallpaperManager()->loadWallpaperConfig();
@@ -609,6 +621,16 @@ void WaylandServer::applyCurrentUserConfig(const QString &userName,
     syncPaletteTypeWithWindowColorScheme(m_config->windowColorScheme());
     tryInitRemoteSource();
     session->workspace()->reloadFromConfig();
+}
+
+void WaylandServer::applyDragThreshold()
+{
+    if (!m_config)
+        return;
+    // The compositor's de-tile threshold must follow the user's configured drag
+    // distance, not Qt's default; the title bar reads the same style hint.
+    if (auto *hints = QGuiApplication::styleHints())
+        hints->setStartDragDistance(static_cast<int>(m_config->dndDragThreshold()));
 }
 
 void WaylandServer::createBackend()

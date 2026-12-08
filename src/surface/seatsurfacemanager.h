@@ -37,8 +37,9 @@ public:
         SurfaceWrapper *surface = nullptr;  ///< The surface being moved/resized
         Qt::Edges edges = Qt::Edges();      ///< Resize edges (empty for move)
         QRectF startGeometry;               ///< Geometry at start of move/resize
-        QPointF initialPosition;            ///< Initial cursor position
+        QPointF initialPosition;            ///< Cursor position when the move request arrived (delta origin)
         bool settingPositionFlag = false;   ///< Flag to prevent recursive updates
+        bool detileOnDrag = false;          ///< Tiled/maximized: de-tile on the first real drag motion, not on the request
         SurfaceWrapper::TileMode detectedTileMode =
             SurfaceWrapper::TileMode::None; ///< Edge-tiling mode detected during move
         bool edgeTilePreviewActive = false; ///< Whether the edge-tiling preview is activated
