@@ -540,7 +540,14 @@ QString helpText()
         "                             act = press|release|tap (default tap)\n"
         "\n"
         "Image capture:\n"
-        "  screenshot output [name] [file]   Grab an output (name optional, primary by default)\n"
+        "  screenshot output [name] [file]   Grab an output's last committed primary buffer\n"
+        "                                    (name optional, primary by default)\n"
+        "  screenshot output [name] [file] --layer #<id>\n"
+        "                                    Grab one output layer's own buffer; the id is the\n"
+        "                                    scene item the layer hangs on, as the scene dump\n"
+        "                                    prints it\n"
+        "  screenshot output [name] [file] --compose\n"
+        "                                    Composite every layer onto the primary buffer first\n"
         "  screenshot window <id> [file]     Grab a single window\n"
         "Damage diagnostics:\n"
         "  damage highlight on|off     Toggle the compositor's damage-region overlay\n"
@@ -1684,7 +1691,7 @@ static int runCommand(Session &session, int timeoutMs, bool json, int previewOpt
     // ---- image capture ----
     case DebugCommand::ScreenshotOutput: {
         QByteArray data;
-        replica->captureOutput(parsed.outputName);
+        replica->captureOutput(parsed.outputName, parsed.layerItemId, parsed.compose);
         if (!waitCaptureResult(replica, timeoutMs, &data))
             return fail("captureOutput() failed");
         if (data.isEmpty())

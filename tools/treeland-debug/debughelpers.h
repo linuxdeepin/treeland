@@ -161,6 +161,11 @@ struct ParseResult
     QColor color;
     int fadeMs = 0;
 
+    // Screenshot output: capture the layer of scene item layerItemId (0 = the
+    // output's own buffer), or composite every layer onto the primary buffer.
+    qint64 layerItemId = 0;
+    bool compose = false;
+
     // Live commands: polling interval in milliseconds.
     int intervalMs = 0;
 
