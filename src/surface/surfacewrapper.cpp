@@ -2371,9 +2371,6 @@ void SurfaceWrapper::onMappedChanged()
         }
     }
 
-    if (mapped)
-        tryFlushPendingActivation();
-
     if (m_coverContent) {
         m_coverContent->setProperty("mapped", mapped);
     }
@@ -2381,6 +2378,10 @@ void SurfaceWrapper::onMappedChanged()
     // Splash can't call onMappedChanged, just use mapped state to update
     updateHasActiveCapability(ActiveControlState::MappedOrSplash, mapped);
     updateFocusControlState(FocusControlState::Mapped, mapped);
+
+    if (mapped)
+        tryFlushPendingActivation();
+
     updateVisible();
 }
 
