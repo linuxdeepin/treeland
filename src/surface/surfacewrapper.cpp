@@ -35,6 +35,7 @@
 
 #include <QColor>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QScopedValueRollback>
 #include <QVariant>
 
@@ -2206,10 +2207,19 @@ void SurfaceWrapper::setSurfaceStateValue(State newSurfaceState)
     if (m_wrapperAboutToRemove)
         return;
 
+    const TileMode previousEffectiveTileMode = tileMode();
     m_previousSurfaceState.setValueBypassingBindings(m_surfaceState);
     m_surfaceState.setValueBypassingBindings(newSurfaceState);
     m_previousSurfaceState.notify();
     m_surfaceState.notify();
+    // Keep m_tileMode while temporarily fullscreen so leaveFullscreen() can
+    // return to State::Tiling with its tile mode intact (like m_tilingGeometry).
+    if (newSurfaceState != State::Tiling && newSurfaceState != State::Fullscreen
+        && m_tileMode != TileMode::None) {
+        m_tileMode = TileMode::None;
+    }
+    if (tileMode() != previousEffectiveTileMode)
+        Q_EMIT tileModeChanged();
 }
 
 void SurfaceWrapper::applyShellSurfaceState()
@@ -2907,6 +2917,144 @@ bool SurfaceWrapper::supportsTileMode(TileMode mode) const
     Q_UNREACHABLE_RETURN(false);
 }
 
+SurfaceWrapper::TileMode SurfaceWrapper::tileMode() const
+{
+    return m_surfaceState == State::Tiling ? m_tileMode : TileMode::None;
+}
+
+quint64 SurfaceWrapper::interactiveMoveResizeCount() const
+{
+    return m_interactiveMoveResizeCount;
+}
+
+void SurfaceWrapper::incrementInteractiveMoveResizeCount()
+{
+    ++m_interactiveMoveResizeCount;
+    Q_EMIT interactiveMoveResizeCountChanged();
+}
+
+void SurfaceWrapper::restorePlacement(Output *targetOutput,
+                                      State targetState,
+                                      TileMode targetTileMode,
+                                      const QRectF &targetGeometry,
+                                      const QRectF &targetNormalGeometry,
+                                      const QRectF &targetNormalArea,
+                                      const QRectF &targetTilingGeometry)
+{
+    if (m_wrapperAboutToRemove || !targetOutput)
+        return;
+
+    abortGeometryAnimation();
+
+    const QRectF workArea = targetOutput->validGeometryForSurface(this);
+    const QRectF fullArea = (desktop() && desktop()->outputs())
+        ? desktop()->outputs()->outputState(targetOutput)->geometry()
+        : targetOutput->geometry();
+    const QRectF effectiveNormalArea = !workArea.isEmpty() ? workArea : targetNormalArea;
+
+    if (m_ownsOutput != targetOutput) {
+        // Suppress InitialPlacement auto-cascading while attaching to targetOutput;
+        // restorePlacement() applies the saved geometry and state explicitly below.
+        const bool wasAutomatic = m_positionAutomatic;
+        m_positionAutomatic = false;
+        const auto restoreAuto = qScopeGuard([this, wasAutomatic] {
+            m_positionAutomatic = wasAutomatic;
+        });
+        setOwnsOutput(targetOutput);
+    }
+
+    setFullscreenGeometry(fullArea);
+    setMaximizedGeometry(workArea);
+
+    switch (targetState) {
+    case State::Normal: {
+        const QRectF liveRect = (targetGeometry.isValid() && !targetGeometry.isEmpty())
+            ? targetGeometry
+            : targetNormalGeometry;
+        if (m_surfaceState != State::Normal) {
+            if (liveRect.isValid() && !liveRect.isEmpty())
+                setNormalGeometry(liveRect);
+            setSurfaceStateDirectly(State::Normal);
+            if (liveRect.isValid() && !liveRect.isEmpty()) {
+                const QPointF alignedPos = alignToPixelGrid(liveRect.topLeft());
+                if (position() != alignedPos)
+                    setPosition(alignedPos);
+            }
+        } else if (liveRect.isValid() && !liveRect.isEmpty()) {
+            const QPointF alignedPos = alignToPixelGrid(liveRect.topLeft());
+            if (position() != alignedPos)
+                setPosition(alignedPos);
+            if (!liveRect.size().isEmpty() && size() != liveRect.size())
+                resize(liveRect.size());
+            setNormalGeometry(QRectF(alignedPos, liveRect.size()));
+        }
+        if (!effectiveNormalArea.isEmpty())
+            setNormalGeometryArea(effectiveNormalArea);
+        break;
+    }
+    case State::Maximized: {
+        if (m_surfaceState != State::Maximized) {
+            setSurfaceStateDirectly(State::Maximized);
+        } else if (m_maximizedGeometry.isValid() && !m_maximizedGeometry.isEmpty()) {
+            const QPointF alignedPos = alignToPixelGrid(m_maximizedGeometry.topLeft());
+            if (position() != alignedPos)
+                setPosition(alignedPos);
+            if (size() != m_maximizedGeometry.size())
+                resize(m_maximizedGeometry.size());
+        }
+        if (targetNormalGeometry.isValid() && !targetNormalGeometry.isEmpty())
+            setNormalGeometry(targetNormalGeometry);
+        if (!effectiveNormalArea.isEmpty())
+            setNormalGeometryArea(effectiveNormalArea);
+        break;
+    }
+    case State::Fullscreen: {
+        if (m_surfaceState != State::Fullscreen) {
+            setSurfaceStateDirectly(State::Fullscreen);
+        } else if (m_fullscreenGeometry.isValid() && !m_fullscreenGeometry.isEmpty()) {
+            const QPointF alignedPos = alignToPixelGrid(m_fullscreenGeometry.topLeft());
+            if (position() != alignedPos)
+                setPosition(alignedPos);
+            if (size() != m_fullscreenGeometry.size())
+                resize(m_fullscreenGeometry.size());
+        }
+        if (targetNormalGeometry.isValid() && !targetNormalGeometry.isEmpty())
+            setNormalGeometry(targetNormalGeometry);
+        if (!effectiveNormalArea.isEmpty())
+            setNormalGeometryArea(effectiveNormalArea);
+        break;
+    }
+    case State::Tiling: {
+        const QRectF tileGeo = (targetTileMode != TileMode::None)
+            ? targetOutput->tileGeometry(targetTileMode, this)
+            : targetTilingGeometry;
+        if (tileGeo.isValid() && !tileGeo.isEmpty()) {
+            const TileMode previousTileMode = m_tileMode;
+            m_tileMode = targetTileMode;
+            setTilingGeometry(tileGeo);
+            if (m_surfaceState != State::Tiling) {
+                setSurfaceStateDirectly(State::Tiling);
+                if (m_surfaceState != State::Tiling)
+                    m_tileMode = previousTileMode;
+            } else {
+                const QPointF alignedPos = alignToPixelGrid(tileGeo.topLeft());
+                if (position() != alignedPos)
+                    setPosition(alignedPos);
+                if (size() != tileGeo.size())
+                    resize(tileGeo.size());
+                if (m_tileMode != previousTileMode)
+                    Q_EMIT tileModeChanged();
+            }
+        }
+        if (targetNormalGeometry.isValid() && !targetNormalGeometry.isEmpty())
+            setNormalGeometry(targetNormalGeometry);
+        if (!effectiveNormalArea.isEmpty())
+            setNormalGeometryArea(effectiveNormalArea);
+        break;
+    }
+    }
+}
+
 void SurfaceWrapper::applyTileMode(TileMode mode, Output *output)
 {
     if (mode == TileMode::None) {
@@ -2932,8 +3080,18 @@ void SurfaceWrapper::applyTileMode(TileMode mode, Output *output)
 
     // Order matters: setTilingGeometry first so that a subsequent
     // setSurfaceState(Tiling) reads the new m_tilingGeometry as its target.
+    const TileMode previousTileMode = m_tileMode;
+    m_tileMode = mode;
     setTilingGeometry(geo);
-    setSurfaceState(State::Tiling);
+    if (m_surfaceState != State::Tiling) {
+        setSurfaceState(State::Tiling);
+        if (m_surfaceState != State::Tiling) {
+            m_tileMode = previousTileMode;
+            return;
+        }
+    } else if (m_tileMode != previousTileMode) {
+        Q_EMIT tileModeChanged();
+    }
 }
 
 void SurfaceWrapper::cancelTileMode()

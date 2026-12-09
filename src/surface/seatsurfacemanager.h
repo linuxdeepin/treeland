@@ -46,11 +46,19 @@ public:
         Output *detectedTileOutput = nullptr;  ///< The output on which the edge was detected (for cross-screen preview updates)
     };
 
+    enum class MoveResizeEnd
+    {
+        Commit,
+        Discard,
+    };
+
     MoveResizeState &moveResizeState() { return m_moveResizeState; }
     const MoveResizeState &moveResizeState() const { return m_moveResizeState; }
     void beginMoveResize(SurfaceWrapper *surface, Qt::Edges edges, bool overrideCursor);
     void doMoveResize(const QPointF &delta);
-    void endMoveResize(bool alignLayerPosition = false, bool applyDetectedTile = false);
+    void endMoveResize(bool alignLayerPosition = false,
+                       MoveResizeEnd end = MoveResizeEnd::Commit,
+                       bool applyDetectedTile = false);
     SurfaceWrapper *moveResizeSurface() const;
     void cancelMoveResize(SurfaceWrapper *surface);
     void cancelMoveResize();

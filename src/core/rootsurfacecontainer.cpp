@@ -230,7 +230,8 @@ void RootSurfaceContainer::removeOutput(Output *output)
     for (auto *container : std::as_const(m_seatContainers)) {
         if (container->moveResizeSurface() &&
             container->moveResizeSurface()->ownsOutput() == output) {
-            container->endMoveResize();
+            container->endMoveResize(/*alignLayerPosition=*/false,
+                                     SeatSurfaceManager::MoveResizeEnd::Discard);
         }
     }
 
@@ -278,7 +279,7 @@ void RootSurfaceContainer::cancelMoveResize(SurfaceWrapper *surface)
     // Check all seat containers
     for (auto *container : std::as_const(m_seatContainers)) {
         if (container->moveResizeSurface() == surface) {
-            container->endMoveResize();
+            container->cancelMoveResize(surface);
         }
     }
 }
@@ -296,6 +297,18 @@ SurfaceWrapper *RootSurfaceContainer::moveResizeSurface() const
 bool RootSurfaceContainer::isInMoveResize() const
 {
     return isInMoveResizeForSeat(nullptr);
+}
+
+bool RootSurfaceContainer::isSurfaceInMoveResize(const SurfaceWrapper *surface) const
+{
+    if (!surface)
+        return false;
+
+    for (auto *container : std::as_const(m_seatContainers)) {
+        if (container->moveResizeSurface() == surface)
+            return true;
+    }
+    return false;
 }
 
 void RootSurfaceContainer::startMove(SurfaceWrapper *surface)
@@ -925,7 +938,9 @@ bool RootSurfaceContainer::beginMoveResizeForSeat(WSeat *seat, SurfaceWrapper *s
 
     if (container->moveResizeState().surface &&
         container->moveResizeState().surface != surface) {
-        container->endMoveResize();
+        // Keep the interrupted drag's geometry and count it as a committed user edit.
+        container->endMoveResize(/*alignLayerPosition=*/false,
+                                 SeatSurfaceManager::MoveResizeEnd::Commit);
     }
 
     const auto state = surface->surfaceState();
@@ -1132,7 +1147,9 @@ void RootSurfaceContainer::endMoveResizeForSeat(WSeat *seat)
 {
     auto *container = getSeatContainerOrDefault(seat);
     if (container) {
-        container->endMoveResize(true, true);
+        container->endMoveResize(/*alignLayerPosition=*/true,
+                                 SeatSurfaceManager::MoveResizeEnd::Commit,
+                                 /*applyDetectedTile=*/true);
     }
     updateEdgeTilePreview(SurfaceWrapper::TileMode::None, nullptr);
 }

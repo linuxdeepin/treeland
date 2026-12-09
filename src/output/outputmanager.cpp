@@ -13,6 +13,8 @@
 #include "modules/output-group/outputgroupmanagerinterfacev1.h"
 #include "output.h"
 #include "outputconfig.hpp"
+#include "placement/placement.h"
+#include "placementtracker.h"
 #include "session/session.h"
 #include "session/sessionoutputmanager.h"
 #include "surface/surfacewrapper.h"
@@ -213,6 +215,57 @@ OutputManager::OutputManager(RootSurfaceContainer *rootContainer,
     connect(m_rootContainer, &RootSurfaceContainer::primaryOutputChanged,
             this, &OutputManager::configurationChanged);
     connect(this, &OutputManager::modeChanged, this, &OutputManager::configurationChanged);
+
+    m_placementTracker = std::make_unique<PlacementTracker>(m_rootContainer, this, this);
+}
+
+OutputManager::PlacementInhibitor::PlacementInhibitor(OutputManager *owner)
+{
+    if (owner && owner->m_initialOutputScanFinished && owner->m_placementTracker) {
+        m_owner = owner;
+        m_owner->m_placementTracker->inhibit();
+    }
+}
+
+OutputManager::PlacementInhibitor::PlacementInhibitor(PlacementInhibitor &&other) noexcept
+    : m_owner(std::exchange(other.m_owner, nullptr))
+{
+}
+
+OutputManager::PlacementInhibitor &OutputManager::PlacementInhibitor::operator=(
+    PlacementInhibitor &&other) noexcept
+{
+    if (this != &other) {
+        release();
+        m_owner = std::exchange(other.m_owner, nullptr);
+    }
+    return *this;
+}
+
+OutputManager::PlacementInhibitor::~PlacementInhibitor()
+{
+    release();
+}
+
+void OutputManager::PlacementInhibitor::release()
+{
+    auto *owner = m_owner.data();
+    m_owner.clear();
+    if (!owner || !owner->m_placementTracker)
+        return;
+
+    owner->m_placementTracker->uninhibit();
+    if (!owner->m_placementTracker->isInhibited()) {
+        owner->m_placementTracker->restore(owner->outputLayoutId());
+    }
+}
+
+OutputManager::~OutputManager()
+{
+    // Clear m_placementTracker before member destruction tears down
+    // m_pendingOutputConfig so an in-flight PlacementInhibitor does not run
+    // restore() during shutdown.
+    m_placementTracker.reset();
 }
 
 void OutputManager::setBackend(WBackend *backend)
@@ -235,8 +288,10 @@ void OutputManager::selectSession(Session *session)
     if (m_pendingOutputConfig.config && m_pendingOutputConfig.protocol) {
         m_pendingOutputConfig.protocol->sendResult(m_pendingOutputConfig.config, false);
     }
+    auto placementInhibitor = std::move(m_pendingOutputConfig.placementInhibitor);
     m_pendingOutputConfig = {};
     m_session = session;
+    placementInhibitor.reset();
 }
 
 void OutputManager::setScale(WOutput *target, qreal scale)
@@ -251,8 +306,11 @@ void OutputManager::setScale(WOutput *target, qreal scale)
     wlr_output_state_set_scale(extra.get(), scale);
     if (!output->setExtraState(extra))
         return;
-    output->applyPendingGeometry();
-    output->config()->setScale(scale);
+    {
+        PlacementInhibitor placementInhibitor(this);
+        output->applyPendingGeometry();
+        output->config()->setScale(scale);
+    }
     Q_EMIT configurationChanged();
 }
 
@@ -454,6 +512,8 @@ void OutputManager::processOutputAdded(WOutput *output)
     if (!output || outputFor(output)) {
         return;
     }
+
+    PlacementInhibitor placementInhibitor(this);
 
     const QString outputId = Output::getOutputId(output->handle());
     auto *outputConfig = DConfigManager::instance()->outputConfig(outputId);
@@ -774,6 +834,9 @@ void OutputManager::finishInitialOutputScanIfReady()
     if (primaryOutput) {
         m_rootContainer->setPrimaryOutput(primaryOutput);
     }
+    if (m_placementTracker) {
+        m_placementTracker->init(outputLayoutId());
+    }
     if (!m_outputs.isEmpty()) {
         Q_EMIT outputsChanged();
     }
@@ -821,6 +884,8 @@ void OutputManager::outputRemoved(WOutput *output)
         return;
     }
 
+    PlacementInhibitor placementInhibitor(this);
+
     output->removeListeners(&m_outputStateListenerOwner);
     auto index = indexOf(output);
     Q_ASSERT(index >= 0);
@@ -861,7 +926,79 @@ void OutputManager::outputRemoved(WOutput *output)
     // output is left, so anything else would keep an ownsOutput() that dangles once
     // the wrapper is freed.
     delete o;
+    placementInhibitor.release();
     Q_EMIT outputsChanged();
+}
+
+QList<Output *> OutputManager::activeLayoutOutputs() const
+{
+    QList<Output *> active;
+    auto *layout = m_rootContainer ? m_rootContainer->outputLayout() : nullptr;
+    for (Output *output : m_outputs) {
+        if (!output || !output->isSource())
+            continue;
+        auto *native = output->output();
+        if (!native)
+            continue;
+        if (!native->isEnabled() && !m_powerOffOutputs.contains(native->handle()))
+            continue;
+        if (layout && !layout->outputs().contains(native))
+            continue;
+        if (output->geometry().isEmpty())
+            continue;
+        active.append(output);
+    }
+    return active;
+}
+
+QString OutputManager::outputLayoutId() const
+{
+    const auto active = activeLayoutOutputs();
+    QList<Placement::OutputLayoutEntry> entries;
+    entries.reserve(active.size());
+    for (Output *output : active) {
+        entries.append({
+            .id = output->getOutputId(),
+            .geometry = output->geometry(),
+        });
+    }
+    return Placement::outputLayoutId(entries);
+}
+
+Output *OutputManager::findActiveOutput(const QString &outputId,
+                                        const QRectF &preferredGeometry) const
+{
+    if (outputId.isEmpty())
+        return nullptr;
+
+    Output *firstMatch = nullptr;
+    Output *bestMatch = nullptr;
+    qreal bestDistSq = std::numeric_limits<qreal>::max();
+    const QPointF preferredCenter = preferredGeometry.center();
+    const bool hasPreferred = preferredGeometry.isValid() && !preferredGeometry.isEmpty();
+
+    const auto active = activeLayoutOutputs();
+    for (Output *output : active) {
+        if (output->getOutputId() != outputId)
+            continue;
+        if (!firstMatch)
+            firstMatch = output;
+        if (!hasPreferred)
+            return output;
+
+        const QRectF geo = output->geometry();
+        if (geo.contains(preferredCenter))
+            return output;
+
+        const QPointF diff = geo.center() - preferredCenter;
+        const qreal distSq = diff.x() * diff.x() + diff.y() * diff.y();
+        if (distSq < bestDistSq) {
+            bestDistSq = distSq;
+            bestMatch = output;
+        }
+    }
+
+    return bestMatch ? bestMatch : firstMatch;
 }
 
 OutputManager::Mode OutputManager::mode() const
@@ -1534,6 +1671,7 @@ void OutputManager::applyOutputGroups()
         return;
     }
     m_applyingOutputGroups = true;
+    PlacementInhibitor placementInhibitor(this);
     const QScopeGuard resetGuard([this] {
         m_applyingOutputGroups = false;
     });
@@ -1941,6 +2079,13 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
     // client while later heads still have no job, swallowing their failures.
     QList<WOutputViewport *> viewportsToRender;
 
+    // Inhibit placement before enableAllOutputs() / deactivateGroupMirrors() so
+    // intermediate layout transitions never trigger spurious restores. Construct
+    // the new guard before moving into m_pendingOutputConfig so an existing
+    // in-flight inhibitor keeps the inhibit depth >= 1 without firing early.
+    PlacementInhibitor next(this);
+    m_pendingOutputConfig.placementInhibitor = std::move(next);
+
     if (m_initialOutputScanFinished && !m_config->singleOutputId().isEmpty()) {
         const QString singleOutputId = m_config->singleOutputId();
         for (const auto &state : std::as_const(states)) {
@@ -2246,7 +2391,9 @@ void OutputManager::answerPendingConfiguration(bool ok)
         m_pendingOutputConfig.protocol->sendResult(m_pendingOutputConfig.config,
                                                    ok,
                                                    m_pendingOutputConfig.states);
+    auto placementInhibitor = std::move(m_pendingOutputConfig.placementInhibitor);
     m_pendingOutputConfig = {};
+    placementInhibitor.reset();
     Q_EMIT configurationChanged();
 
     // Even a failed apply may have disabled outputs while copy mode was already

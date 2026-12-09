@@ -3,6 +3,7 @@
 #include "placement/cascadesequencer.h"
 #include "placement/placement.h"
 
+#include <QSet>
 #include <QTest>
 
 namespace {
@@ -81,6 +82,13 @@ private Q_SLOTS:
     void cascadeBoundsItsOwnOutput();
     void cascaded_data();
     void cascaded();
+    void outputLayoutIdOrderIndependent();
+    void outputLayoutIdDetectsChanges();
+    void shouldRestorePlacementUnmodified();
+    void shouldRestorePlacementBlocksUserMoveResize();
+    void shouldRestorePlacementBlocksStateOrTileChange();
+    void shouldRestorePlacementMatchesLastRestore();
+    void shouldRestorePlacementAllowsEvacuatedOutputFallback();
 };
 
 void TestPlacement::centeredFits()
@@ -500,6 +508,100 @@ void TestPlacement::cascaded()
 
     Placement::CascadeSequencer state;
     QCOMPARE(Placement::cascaded(state, area, windowSize, anchor, 40), expected);
+}
+
+void TestPlacement::outputLayoutIdOrderIndependent()
+{
+    const Placement::OutputLayoutEntry a { QStringLiteral("MON-A"), QRectF(0, 0, 1920, 1080) };
+    const Placement::OutputLayoutEntry b { QStringLiteral("MON-B"), QRectF(1920, 0, 2560, 1440) };
+
+    const QString id1 = Placement::outputLayoutId({ a, b });
+    const QString id2 = Placement::outputLayoutId({ b, a });
+
+    QVERIFY(!id1.isEmpty());
+    QVERIFY(id1.contains(QStringLiteral("MON-A@")));
+    QVERIFY(id1.contains(QStringLiteral("MON-B@")));
+    QCOMPARE(id1, id2);
+}
+
+void TestPlacement::outputLayoutIdDetectsChanges()
+{
+    QVERIFY(Placement::outputLayoutId({}).isEmpty());
+    QVERIFY(Placement::outputLayoutId({ { QString(), QRectF(0, 0, 1920, 1080) } }).isEmpty());
+    QVERIFY(Placement::outputLayoutId({ { QStringLiteral("MON-A"), QRectF(0, 0, 0, 0) } }).isEmpty());
+
+    const Placement::OutputLayoutEntry a { QStringLiteral("MON-A"), QRectF(0.0, 0.0, 1920, 1080) };
+    const Placement::OutputLayoutEntry aNegZero { QStringLiteral("MON-A"), QRectF(-0.0, -0.0, 1920, 1080) };
+    const Placement::OutputLayoutEntry b { QStringLiteral("MON-B"), QRectF(1920, 0, 1920, 1080) };
+    const Placement::OutputLayoutEntry bMoved { QStringLiteral("MON-B"), QRectF(1920, 100, 1920, 1080) };
+    const Placement::OutputLayoutEntry bResized { QStringLiteral("MON-B"), QRectF(1920, 0, 2560, 1440) };
+    const Placement::OutputLayoutEntry c { QStringLiteral("MON-C"), QRectF(1920, 0, 1920, 1080) };
+
+    const Placement::OutputLayoutEntry bNoisy { QStringLiteral("MON-B"),
+                                               QRectF(1920.0000000001, 0.0, 1920.0, 1080.0) };
+    QCOMPARE(Placement::outputLayoutId({ a }), Placement::outputLayoutId({ aNegZero }));
+    QCOMPARE(Placement::outputLayoutId({ a, b }), Placement::outputLayoutId({ a, bNoisy }));
+
+    const QString base = Placement::outputLayoutId({ a, b });
+    QVERIFY(base != Placement::outputLayoutId({ a }));
+    QVERIFY(base != Placement::outputLayoutId({ a, bMoved }));
+    QVERIFY(base != Placement::outputLayoutId({ a, bResized }));
+    QVERIFY(base != Placement::outputLayoutId({ a, c }));
+}
+
+void TestPlacement::shouldRestorePlacementUnmodified()
+{
+    const Placement::PlacementSnapshotState target { QStringLiteral("MON-B"), 0, 0, 3 };
+    const Placement::PlacementSnapshotState current { QStringLiteral("MON-A"), 0, 0, 3 };
+    const Placement::PlacementSnapshotState prev { QStringLiteral("MON-A"), 0, 0, 3 };
+    const QSet<QString> active { QStringLiteral("MON-A"), QStringLiteral("MON-B") };
+
+    QVERIFY(Placement::shouldRestorePlacement(current, target, std::nullopt, prev, active));
+}
+
+void TestPlacement::shouldRestorePlacementBlocksUserMoveResize()
+{
+    const Placement::PlacementSnapshotState target { QStringLiteral("MON-B"), 0, 0, 3 };
+    const Placement::PlacementSnapshotState current { QStringLiteral("MON-A"), 0, 0, 4 };
+    const Placement::PlacementSnapshotState prev { QStringLiteral("MON-A"), 0, 0, 4 };
+    const QSet<QString> active { QStringLiteral("MON-A"), QStringLiteral("MON-B") };
+
+    QVERIFY(!Placement::shouldRestorePlacement(current, target, std::nullopt, prev, active));
+}
+
+void TestPlacement::shouldRestorePlacementBlocksStateOrTileChange()
+{
+    const Placement::PlacementSnapshotState target { QStringLiteral("MON-B"), 1, 0, 2 };
+    const Placement::PlacementSnapshotState currentStateChanged { QStringLiteral("MON-A"), 0, 0, 2 };
+    const Placement::PlacementSnapshotState currentTileChanged { QStringLiteral("MON-A"), 3, 2, 2 };
+    const Placement::PlacementSnapshotState prev { QStringLiteral("MON-A"), 0, 0, 2 };
+    const QSet<QString> active { QStringLiteral("MON-A"), QStringLiteral("MON-B") };
+
+    QVERIFY(!Placement::shouldRestorePlacement(currentStateChanged, target, std::nullopt, prev, active));
+    QVERIFY(!Placement::shouldRestorePlacement(currentTileChanged, target, std::nullopt, prev, active));
+}
+
+void TestPlacement::shouldRestorePlacementMatchesLastRestore()
+{
+    const Placement::PlacementSnapshotState target { QStringLiteral("MON-B"), 1, 0, 2 };
+    const Placement::PlacementSnapshotState lastRestore { QStringLiteral("MON-A"), 0, 0, 2 };
+    const Placement::PlacementSnapshotState current { QStringLiteral("MON-A"), 0, 0, 2 };
+    const Placement::PlacementSnapshotState currentMovedOutput { QStringLiteral("MON-C"), 0, 0, 2 };
+    const Placement::PlacementSnapshotState prev { QStringLiteral("MON-A"), 0, 0, 2 };
+    const QSet<QString> active { QStringLiteral("MON-A"), QStringLiteral("MON-B"), QStringLiteral("MON-C") };
+
+    QVERIFY(Placement::shouldRestorePlacement(current, target, lastRestore, prev, active));
+    QVERIFY(!Placement::shouldRestorePlacement(currentMovedOutput, target, lastRestore, prev, active));
+}
+
+void TestPlacement::shouldRestorePlacementAllowsEvacuatedOutputFallback()
+{
+    const Placement::PlacementSnapshotState target { QStringLiteral("MON-B"), 0, 0, 2 };
+    const Placement::PlacementSnapshotState current { QStringLiteral("MON-A"), 0, 0, 5 };
+    const Placement::PlacementSnapshotState prev { QStringLiteral("MON-C"), 0, 0, 5 };
+    const QSet<QString> active { QStringLiteral("MON-A"), QStringLiteral("MON-B") };
+
+    QVERIFY(Placement::shouldRestorePlacement(current, target, std::nullopt, prev, active));
 }
 
 QTEST_GUILESS_MAIN(TestPlacement)
