@@ -274,7 +274,9 @@ bool CompositorInputFilter::afterHandleEvent(WSeat *seat,
     if (!m_context->available())
         return false;
 
-    if (event->isSinglePointEvent() && static_cast<QSinglePointEvent *>(event)->isBeginEvent()) {
+    // ScrollBegin is also a begin event, but scrolling must preserve keyboard focus.
+    if (event->type() != QEvent::Wheel && event->isSinglePointEvent()
+        && static_cast<QSinglePointEvent *>(event)->isBeginEvent()) {
         // surfaceItem is qml type: XdgSurfaceItem or LayerSurfaceItem
         auto *item = qobject_cast<WSurfaceItem *>(surfaceItem);
         auto *toplevelSurface = item ? item->shellSurface() : nullptr;
@@ -295,7 +297,9 @@ bool CompositorInputFilter::unacceptedEvent(WSeat *seat, QWindow *, QInputEvent 
     if (!m_context->available())
         return false;
 
-    if (event->isSinglePointEvent() && static_cast<QSinglePointEvent *>(event)->isBeginEvent()) {
+    // ScrollBegin is also a begin event, but scrolling must preserve keyboard focus.
+    if (event->type() != QEvent::Wheel && event->isSinglePointEvent()
+        && static_cast<QSinglePointEvent *>(event)->isBeginEvent()) {
         m_context->activateSurface(nullptr, seat, Qt::OtherFocusReason);
     }
 

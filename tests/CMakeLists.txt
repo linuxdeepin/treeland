@@ -14,3 +14,6 @@ add_subdirectory(test_animation_switches)
 add_subdirectory(test_effect_levels)
 add_subdirectory(test_shortcut_normalization)
 add_subdirectory(test_user_config_backend)
+
+add_subdirectory(test_workspace_swipe)
+add_subdirectory(test_input_scroll_focus)
