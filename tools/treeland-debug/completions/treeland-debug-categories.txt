@@ -1,0 +1,90 @@
+# Compositor logging categories offered by `treeland-debug log <category> <level>`
+# completion, one per line; '#' starts a comment. The list is only a set of
+# suggestions - an unknown category still works, so a stale entry only costs a
+# missing candidate, never a wrong result.
+#
+# treeland.* is src/common/treelandlogging.cpp at this commit; waylib.* is
+# waylib 0.12.2, which drifts with the submodule. Regenerate both blocks with:
+#   grep -oP 'Q_LOGGING_CATEGORY\(\S+?,?\s*"\K[^"]+' src/common/treelandlogging.cpp | sort
+#   grep -rhoP 'Q_LOGGING_CATEGORY\([^,]+,\s*"\Kwaylib\.[^"]+' waylib/ | sort -u
+# This file is embedded into the binaries (qt_add_resources) and installed next
+# to each shell completion script, so the REPL and the shells share one list.
+treeland.activation
+treeland.appid.resolver
+treeland.capture
+treeland.compositor
+treeland.config
+treeland.core
+treeland.dbus
+treeland.ddm
+treeland.debug
+treeland.effect
+treeland.fps
+treeland.greeter
+treeland.hooks
+treeland.input
+treeland.input.gestures
+treeland.input.keyboard.state.notify
+treeland.input.manager
+treeland.output
+treeland.plugin
+treeland.popup.focus
+treeland.prelaunch.splash
+treeland.property.monitor
+treeland.protocol
+treeland.qml
+treeland.seat
+treeland.server
+treeland.shell
+treeland.shell.layer
+treeland.shell.xdg
+treeland.shortcut
+treeland.shortcut.inhibit
+treeland.surface
+treeland.utils
+treeland.wallpaper
+treeland.wallpaper.color
+treeland.window.transition
+treeland.workspace
+treeland.xsettings
+treeland.xwayland
+
+waylib.cursor
+waylib.cursor.quick
+waylib.input
+waylib.input.drag
+waylib.input.gesture
+waylib.input.pointer
+waylib.input.touch
+waylib.layer.shell
+waylib.layer.surface
+waylib.object
+waylib.output
+waylib.output.buffer
+waylib.output.drm
+waylib.output.helper
+waylib.output.layer
+waylib.platform
+waylib.protocols.extforeigntoplevel
+waylib.protocols.foreigntoplevel
+waylib.protocols.inputmethod
+waylib.protocols.remotesubsurface
+waylib.protocols.textinput
+waylib.qml.creator
+waylib.qtquick.bufferitem
+waylib.qtquick.surface
+waylib.qtquick.texture
+waylib.render.buffer
+waylib.render.bufferrenderer
+waylib.renderer
+waylib.render.helper
+waylib.seat
+waylib.socket
+waylib.texture.provider
+waylib.utils.bufferdumper
+waylib.utils.cursorimage
+waylib.utils.imagecapture
+waylib.utils.thread
+waylib.xdg.decoration
+waylib.xdg.dialog
+waylib.xdg.output

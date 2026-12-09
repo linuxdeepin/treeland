@@ -76,6 +76,20 @@ install(TARGETS treeland-debug
 # Tab completion for the one-shot command line, one file per shell. dash is not
 # listed: it has no programmable completion, so there is nothing to install for
 # it (see README.md).
+#
+# The category list below is read by all three scripts and embedded into the
+# binary, so `log <category> <level>` completes the same words everywhere. It is
+# installed next to each script instead of in one shared directory: a completion
+# script is sourced under an unknown prefix, so only a sibling file needs no path
+# lookup of its own.
+set(treeland_debug_categories completions/treeland-debug-categories.txt)
+
+qt_add_resources(treeland-debug "log_categories"
+    PREFIX "/treeland-debug"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}"
+    FILES ${treeland_debug_categories}
+)
+
 install(FILES completions/treeland-debug
     DESTINATION "${CMAKE_INSTALL_DATADIR}/bash-completion/completions"
     COMPONENT treeland-debug
@@ -85,6 +99,19 @@ install(FILES completions/_treeland-debug
     COMPONENT treeland-debug
 )
 install(FILES completions/treeland-debug.fish
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/fish/vendor_completions.d"
+    COMPONENT treeland-debug
+)
+
+install(FILES ${treeland_debug_categories}
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/bash-completion/completions"
+    COMPONENT treeland-debug
+)
+install(FILES ${treeland_debug_categories}
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/zsh/site-functions"
+    COMPONENT treeland-debug
+)
+install(FILES ${treeland_debug_categories}
     DESTINATION "${CMAKE_INSTALL_DATADIR}/fish/vendor_completions.d"
     COMPONENT treeland-debug
 )

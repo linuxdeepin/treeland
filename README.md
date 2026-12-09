@@ -253,6 +253,23 @@ path under `/tmp` is generated.
 | `screenshot output` | `[name] [file]` | PNG file path (stdout). |
 | `screenshot window` | `<id> [file]` | PNG file path (stdout). |
 
+#### Logging
+
+Changes the running compositor's Qt logging rules. Nothing is persisted, and
+`log reset` restores the rules the compositor started with
+(`QT_LOGGING_RULES`). Rules from the environment keep priority: a category the
+environment switched off cannot be switched back on at run time. A single
+rule (no `*`, no `;`) and `<category> <level>` change only the category they
+name; a rule list or a wildcard replaces the whole set.
+
+| Command | Arguments | Output |
+| --- | --- | --- |
+| `log` | _(none)_ | Applied rules and the startup rules (`--json` for `{"rules","startupRules"}`). |
+| `log` | `<category> <level>` | `ok` / `failed`; level is `debug`, `info`, `warning` or `error`. Only that category's rules change. |
+| `log` | `<rule>` | `ok` / `failed`; one Qt rule, applied to the category it names. Other categories keep their rules. |
+| `log` | `<rules>` | `ok` / `failed`; Qt logging rules, `;`-separated, one per argument, or with a `*` — a whole set that replaces the previous one. |
+| `log reset` | _(none)_ | `ok` / `failed` (back to the startup rules). |
+
 #### Interactive
 
 | Command | Arguments | Output |

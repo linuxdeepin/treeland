@@ -617,6 +617,25 @@ QString helpText()
         "  screenshot output [name] [file]   Grab an output (name optional, primary by default)\n"
         "  screenshot window <id> [file]     Grab a single window\n"
         "\n"
+        "Compositor logging (the running process only, nothing is persisted):\n"
+        "  log                        Show the rules treeland-debug applied to the\n"
+        "                             compositor, and the compositor's startup rules\n"
+        "  log <category> <level>     Hold one category at a level: debug, info, warning\n"
+        "                             or error, e.g. `log treeland.input debug`. The\n"
+        "                             name matches exactly; use `treeland.input.*` for a\n"
+        "                             whole subtree. Other categories keep their rules\n"
+        "  log <rule>                 Apply one Qt rule to its category, e.g.\n"
+        "                             `log treeland.input.debug=false`. Other categories\n"
+        "                             keep their rules\n"
+        "  log <rules>                Apply a whole rule set, e.g.\n"
+        "                             'treeland.*.debug=true;treeland.input.debug=true'.\n"
+        "                             Any ';'-separated or multi-argument list, and any\n"
+        "                             rule with a '*', replaces the rules in effect; a\n"
+        "                             rule the compositor cannot read fails the call\n"
+        "                             instead of being dropped\n"
+        "  log reset                  Drop the rules and go back to the compositor's\n"
+        "                             startup rules (QT_LOGGING_RULES, QT_LOGGING_CONF)\n"
+        "\n"
 #ifdef TREELAND_DEBUG_LISTEN
         "Server:\n"
         "  listen [--port <port>] [--host <addr>]   Start HTTP/WebSocket server (default 0.0.0.0:8080)\n"
@@ -646,8 +665,8 @@ QString helpText()
         "                             work inside the REPL; Ctrl+C interrupts a live\n"
         "                             view and returns to the prompt. Tab completes a\n"
         "                             command and its subcommands (event, screenshot,\n"
-        "                             debug, listen), Up/Down recall earlier lines, and\n"
-        "                             Ctrl+C discards the line at the prompt.\n"
+        "                             debug, log, listen), Up/Down recall earlier lines,\n"
+        "                             and Ctrl+C discards the line at the prompt.\n"
         "  help                       Show this help\n"
         "\n"
         "Backward compatibility: `--tree` and `--cursor` are accepted as aliases for\n"
@@ -1469,6 +1488,54 @@ static int runCommand(Session &session, int timeoutMs, bool json, int previewOpt
             printJson(QJsonDocument(shortcutsToJson(shortcuts)));
         else
             printShortcutsTable(shortcuts);
+        return EXIT_SUCCESS;
+    }
+    // ---- runtime logging ----
+    case DebugCommand::Log: {
+        if (parsed.action != QLatin1String("show")) {
+            QString rules = parsed.rules;
+            if (parsed.mergeRules) {
+                // Incremental form: the compositor owns the rules in effect, so
+                // read them back and fold this change into them.
+                QString current;
+                if (!waitSlot(replica->getLogRules(), timeoutMs, &current))
+                    return fail(QStringLiteral("getLogRules() failed"));
+                rules = mergeLogRules(current, rules);
+            }
+            bool result = false;
+            if (!waitSlot(replica->setLogRules(rules), timeoutMs, &result))
+                return fail(QStringLiteral("setLogRules() failed"));
+            if (!result) {
+                qWarning().noquote()
+                    << "the compositor rejected the rules; each line must read "
+                       "category[.type]=true|false (types: debug, info, warning, "
+                       "critical); the previous rules are still in effect, run "
+                       "`treeland-debug log` to see them";
+            }
+            QTextStream(stdout) << (result ? "ok" : "failed") << Qt::endl;
+            return result ? EXIT_SUCCESS : EXIT_FAILURE;
+        }
+        QString rules, startupRules;
+        if (!waitSlot(replica->getLogRules(), timeoutMs, &rules))
+            return fail(QStringLiteral("getLogRules() failed"));
+        if (!waitSlot(replica->getStartupLogRules(), timeoutMs, &startupRules))
+            return fail(QStringLiteral("getStartupLogRules() failed"));
+        if (json) {
+            printJson(QJsonDocument(QJsonObject{
+                { QStringLiteral("rules"), rules },
+                { QStringLiteral("startupRules"), startupRules },
+            }));
+            return EXIT_SUCCESS;
+        }
+        QTextStream out(stdout);
+        out << fieldLine(QStringLiteral("Rules"),
+                         rules.isEmpty() ? QStringLiteral("(startup rules)")
+                                         : QString(rules).replace(QLatin1Char('\n'),
+                                                                  QStringLiteral("; ")));
+        out << fieldLine(QStringLiteral("Startup"),
+                         startupRules.isEmpty()
+                             ? QStringLiteral("(none; QT_LOGGING_RULES unset)")
+                             : startupRules);
         return EXIT_SUCCESS;
     }
     // ---- window control ----

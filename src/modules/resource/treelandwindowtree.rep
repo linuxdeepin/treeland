@@ -155,6 +155,15 @@ class WindowTreeRemote {
     SLOT(QList<ClientInfo> getClients());
     SLOT(IdleInfo getIdleInfo());
     SLOT(QList<ShortcutInfo> getShortcuts());
+    // Runtime logging rules. An empty getLogRules() means the compositor runs
+    // on the rules it started with, which getStartupLogRules() reports.
+    SLOT(QString getLogRules());
+    SLOT(QString getStartupLogRules());
+    // Replaces the process-wide Qt logging rules; an empty string drops them and
+    // restores the startup rules. Rules from the environment keep priority: Qt
+    // re-applies them on every call, so this cannot switch off what
+    // QT_LOGGING_RULES enabled.
+    SLOT(bool setLogRules(QString rules));
     SLOT(bool activateWindow(qint64 id));
     SLOT(bool closeWindow(qint64 id));
     SLOT(bool minimizeWindow(qint64 id));

@@ -38,11 +38,24 @@ command line:
 | zsh | `$DATADIR/zsh/site-functions/_treeland-debug` |
 | fish | `$DATADIR/fish/vendor_completions.d/treeland-debug.fish` |
 
-They complete the command verbs and the fixed first argument of `event`,
-`screenshot`, `debug` and `listen`; every other argument is a window id, a
-coordinate or a path, which the shell already completes. A build-tree copy can
+They complete the command verbs, the fixed first argument of `event`,
+`screenshot`, `debug` and `listen`, and `log`: after `log` they offer `reset` and
+the compositor logging categories, after a category the level words, and inside a
+single rule the type and then the value -- `log treeland.input.d` finishes as
+`treeland.input.debug=`, and the `=t` after it as `=true`. Every other argument
+is a window id, a coordinate or a path, which the shell already completes. A build-tree copy can
 be used directly -- `source tools/treeland-debug/completions/treeland-debug` in
 bash, or add `tools/treeland-debug/completions` to `$fpath` in zsh.
+
+The `log` categories are not spelled out in the four places that complete them:
+`completions/treeland-debug-categories.txt` is installed next to each script and
+embedded in `treeland-debug` itself, so the REPL and the three shells offer one
+list. It is a snapshot of the `treeland.*` categories in
+`src/common/treelandlogging.cpp` and of the `waylib.*` ones in the `waylib/`
+submodule (0.12.2, which drifts with the submodule); the file's header holds the
+greps that regenerate it. The list is only a suggestion -- `log` still takes a
+category that is not in it, and wildcard rules such as `treeland.*` can be typed
+without being offered.
 
 dash is deliberately missing: it has no programmable completion at all, so
 there is nothing to install for it. That does not make dash users worse off in
@@ -52,7 +65,13 @@ the REPL, because shell mode completes on its own (see
 The three files are written by hand, so `tests/test_treeland_debug` reads them
 back and compares them with the command table (`testCompletionScriptsMatchCommandTable`).
 Adding or renaming a command, or changing its first argument, without editing
-them fails that test -- the completion cannot go stale unnoticed.
+them fails that test -- the completion cannot go stale unnoticed. For `log` the
+same test checks what can be checked from the text alone: that each script points
+at the category file rather than carrying a copy, that the level words
+`parseLogLevel()` accepts are all spelled out, and that the zsh script does not
+take its own directory from `$0` (a zsh function's `$0` is its name, not the
+file; FUNCTION_ARGZERO). Whether a shell really finds the file when completing
+still depends on that shell, so it is worth a live `log <TAB>`.
 
 ## Enabling the debug source in Treeland
 
@@ -812,6 +831,44 @@ attached (restart the client that owns it, or re-login) to see a registration
 event, and use any bound shortcut — key, swipe or hold — to see a trigger
 event.
 
+### Compositor logging
+
+Qt's logging rules are process-wide, so they have to be changed inside the
+compositor: `log` sends them over the debug socket and the compositor applies
+them with `QLoggingCategory::setFilterRules()`, immediately and without a
+restart. Nothing is written to disk, and `log reset` brings back exactly the
+state the process started in.
+
+| Command | Description |
+| --- | --- |
+| `log` | Show the rules currently applied and the startup rules (the compositor's `QT_LOGGING_RULES`). `--json`: `{rules,startupRules}`. |
+| `log <category> <level>` | Hold one category at `debug`, `info`, `warning` or `error`. Qt switches each message type on or off on its own, so a level is written as `<category>.debug=false` for the types below it and `=true` for those at or above. A category name matches exactly: `treeland.input` does not cover `treeland.input.manager` — write `treeland.input.*` for the subtree. Only this category's rules change. |
+| `log <rule>` | Apply a single rule, `<category>[.<type>]=true\|false`, to the category it names: the rules already in effect for that category are replaced and the new one is applied last, so it wins. Other categories keep their rules. |
+| `log <rules>` | Apply a whole rule set: `<category>[.<type>]=true\|false` entries separated by `;`, one per argument, or any rule with a `*`. A set **replaces** the previous rule set, and a rule the compositor cannot read fails the whole call instead of being dropped silently. |
+| `log reset` | Drop the rules and go back to the startup rules — the environment's `QT_LOGGING_RULES`, plus the file `QT_LOGGING_CONF` names and `qtlogging.ini` if either exists. The `Startup` field of `log` prints the environment variable only. |
+
+```bash
+treeland-debug log                                  # what is in effect now
+treeland-debug log treeland.input debug              # one category at debug, the rest untouched
+treeland-debug log treeland.input.debug=false        # just that one switch off
+treeland-debug log 'treeland.*.debug=true;waylib.input.debug=true'   # a whole set
+treeland-debug log reset
+```
+
+A command line loses its quoting before it reaches the tool, so the shape of
+the arguments decides between the two meanings: one rule with no `*` and no
+`;` updates that category, anything longer is the complete set. To force a
+single simple rule to be the whole set, write it with a trailing `;` — or
+`log reset` first.
+
+Rules from the environment keep the upper hand: Qt re-applies
+`QT_LOGGING_RULES` on every call, so a category the environment switched off
+cannot be switched back on at run time — restart the compositor with a
+different environment instead. `log` is not part of the `listen`
+HTTP/WebSocket/MCP API: it changes the process the tool talks to rather than
+one of its windows, which is a job for the CLI (or the `shell` REPL, where it
+completes like any other command).
+
 ### Interactive shell mode
 
 ```bash
@@ -832,9 +889,10 @@ the prompt.
 treeland-debug listen [--port <port>] [--host <addr>]
 ```
 
-Starts an HTTP + WebSocket server (default `0.0.0.0:8080`) that exposes every
-CLI capability over the network — intended as the backend for a browser-based
-graphical debugger. All data is returned through the API: screenshots come back
+Starts an HTTP + WebSocket server (default `0.0.0.0:8080`) that exposes the
+inspection and control commands over the network — intended as the backend for
+a browser-based graphical debugger (`log`, which changes the compositor's own
+process, stays CLI-only). All data is returned through the API: screenshots come back
 as `image/png` response bytes, not files on disk.
 
 Each HTTP request (and each WebSocket one-shot command) creates its own

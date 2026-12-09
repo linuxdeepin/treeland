@@ -6,9 +6,11 @@
 # $DATADIR/zsh/site-functions/_treeland-debug; for a build-tree copy, add
 # tools/treeland-debug/completions to $fpath.
 #
-# The word lists mirror debugCommandNames()/completionCandidates() in
+# The word lists mirror debugCommandNames()/firstArgumentCandidates() in
 # tools/treeland-debug/debughelpers.cpp; testCompletionScriptsMatchCommandTable()
-# compares them and fails when one side was changed without the other.
+# compares them and fails when one side was changed without the other. The `log`
+# category list is not spelled out here: it is read from
+# treeland-debug-categories.txt next to this file, the same list the REPL embeds.
 
 _treeland_debug()
 {
@@ -21,6 +23,7 @@ _treeland_debug()
         'clients:List connected clients'
         'idle:Print the idle state'
         'shortcuts:List registered shortcuts'
+        'log:Show or set the compositor logging rules'
         'scene:Dump the QtQuick scene tree'
         'activate:Activate a window'
         'close:Close a window'
@@ -43,24 +46,78 @@ _treeland_debug()
         'shell:Start the interactive REPL'
     )
 
+    # `%x` is the file this code was read from, i.e. the directory holding the
+    # category list; a build-tree copy keeps both side by side too. `$0` cannot be
+    # used here: FUNCTION_ARGZERO makes it the function name inside a function.
+    local -a log_categories
+    local log_categories_file=${${(%):-%x}:A:h}/treeland-debug-categories.txt
+    if [[ -r $log_categories_file ]]; then
+        log_categories=(${(f)"$(grep -v '^#' $log_categories_file)"})
+    fi
+
     # `_arguments -C` shifts $words, so remember the command now: in the args
     # state $words[1] is the subcommand and $words[2] its first argument. Reading
-    # $words[2] after the call is what used to fall through to _files.
+    # $words[2] after the call is what used to fall through to _files. $CURRENT
+    # and the word after the subcommand are taken before the call for the same
+    # reason: 3 is `log <category>`, 4 is the level after it.
     local first_argument=$words[2]
+    local log_argument=$words[3]
+    local position=$CURRENT
 
     _arguments -C \
         '1:command:->command' \
         '*::arg:->args'
+
+    # A single rule such as `log treeland.input.debug=true` is one word, so its
+    # type and value are completed inside the word being typed; $PREFIX is what has
+    # been typed of it so far. Same rule as logRuleCandidates() in debughelpers.cpp.
+    _treeland_debug_rule_candidates()
+    {
+        local cur=$PREFIX head value type segment
+        if [[ $cur == *=* ]]; then
+            head=${cur%%=*}=
+            value=${cur#*=}
+            for type in true false; do
+                [[ $type == "$value"* ]] && print -r -- "$head$type"
+            done
+            return
+        fi
+        [[ $cur == *.* ]] || return
+        segment=${cur##*.}
+        for type in debug info warning critical; do
+            [[ $type == "$segment"* ]] || continue
+            print -r -- "${cur%.*}.$type=true"
+            print -r -- "${cur%.*}.$type=false"
+        done
+    }
 
     case $state in
     command)
         _describe -t commands 'treeland-debug command' commands
         ;;
     args)
+        # `log` takes reset, a category or the start of a single rule; past the
+        # category (CURRENT 4) it takes a level, and after reset nothing. The rule
+        # words are added before the branch below so that its `_values` line stays a
+        # single line per command, which testCompletionScriptsMatchCommandTable()
+        # reads back.
+        if [[ $first_argument == log ]]; then
+            case $log_argument in
+            reset) return 0 ;;
+            esac
+            if [[ $position -gt 3 ]]; then
+                _values 'log level' error warning warn info debug
+                return 0
+            fi
+            local -a rules
+            rules=(${(f)"$(_treeland_debug_rule_candidates)"})
+            (( $#rules )) && compadd -- $rules
+        fi
         case $first_argument in
         event) _values 'event' motion button scroll key ;;
         screenshot) _values 'screenshot target' output window ;;
         debug) _values 'debug action' on off status ;;
+        log) compadd -- reset ${=log_categories} ;;
         listen) _arguments '--port[port to bind]:port' '--host[address to bind]:address' ;;
         *) _files ;;
         esac

@@ -44,6 +44,14 @@ public:
     QList<ClientInfo> getClients() override;
     IdleInfo getIdleInfo() override;
 
+    // ---- runtime logging ----
+    // Qt's logging rules are process-wide, so the rule set treeland-debug
+    // applied lives in a process-global and outlives this source: toggling
+    // remoteDebug recreates the source, and the rules have to survive that.
+    QString getLogRules() override;
+    QString getStartupLogRules() override;
+    bool setLogRules(QString rules) override;
+
     // ---- window control ----
     bool activateWindow(qint64 id) override;
     bool closeWindow(qint64 id) override;

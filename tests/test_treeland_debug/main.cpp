@@ -18,6 +18,8 @@
 #include <QTest>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QLoggingCategory>
+#include <QStringList>
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -75,6 +77,10 @@ private Q_SLOTS:
     void testCompletionFirstArgumentPrefix();
     void testCompletionFreeFormArguments();
     void testCompletionOnlyFirstArgument();
+    void testCompletionLogCategories();
+    void testCompletionLogLevels();
+    void testCompletionLogRules();
+    void testLogCategoryList();
     void testCommandNamesAcceptedByParseCommand();
     void testCompleteLineUnique();
     void testCompleteLineCommonPrefix();
@@ -190,6 +196,25 @@ private Q_SLOTS:
     void testParseSceneWindow();
     void testParseSceneItem();
     void testParseSceneTooManyArgs();
+
+    // --- parseCommand: log (runtime logging rules) ---
+    void testParseLogShow();
+    void testParseLogSet();
+    void testParseLogSetSeveralArgs();
+    void testParseLogSetNoRules();
+    void testParseLogSetEmptyRule();
+    void testParseLogEmptyCategory();
+    void testParseLogReset();
+    void testParseLogResetExtraArg();
+    void testParseLogLevelShorthand();
+    void testParseLogLevelCaseInsensitive();
+    void testParseLogUnknownArgument();
+    void testLogRulesForLevel();
+    void testLogRulesForLevelUnknown();
+    void testLogRulesAcceptedByQt();
+    void testParseLogRuleWildcard();
+    void testParseLogRuleList();
+    void testMergeLogRules();
 
     // --- parseCommand: unknown command ---
     void testParseUnknownCommand();
@@ -554,6 +579,10 @@ void TreelandDebugTest::testCompletionFirstArgument()
                            QStringLiteral("status") }));
     QCOMPARE(completionCandidates({ QStringLiteral("listen"), QString() }),
              (QStringList{ QStringLiteral("--port"), QStringLiteral("--host") }));
+    // `log` adds the compositor's category list to its own word.
+    QVERIFY(!logCategoryCandidates().isEmpty());
+    QCOMPARE(completionCandidates({ QStringLiteral("log"), QString() }),
+             QStringList{ QStringLiteral("reset") } + logCategoryCandidates());
 }
 
 void TreelandDebugTest::testCompletionFirstArgumentPrefix()
@@ -574,12 +603,104 @@ void TreelandDebugTest::testCompletionFreeFormArguments()
 
 void TreelandDebugTest::testCompletionOnlyFirstArgument()
 {
-    // Only the first argument of a command is a fixed set; a third word is a
-    // value (event button's action, listen's port), so nothing is offered.
+    // Only the first argument of a command is a fixed set (`log` is the one
+    // exception: its second word is the level); a third word is a value (event
+    // button's action, listen's port), so nothing is offered.
     QVERIFY(completionCandidates({ QStringLiteral("event"), QStringLiteral("button"),
                                    QString() }).isEmpty());
     QVERIFY(completionCandidates({ QStringLiteral("listen"), QStringLiteral("--port"),
                                    QStringLiteral("8080"), QString() }).isEmpty());
+}
+
+void TreelandDebugTest::testCompletionLogCategories()
+{
+    // The categories are suggestions only: parseCommand() still takes an unknown
+    // one, so this list can be a snapshot of the two source trees.
+    const QStringList categories = logCategoryCandidates();
+    QVERIFY(categories.size() > 50);
+    for (const QString &category : categories) {
+        QVERIFY2(category.startsWith(QStringLiteral("treeland."))
+                     || category.startsWith(QStringLiteral("waylib.")),
+                 qPrintable(category));
+    }
+
+    QCOMPARE(completionCandidates({ QStringLiteral("log"), QStringLiteral("treeland.input") }),
+             (QStringList{ QStringLiteral("treeland.input"),
+                           QStringLiteral("treeland.input.gestures"),
+                           QStringLiteral("treeland.input.keyboard.state.notify"),
+                           QStringLiteral("treeland.input.manager") }));
+    // Nothing but `reset` is spelled out: everything else is a category or a rule.
+    QCOMPARE(completionCandidates({ QStringLiteral("log"), QStringLiteral("res") }),
+             QStringList{ QStringLiteral("reset") });
+    QVERIFY(completionCandidates({ QStringLiteral("log"), QStringLiteral("zz") }).isEmpty());
+}
+
+void TreelandDebugTest::testCompletionLogRules()
+{
+    // A single rule is one word, so the type and then the value are completed
+    // inside it: `log treeland.input.` offers `debug=true` and friends.
+    QCOMPARE(logRuleCandidates(QStringLiteral("treeland.input.")),
+             (QStringList{ QStringLiteral("treeland.input.debug=true"),
+                           QStringLiteral("treeland.input.debug=false"),
+                           QStringLiteral("treeland.input.info=true"),
+                           QStringLiteral("treeland.input.info=false"),
+                           QStringLiteral("treeland.input.warning=true"),
+                           QStringLiteral("treeland.input.warning=false"),
+                           QStringLiteral("treeland.input.critical=true"),
+                           QStringLiteral("treeland.input.critical=false") }));
+    QCOMPARE(logRuleCandidates(QStringLiteral("treeland.input.w")),
+             (QStringList{ QStringLiteral("treeland.input.warning=true"),
+                           QStringLiteral("treeland.input.warning=false") }));
+    // Past the `=`, the value is all that is left to type.
+    QCOMPARE(logRuleCandidates(QStringLiteral("treeland.input.debug=t")),
+             QStringList{ QStringLiteral("treeland.input.debug=true") });
+    QCOMPARE(logRuleCandidates(QStringLiteral("treeland.input.debug=")),
+             (QStringList{ QStringLiteral("treeland.input.debug=true"),
+                           QStringLiteral("treeland.input.debug=false") }));
+    // A wildcard category is not on the category list, but its rule still completes.
+    QCOMPARE(logRuleCandidates(QStringLiteral("treeland.*.")).size(), 8);
+    // completionCandidates() appends those rule words to the category list, so the
+    // word being typed can finish either way.
+    QVERIFY(completionCandidates({ QStringLiteral("log"),
+                                   QStringLiteral("treeland.input.debug=t") })
+                .contains(QStringLiteral("treeland.input.debug=true")));
+    // A word that cannot hold a rule offers nothing extra.
+    QVERIFY(logRuleCandidates(QStringLiteral("treeland")).isEmpty());
+    QVERIFY(logRuleCandidates(QStringLiteral("q")).isEmpty());
+}
+
+void TreelandDebugTest::testCompletionLogLevels()
+{
+    // After a category comes the level, from the same table parseLogLevel() reads.
+    QCOMPARE(completionCandidates({ QStringLiteral("log"), QStringLiteral("treeland.surface"),
+                                    QString() }),
+             logLevelCandidates());
+    QCOMPARE(completionCandidates({ QStringLiteral("log"), QStringLiteral("treeland.surface"),
+                                    QStringLiteral("de") }),
+             QStringList{ QStringLiteral("debug") });
+    // After reset comes no argument at all.
+    QVERIFY(completionCandidates({ QStringLiteral("log"), QStringLiteral("reset"), QString() })
+                .isEmpty());
+}
+
+void TreelandDebugTest::testLogCategoryList()
+{
+    // The embedded list is the file the shell scripts read, not a copy of it.
+    QFile file(
+        QStringLiteral(TREELAND_DEBUG_SOURCE_DIR "/completions/treeland-debug-categories.txt"));
+    QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
+    QStringList fromFile;
+    const QStringList lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
+    for (const QString &line : lines) {
+        const QString name = line.trimmed();
+        if (!name.isEmpty() && !name.startsWith(QLatin1Char('#')))
+            fromFile.append(name);
+    }
+    QVERIFY(!fromFile.isEmpty());
+    QCOMPARE(logCategoryCandidates(), fromFile);
+    // Listed once each: a duplicate would only make the list longer.
+    const QSet<QString> unique(fromFile.cbegin(), fromFile.cend());
+    QCOMPARE(unique.size(), fromFile.size());
 }
 
 void TreelandDebugTest::testCommandNamesAcceptedByParseCommand()
@@ -668,9 +789,10 @@ namespace {
 
 // completions/ spells the command table out once per shell, in that shell's own
 // syntax, so each file needs its own reader. The test below compares what they
-// list with debugCommandNames()/completionCandidates(), so adding a command or a
-// first argument without updating the scripts fails here instead of drifting
-// silently.
+// list with debugCommandNames()/firstArgumentCandidates(), so adding a command or
+// a first argument without updating the scripts fails here instead of drifting
+// silently. The `log` category list is a data file instead (see
+// completions/treeland-debug-categories.txt), so the scripts only point at it.
 struct ScriptCompletions
 {
     QStringList commands;
@@ -689,6 +811,19 @@ QStringList matches(const QRegularExpression &regex, const QString &text, int gr
 QStringList words(const QString &text)
 {
     return text.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+}
+
+// The scripts load the `log` categories at completion time (a command
+// substitution in zsh/fish), so a captured `$(...)`/`(...)`/`${...}` token is a
+// path or a function call, not a word the script offers.
+QStringList dropSubstitutions(const QStringList &captured)
+{
+    QStringList kept;
+    for (const QString &word : captured) {
+        if (!word.contains(QLatin1Char('$')) && !word.contains(QLatin1Char('(')))
+            kept.append(word);
+    }
+    return kept;
 }
 
 ScriptCompletions bashCompletions(const QString &script)
@@ -720,12 +855,13 @@ ScriptCompletions zshCompletions(const QString &script)
                                                  QRegularExpression::MultilineOption),
                               script, 1);
     // event) _values 'event' motion button key ;;
+    // log) compadd -- reset ... ;;
     auto values = QRegularExpression(
-        QStringLiteral("^\\s*([a-z][a-z-]*)\\) _values '[^']*' ([^;]*);;"),
+        QStringLiteral("^\\s*([a-z][a-z-]*)\\) (?:_values '[^']*'|compadd --) ([^;]*);;"),
         QRegularExpression::MultilineOption).globalMatch(script);
     while (values.hasNext()) {
         const auto match = values.next();
-        result.firstArguments.insert(match.captured(1), words(match.captured(2)));
+        result.firstArguments.insert(match.captured(1), dropSubstitutions(words(match.captured(2))));
     }
     // listen) _arguments '--port[port to bind]:port' '--host[address to bind]:address' ;;
     auto options = QRegularExpression(QStringLiteral("^\\s*([a-z][a-z-]*)\\) _arguments (.*);;"),
@@ -750,7 +886,15 @@ ScriptCompletions fishCompletions(const QString &script)
                       .globalMatch(script);
     while (values.hasNext()) {
         const auto match = values.next();
-        result.firstArguments.insert(match.captured(1), words(match.captured(2)));
+        // One command can carry several lines: `log` adds a category and a level
+        // call after its own words, and a call resolves at completion time, so it
+        // contributes nothing here.
+        QStringList &known = result.firstArguments[match.captured(1)];
+        const QStringList captured = dropSubstitutions(words(match.captured(2)));
+        for (const QString &word : captured) {
+            if (!known.contains(word))
+                known.append(word);
+        }
     }
     // listen's flags are fish options (-l port), i.e. the same word --port.
     auto options = QRegularExpression(
@@ -785,7 +929,7 @@ void TreelandDebugTest::testCompletionScriptsMatchCommandTable()
 
     QHash<QString, QStringList> expectedFirstArguments;
     for (const QString &command : debugCommandNames()) {
-        const QStringList candidates = completionCandidates({ command, QString() });
+        const QStringList candidates = firstArgumentCandidates(command);
         if (!candidates.isEmpty())
             expectedFirstArguments.insert(command, candidates);
     }
@@ -806,10 +950,41 @@ void TreelandDebugTest::testCompletionScriptsMatchCommandTable()
             + QString::fromLatin1(script.file);
         QFile file(path);
         QVERIFY2(file.open(QIODevice::ReadOnly | QIODevice::Text), path.toUtf8().constData());
-        const ScriptCompletions parsed = script.read(QString::fromUtf8(file.readAll()));
+        const QString text = QString::fromUtf8(file.readAll());
+        const ScriptCompletions parsed = script.read(text);
         QVERIFY2(!parsed.commands.isEmpty(), script.file);
         QCOMPARE(parsed.commands, expectedCommands);
         QCOMPARE(describe(parsed.firstArguments), describe(expectedFirstArguments));
+
+        // The categories are a data file the REPL embeds, so a script must read
+        // it instead of keeping a private copy; the level words have no such file
+        // and are spelled out, which this keeps honest.
+        QVERIFY2(text.contains(QStringLiteral("treeland-debug-categories.txt")), script.file);
+        QSet<QString> scriptWords;
+        const QStringList rawWords =
+            text.split(QRegularExpression(QStringLiteral("[^A-Za-z0-9_.-]+")), Qt::SkipEmptyParts);
+        for (const QString &word : rawWords)
+            scriptWords.insert(word);
+        for (const QString &level : logLevelCandidates())
+            QVERIFY2(scriptWords.contains(level),
+                     qPrintable(QString::fromLatin1(script.file) + QLatin1String(": ") + level));
+        // So are the types a single rule completes; the category list is the only
+        // thing that lives in the data file.
+        for (const char *type : { "debug", "info", "warning", "critical" }) {
+            QVERIFY2(scriptWords.contains(QString::fromLatin1(type)),
+                     qPrintable(QString::fromLatin1(script.file) + QLatin1String(": ")
+                                + QLatin1String(type)));
+        }
+
+        // What the checks above cannot see, because they only read text: whether
+        // the shell resolves the path at completion time. These pin the zsh
+        // mistakes that reading alone hides - FUNCTION_ARGZERO makes $0 the
+        // function name, not the file, and `reset` takes no further argument, so
+        // the level words must sit behind a guard.
+        if (QString::fromLatin1(script.file) == QLatin1String("_treeland-debug")) {
+            QVERIFY2(!text.contains(QStringLiteral("${0:A")), script.file);
+            QVERIFY2(text.contains(QStringLiteral("reset) return 0")), script.file);
+        }
     }
 }
 
@@ -2194,6 +2369,215 @@ void TreelandDebugTest::testParseListenPortNoValue()
     const auto r = parseCommand(QStringLiteral("listen"), {QStringLiteral("--port")});
     QVERIFY(!r.ok);
     QVERIFY(r.error.contains(QStringLiteral("usage")));
+}
+
+// ---------------------------------------------------------------------------
+// parseCommand: log (runtime logging rules)
+// ---------------------------------------------------------------------------
+
+void TreelandDebugTest::testParseLogShow()
+{
+    const auto r = parseCommand(QStringLiteral("log"), {});
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::Log);
+    QCOMPARE(r.action, QStringLiteral("show"));
+}
+
+void TreelandDebugTest::testParseLogSet()
+{
+    const auto r = parseCommand(QStringLiteral("log"),
+                                {QStringLiteral("treeland.surface.debug=true")});
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::Log);
+    QCOMPARE(r.action, QStringLiteral("set"));
+    QCOMPARE(r.rules, QStringLiteral("treeland.surface.debug=true"));
+    // One plain rule only touches its own category.
+    QVERIFY(r.mergeRules);
+}
+
+void TreelandDebugTest::testParseLogSetSeveralArgs()
+{
+    // One rule per argument is one rule set, so a shell-quoted list and separate
+    // arguments mean the same thing.
+    const auto r = parseCommand(QStringLiteral("log"),
+                                {QStringLiteral("treeland.surface.debug=true"),
+                                 QStringLiteral("waylib.input.debug=true")});
+    QVERIFY(r.ok);
+    // Qt parses a rule set one rule per line, so the rules are newline-joined.
+    QCOMPARE(r.rules,
+             QStringLiteral("treeland.surface.debug=true\nwaylib.input.debug=true"));
+    // A list the user spelled out is the whole set they want.
+    QVERIFY(!r.mergeRules);
+}
+
+void TreelandDebugTest::testParseLogSetNoRules()
+{
+    // A lone `set` is a category missing its level, not a rule set.
+    const auto r = parseCommand(QStringLiteral("log"), {QStringLiteral("set"), QStringLiteral("x")});
+    QCOMPARE(r.action, QStringLiteral("set"));
+    QVERIFY(r.ok);
+    QCOMPARE(r.rules, QStringLiteral("set\nx"));
+    QVERIFY(!r.mergeRules);
+}
+
+void TreelandDebugTest::testParseLogSetEmptyRule()
+{
+    // An empty rule set means "reset", so an empty argument must not build one.
+    const auto r = parseCommand(QStringLiteral("log"), {QString()});
+    QVERIFY(!r.ok);
+    QVERIFY(r.error.contains(QStringLiteral("must not be empty")));
+}
+
+void TreelandDebugTest::testParseLogEmptyCategory()
+{
+    const auto r = parseCommand(QStringLiteral("log"),
+                                {QString(), QStringLiteral("debug")});
+    QVERIFY(!r.ok);
+    QVERIFY(r.error.contains(QStringLiteral("category")));
+}
+
+void TreelandDebugTest::testParseLogReset()
+{
+    const auto r = parseCommand(QStringLiteral("log"), {QStringLiteral("reset")});
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::Log);
+    QCOMPARE(r.action, QStringLiteral("reset"));
+    QVERIFY(r.rules.isEmpty());
+}
+
+void TreelandDebugTest::testParseLogResetExtraArg()
+{
+    const auto r = parseCommand(QStringLiteral("log"),
+                                {QStringLiteral("reset"), QStringLiteral("now")});
+    QVERIFY(!r.ok);
+}
+
+void TreelandDebugTest::testParseLogLevelShorthand()
+{
+    const auto r = parseCommand(QStringLiteral("log"),
+                                {QStringLiteral("treeland.surface"), QStringLiteral("warning")});
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::Log);
+    QCOMPARE(r.action, QStringLiteral("set"));
+    QCOMPARE(r.rules,
+             QStringLiteral("treeland.surface.debug=false\ntreeland.surface.info=false\n"
+                            "treeland.surface.warning=true\ntreeland.surface.critical=true"));
+    QVERIFY(r.mergeRules);
+}
+
+void TreelandDebugTest::testParseLogLevelCaseInsensitive()
+{
+    const auto r = parseCommand(QStringLiteral("log"),
+                                {QStringLiteral("treeland.surface"), QStringLiteral("DEBUG")});
+    QVERIFY(r.ok);
+    QCOMPARE(r.rules,
+             QStringLiteral("treeland.surface.debug=true\ntreeland.surface.info=true\n"
+                            "treeland.surface.warning=true\ntreeland.surface.critical=true"));
+}
+
+void TreelandDebugTest::testParseLogUnknownArgument()
+{
+    // A category without a level is a rule set Qt will complain about, not a
+    // parse error: the compositor decides whether it can apply it.
+    const auto r = parseCommand(QStringLiteral("log"), {QStringLiteral("treeland.surface")});
+    QVERIFY(r.ok);
+    QCOMPARE(r.action, QStringLiteral("set"));
+    QCOMPARE(r.rules, QStringLiteral("treeland.surface"));
+    // No '=', so it is a rule Qt will reject, not an increment.
+    QVERIFY(!r.mergeRules);
+}
+
+void TreelandDebugTest::testParseLogRuleWildcard()
+{
+    // A wildcard rule can cover categories the current set says nothing about, so
+    // it is applied as written instead of being folded into the set.
+    const auto r = parseCommand(QStringLiteral("log"),
+                                {QStringLiteral("treeland.*.debug=true")});
+    QVERIFY(r.ok);
+    QVERIFY(!r.mergeRules);
+}
+
+void TreelandDebugTest::testParseLogRuleList()
+{
+    const auto r = parseCommand(
+            QStringLiteral("log"),
+            {QStringLiteral("treeland.surface.debug=true;waylib.input.debug=true")});
+    QVERIFY(r.ok);
+    QVERIFY(!r.mergeRules);
+}
+
+void TreelandDebugTest::testMergeLogRules()
+{
+    // Nothing in effect yet: the rule is all there is.
+    QCOMPARE(mergeLogRules(QString(), QStringLiteral("treeland.a.debug=true")),
+             QStringLiteral("treeland.a.debug=true"));
+
+    // Another category keeps its rule; the one named by the new rule is replaced.
+    QCOMPARE(mergeLogRules(QStringLiteral("treeland.b.debug=true\ntreeland.a.debug=false"),
+                           QStringLiteral("treeland.a.debug=true")),
+             QStringLiteral("treeland.b.debug=true\ntreeland.a.debug=true"));
+
+    // A rule without a type names the whole category, so it replaces its types too.
+    QCOMPARE(mergeLogRules(QStringLiteral("treeland.a.debug=true\ntreeland.b=false"),
+                           QStringLiteral("treeland.a=false")),
+             QStringLiteral("treeland.b=false\ntreeland.a=false"));
+
+    // A level is four rules and replaces every rule of that category, including a
+    // bare one, while a subcategory is a category of its own.
+    QCOMPARE(mergeLogRules(QStringLiteral("treeland.a.debug=false\ntreeland.a=false\n"
+                                          "treeland.a.material.debug=true"),
+                           loggingRulesForLevel(QStringLiteral("treeland.a"),
+                                                QStringLiteral("debug"))),
+             QStringLiteral("treeland.a.material.debug=true\ntreeland.a.debug=true\n"
+                            "treeland.a.info=true\ntreeland.a.warning=true\n"
+                            "treeland.a.critical=true"));
+}
+
+void TreelandDebugTest::testLogRulesForLevel()
+{
+    QCOMPARE(loggingRulesForLevel(QStringLiteral("x"), QStringLiteral("error")),
+             QStringLiteral("x.debug=false\nx.info=false\nx.warning=false\nx.critical=true"));
+    QCOMPARE(loggingRulesForLevel(QStringLiteral("x"), QStringLiteral("info")),
+             QStringLiteral("x.debug=false\nx.info=true\nx.warning=true\nx.critical=true"));
+}
+
+void TreelandDebugTest::testLogRulesForLevelUnknown()
+{
+    QVERIFY(loggingRulesForLevel(QStringLiteral("x"), QStringLiteral("loud")).isEmpty());
+    QVERIFY(loggingRulesForLevel(QString(), QStringLiteral("debug")).isEmpty());
+}
+
+static QStringList g_qtLogWarnings;
+
+static void captureQtWarnings(QtMsgType, const QMessageLogContext &, const QString &message)
+{
+    g_qtLogWarnings.append(message);
+}
+
+// Qt drops a rule line it cannot parse, warning as it goes. That is invisible to
+// the CLI unless the rules are checked, so assert the generated rules are read by
+// Qt rather than discarded, and that they actually move the category.
+void TreelandDebugTest::testLogRulesAcceptedByQt()
+{
+    const QString rules = loggingRulesForLevel(QStringLiteral("qw.logtest"),
+                                               QStringLiteral("info"));
+    QVERIFY(!rules.isEmpty());
+
+    g_qtLogWarnings.clear();
+    const QtMessageHandler previous = qInstallMessageHandler(captureQtWarnings);
+    QLoggingCategory::setFilterRules(rules);
+    qInstallMessageHandler(previous);
+
+    const QStringList warnings = g_qtLogWarnings;
+    for (const QString &warning : warnings)
+        QVERIFY2(!warning.contains(QStringLiteral("malformed")), qPrintable(warning));
+
+    QLoggingCategory category("qw.logtest");
+    QVERIFY(category.isInfoEnabled());
+    QVERIFY(category.isWarningEnabled());
+    QVERIFY(!category.isDebugEnabled());
+
+    QLoggingCategory::setFilterRules(QString());
 }
 
 QTEST_MAIN(TreelandDebugTest)
