@@ -45,6 +45,36 @@ public:
     void updateSizeHints();
     void updateWindowTypes();
     void updateClipShape();
+    void updateAllowedActions();
+
+    bool isSpecialWindow() const;
+    bool isNormalOrDialog() const;
+    bool isTransient() const;
+    bool isMovable() const;
+    bool isResizable() const;
+    bool isMinimizable() const;
+    bool isMaximizable() const;
+    bool isFullScreenable() const;
+    bool isCloseable() const;
+
+    enum WindowAction {
+        ActionMove = 1u << 0,
+        ActionResize = 1u << 1,
+        ActionMinimize = 1u << 2,
+        ActionMaximize = 1u << 3,
+        ActionFullscreen = 1u << 4,
+        ActionClose = 1u << 5,
+    };
+
+    uint32_t allowedActions();
+    bool isActionAllowed(WindowAction action);
+    void rejectDisallowedAction(WindowAction action);
+
+    void handleRequestFullscreen();
+    void handleRequestMaximize();
+    void handleRequestMinimize(wlr_xwayland_minimize_event *event);
+    void handleRequestAbove();
+    void handleRequestBelow();
     // Called by the owner (WXWayland) while the native parent surface is
     // being destroyed, before the parent wrapper is deleted: the child's
     // QPointer to the parent wrapper would otherwise be cleared by the

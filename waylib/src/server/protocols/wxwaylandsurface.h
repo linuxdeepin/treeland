@@ -69,6 +69,9 @@ public:
         NET_WM_WINDOW_TYPE_NOTIFICATION = 256,
         NET_WM_WINDOW_TYPE_SPLASH = 512,
         NET_WM_WINDOW_TYPE_DIALOG = 1024,
+        NET_WM_WINDOW_TYPE_DESKTOP = 2048,
+        NET_WM_WINDOW_TYPE_DOCK = 4096,
+        NET_WM_WINDOW_TYPE_TOOLBAR = 8192,
     };
     Q_ENUM(WindowType)
     Q_DECLARE_FLAGS(WindowTypes, WindowType)
@@ -157,6 +160,7 @@ Q_SIGNALS:
     void inputShapeChanged();
     void clipShapeChanged();
     void windowTypesChanged();
+    void allowedActionsChanged();
     void decorationsFlagsChanged();
 
     void requestConfigure(QRect geometry, ConfigureFlags flags);

@@ -170,6 +170,13 @@ void WXWaylandPrivate::init()
             continue;
         }
     }
+
+    const xcb_atom_t allowedActionsAtom =
+        q->atom(WXWayland::_NET_WM_ALLOWED_ACTIONS);
+    if (allowedActionsAtom != XCB_ATOM_NONE
+        && !q->supportedAtoms().contains(allowedActionsAtom)) {
+        q->setAtomSupported(allowedActionsAtom, true);
+    }
 }
 
 void WXWaylandPrivate::on_new_surface(wlr_xwayland_surface *xwl_surface)
@@ -380,9 +387,10 @@ void WXWayland::setDesktopProperties(uint32_t count,
     const QByteArray desktopLayout("_NET_DESKTOP_LAYOUT");
     const QByteArray workarea("_NET_WORKAREA");
     const QByteArray showingDesktopProperty("_NET_SHOWING_DESKTOP");
+    const QByteArray allowedActions("_NET_WM_ALLOWED_ACTIONS");
     const QByteArray utf8String("UTF8_STRING");
 
-    const std::array<QByteArray, 8> supportedNames {
+    const std::array<QByteArray, 9> supportedNames {
         numberOfDesktops,
         desktopGeometry,
         currentDesktop,
@@ -391,6 +399,7 @@ void WXWayland::setDesktopProperties(uint32_t count,
         desktopLayout,
         workarea,
         showingDesktopProperty,
+        allowedActions,
     };
     auto supported = supportedAtoms();
     for (const auto &name : supportedNames) {
