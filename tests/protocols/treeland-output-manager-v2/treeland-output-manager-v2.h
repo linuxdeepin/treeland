@@ -11,6 +11,8 @@ int protocol_test_run(const char *socket_name);
 
 // Runs on the compositor thread via invoke_on_server_thread().
 void protocol_test_disable_output(void);
+void protocol_test_enter_copy_mode(void *data);
+void protocol_test_leave_copy_mode(void *data);
 
 #include "client-connection.h"
 
@@ -27,16 +29,21 @@ struct test_ctx {
     struct wl_display    *display;
 
     struct wl_output *output;
+    struct wl_output *secondary_output;
 
     struct treeland_output_manager_v2          *manager;
     struct treeland_output_picture_control_v2  *picture_control;
+    struct treeland_output_picture_control_v2  *secondary_picture_control;
     struct treeland_output_picture_control_v2  *unknown_picture_control;
 
     /* v2 addresses outputs by the uuid served by treeland-output-uuid-v1. */
     struct treeland_output_uuid_manager_v1 *uuid_manager;
     struct treeland_output_uuid_v1         *uuid_object;
+    struct treeland_output_uuid_v1         *secondary_uuid_object;
     char                                     uuid[128];
+    char                                     secondary_uuid[128];
     int                                      uuid_received;
+    int                                      secondary_uuid_received;
 
     const char *socket_name;
 
@@ -60,6 +67,12 @@ struct test_ctx {
 
     int         brightness_received;
     wl_fixed_t  brightness_value;
+
+    int         secondary_result_received;
+    uint32_t    secondary_result_value;
+    int         secondary_result_event_count;
+    int         secondary_color_temperature_count;
+    int         secondary_brightness_count;
 
     struct test_result *results;
     int                 result_count;

@@ -3,7 +3,7 @@
 ## 范围
 
 - 测试源码：`tests/protocols/treeland-output-manager-v2/`
-- Fixture：启动 headless backend 并创建真实 `wl_output` global 的协议 fixture。
+- Fixture：启动 headless backend 并创建两个真实 `wl_output` global 的协议 fixture（含主输出与副输出，供 copy mode 切换验证）。
 - 覆盖等级：primary-output 为 **I**；picture-control 创建与提交为 **I**。
 - v2 用 `treeland-output-uuid-unstable-v1` 的 uuid 字符串寻址输出：客户端先
   `get_uuid(wl_output)` 取 uuid，再用 uuid 调用本协议。
@@ -22,6 +22,7 @@
 | 未知 uuid | 用未知 uuid 请求 `get_picture_control` | 对象仍创建，但**无需 commit** 即收到 `result=invalid_output(3)`，且**无**初始 `brightness`/`color_temperature`；连接保持 |
 | 失效后提交 | 已收到 `invalid_output` 的对象再 `commit`（含 `set_*` + `commit`） | 不再有任何事件（`result_event_count` 不变），连接保持，仅 `destroy` 有效 |
 | 提交（无变更） | `commit` 且无 pending 值 | `result` 事件值为 `success`(0) |
+| 退出 copy mode 后提交 | 针对副输出创建 picture control，经 `Copy` 再退回 `Extension` 后对其 `commit` | 退出 copy mode 后重新下发初始亮度/色温，且 `commit` 返回 `success`(0) 而非 `invalid_output`(3) |
 | 设置越界色温 | `set_color_temperature(500)` | 立即引发致命协议错误 `error.invalid_color_temperature`(0)，连接断开，无 `result` 事件 |
 
 ## 生产结果

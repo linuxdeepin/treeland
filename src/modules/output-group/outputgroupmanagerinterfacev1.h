@@ -72,6 +72,12 @@ public:
 
     void setHost(OutputGroupHost *host);
     QList<OutputGroupRuntime> effectiveGroups() const;
+    // Resolves effective group roles from a caller-supplied list of available
+    // members without mutating runtime state or invoking the host.
+    QList<OutputGroupRuntime> resolveGroups(const QList<OutputGroupMemberInfo> &availableMembers) const;
+    // Recomputes effective state and notifies clients without invoking
+    // host->applyOutputGroups().
+    void syncEffectiveState();
 
     // Output availability changed (hotplug, enable, disable): recompute the
     // effective state and re-apply copy mode.

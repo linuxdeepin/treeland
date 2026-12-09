@@ -114,6 +114,20 @@ static const struct treeland_output_uuid_v1_listener output_uuid_listener = {
     .uuid = output_uuid_event,
 };
 
+static void secondary_output_uuid_event(void *data,
+                                        struct treeland_output_uuid_v1 *object,
+                                        const char *uuid)
+{
+    (void)object;
+    struct test_ctx *ctx = data;
+    ctx->secondary_uuid_received = 1;
+    snprintf(ctx->secondary_uuid, sizeof(ctx->secondary_uuid), "%s", uuid);
+}
+
+static const struct treeland_output_uuid_v1_listener secondary_output_uuid_listener = {
+    .uuid = secondary_output_uuid_event,
+};
+
 /* ---- picture control listener ---- */
 
 static void picture_control_result(void *data,
@@ -153,6 +167,44 @@ static const struct treeland_output_picture_control_v2_listener picture_control_
     .brightness = picture_control_brightness,
 };
 
+static void secondary_picture_control_result(void *data,
+                                             struct treeland_output_picture_control_v2 *control,
+                                             uint32_t result)
+{
+    (void)control;
+    struct test_ctx *ctx = data;
+    ctx->secondary_result_received = 1;
+    ctx->secondary_result_value = result;
+    ++ctx->secondary_result_event_count;
+}
+
+static void secondary_picture_control_color_temperature(
+    void *data,
+    struct treeland_output_picture_control_v2 *control,
+    uint32_t temperature)
+{
+    (void)control;
+    (void)temperature;
+    struct test_ctx *ctx = data;
+    ++ctx->secondary_color_temperature_count;
+}
+
+static void secondary_picture_control_brightness(void *data,
+                                                 struct treeland_output_picture_control_v2 *control,
+                                                 wl_fixed_t brightness)
+{
+    (void)control;
+    (void)brightness;
+    struct test_ctx *ctx = data;
+    ++ctx->secondary_brightness_count;
+}
+
+static const struct treeland_output_picture_control_v2_listener secondary_picture_control_listener = {
+    .result = secondary_picture_control_result,
+    .color_temperature = secondary_picture_control_color_temperature,
+    .brightness = secondary_picture_control_brightness,
+};
+
 /* ---- test helpers ---- */
 
 static int connect_client(struct test_ctx *ctx, const char *socket_name)
@@ -162,20 +214,26 @@ static int connect_client(struct test_ctx *ctx, const char *socket_name)
         return 0;
     ctx->display = ctx->connection.display;
     ctx->output = client_bind(&ctx->connection, "wl_output", &wl_output_interface, 1);
+    ctx->secondary_output = client_bind_last(&ctx->connection, "wl_output", &wl_output_interface, 1);
     ctx->manager = client_bind(&ctx->connection, "treeland_output_manager_v2",
                                       &treeland_output_manager_v2_interface, 1);
     ctx->uuid_manager = client_bind(&ctx->connection, "treeland_output_uuid_manager_v1",
                                            &treeland_output_uuid_manager_v1_interface, 1);
-    if (!ctx->manager || !ctx->uuid_manager || !ctx->output)
+    if (!ctx->manager || !ctx->uuid_manager || !ctx->output || !ctx->secondary_output)
         return 0;
     treeland_output_manager_v2_add_listener(ctx->manager, &manager_listener, ctx);
 
     /* v2 addresses outputs by uuid, so fetch it from the uuid protocol. */
     ctx->uuid_object = treeland_output_uuid_manager_v1_get_uuid(ctx->uuid_manager,
                                                                 ctx->output);
-    if (!ctx->uuid_object)
+    ctx->secondary_uuid_object = treeland_output_uuid_manager_v1_get_uuid(ctx->uuid_manager,
+                                                                          ctx->secondary_output);
+    if (!ctx->uuid_object || !ctx->secondary_uuid_object)
         return 0;
     treeland_output_uuid_v1_add_listener(ctx->uuid_object, &output_uuid_listener, ctx);
+    treeland_output_uuid_v1_add_listener(ctx->secondary_uuid_object,
+                                         &secondary_output_uuid_listener,
+                                         ctx);
     return 1;
 }
 
@@ -194,8 +252,19 @@ static int output_bound(struct test_ctx *ctx)
 static int primary_output_event_received(struct test_ctx *ctx)
 {
     wl_display_roundtrip(ctx->display);
-    return ctx->uuid_received && ctx->uuid[0] != '\0'
-        && ctx->primary_output_received && ctx->primary_output_count == 1
+    if (!ctx->uuid_received || !ctx->secondary_uuid_received
+        || ctx->uuid[0] == '\0' || ctx->secondary_uuid[0] == '\0'
+        || strcmp(ctx->uuid, ctx->secondary_uuid) == 0) {
+        return 0;
+    }
+    if (ctx->primary_output_received
+        && strcmp(ctx->primary_output_uuid, ctx->secondary_uuid) == 0) {
+        char tmp[128];
+        snprintf(tmp, sizeof(tmp), "%s", ctx->uuid);
+        snprintf(ctx->uuid, sizeof(ctx->uuid), "%s", ctx->secondary_uuid);
+        snprintf(ctx->secondary_uuid, sizeof(ctx->secondary_uuid), "%s", tmp);
+    }
+    return ctx->primary_output_received && ctx->primary_output_count == 1
         && strcmp(ctx->primary_output_uuid, ctx->uuid) == 0;
 }
 
@@ -385,6 +454,72 @@ static int invalid_output_inert_ignores_commit(struct test_ctx *ctx)
         && !ctx->brightness_received && !ctx->color_temperature_received;
 }
 
+/* v2: a picture control targeting a mirror output keeps its uuid across
+ * entering and leaving copy mode. When leaving copy mode turns the mirror back
+ * into a normal output, m_outputs must already contain the replacement before
+ * outputModel::rowsInserted fires so resolveOutput() re-attaches instead of
+ * detaching and failing the next commit with invalid_output. */
+static int commit_after_leaving_copy_mode(struct test_ctx *ctx)
+{
+    if (!ctx->manager || ctx->secondary_uuid[0] == '\0')
+        return 0;
+
+    ctx->secondary_result_received = 0;
+    ctx->secondary_result_event_count = 0;
+    ctx->secondary_result_value = 0xffffffff;
+    ctx->secondary_brightness_count = 0;
+    ctx->secondary_color_temperature_count = 0;
+
+    ctx->secondary_picture_control =
+        treeland_output_manager_v2_get_picture_control(ctx->manager, ctx->secondary_uuid);
+    if (!ctx->secondary_picture_control)
+        return 0;
+    treeland_output_picture_control_v2_add_listener(ctx->secondary_picture_control,
+                                                     &secondary_picture_control_listener,
+                                                     ctx);
+    if (wl_display_roundtrip(ctx->display) < 0)
+        return 0;
+    if (ctx->secondary_result_event_count != 0
+        || ctx->secondary_brightness_count < 1
+        || ctx->secondary_color_temperature_count < 1) {
+        return 0;
+    }
+
+    /* Commit once before entering copy mode to verify baseline success. */
+    ctx->secondary_result_received = 0;
+    ctx->secondary_result_value = 0xffffffff;
+    treeland_output_picture_control_v2_commit(ctx->secondary_picture_control);
+    if (wl_display_roundtrip(ctx->display) < 0)
+        return 0;
+    if (!ctx->secondary_result_received || ctx->secondary_result_value != 0)
+        return 0;
+
+    int entered = 0;
+    if (!invoke_on_server_thread(protocol_test_enter_copy_mode, &entered) || !entered)
+        return 0;
+    if (wl_display_roundtrip(ctx->display) < 0)
+        return 0;
+
+    ctx->secondary_brightness_count = 0;
+    ctx->secondary_color_temperature_count = 0;
+    int left = 0;
+    if (!invoke_on_server_thread(protocol_test_leave_copy_mode, &left) || !left)
+        return 0;
+    if (wl_display_roundtrip(ctx->display) < 0)
+        return 0;
+
+    /* Re-attaching to the recreated normal output re-emits initial values. */
+    if (ctx->secondary_brightness_count < 1 || ctx->secondary_color_temperature_count < 1)
+        return 0;
+
+    ctx->secondary_result_received = 0;
+    ctx->secondary_result_value = 0xffffffff;
+    treeland_output_picture_control_v2_commit(ctx->secondary_picture_control);
+    if (wl_display_roundtrip(ctx->display) < 0)
+        return 0;
+    return ctx->secondary_result_received && ctx->secondary_result_value == 0; /* success */
+}
+
 /* v2: commit with no pending changes succeeds (commit_result.success == 0). */
 static int commit_no_changes_success(struct test_ctx *ctx)
 {
@@ -432,6 +567,7 @@ static const struct test_case cases[] = {
     { "picture_control.event.initial_brightness_in_range",
       picture_control_initial_brightness_in_range, 0 },
     { "picture_control.commit.no_changes_success", commit_no_changes_success, 0 },
+    { "picture_control.commit.after_leaving_copy_mode", commit_after_leaving_copy_mode, 0 },
     { "manager.get_picture_control.unknown_uuid_invalid_output",
       get_picture_control_unknown_uuid_invalid_output, 0 },
     { "picture_control.invalid_output.inert_ignores_commit",
@@ -449,8 +585,16 @@ void test_cleanup(struct test_ctx *ctx)
 {
     if (ctx->unknown_picture_control)
         treeland_output_picture_control_v2_destroy(ctx->unknown_picture_control);
+    if (ctx->secondary_picture_control)
+        treeland_output_picture_control_v2_destroy(ctx->secondary_picture_control);
     if (ctx->picture_control) treeland_output_picture_control_v2_destroy(ctx->picture_control);
+    if (ctx->secondary_uuid_object)
+        treeland_output_uuid_v1_destroy(ctx->secondary_uuid_object);
     if (ctx->uuid_object) treeland_output_uuid_v1_destroy(ctx->uuid_object);
+    if (ctx->secondary_output)
+        wl_output_destroy(ctx->secondary_output);
+    if (ctx->output)
+        wl_output_destroy(ctx->output);
     if (ctx->uuid_manager) treeland_output_uuid_manager_v1_destroy(ctx->uuid_manager);
     if (ctx->manager) treeland_output_manager_v2_destroy(ctx->manager);
     client_disconnect(&ctx->connection);
