@@ -4,9 +4,11 @@
 # Fish completion for treeland-debug. Installed as
 # $DATADIR/fish/vendor_completions.d/treeland-debug.fish.
 #
-# The word lists mirror debugCommandNames()/completionCandidates() in
+# The word lists mirror debugCommandNames()/firstArgumentCandidates() in
 # tools/treeland-debug/debughelpers.cpp; testCompletionScriptsMatchCommandTable()
-# compares them and fails when one side was changed without the other.
+# compares them and fails when one side was changed without the other. The `log`
+# category list is not spelled out here: it is read from
+# treeland-debug-categories.txt next to this file, the same list the REPL embeds.
 
 complete -c treeland-debug -n '__fish_use_subcommand' -a tree -d 'Print the complete window tree'
 complete -c treeland-debug -n '__fish_use_subcommand' -a cursor -d 'Print the cursor position'
@@ -15,6 +17,7 @@ complete -c treeland-debug -n '__fish_use_subcommand' -a window -d 'Print one wi
 complete -c treeland-debug -n '__fish_use_subcommand' -a clients -d 'List connected clients'
 complete -c treeland-debug -n '__fish_use_subcommand' -a idle -d 'Print the idle state'
 complete -c treeland-debug -n '__fish_use_subcommand' -a shortcuts -d 'List registered shortcuts'
+complete -c treeland-debug -n '__fish_use_subcommand' -a log -d 'Show or set the compositor logging rules'
 complete -c treeland-debug -n '__fish_use_subcommand' -a scene -d 'Dump the QtQuick scene tree'
 complete -c treeland-debug -n '__fish_use_subcommand' -a activate -d 'Activate a window'
 complete -c treeland-debug -n '__fish_use_subcommand' -a close -d 'Close a window'
@@ -40,5 +43,65 @@ complete -c treeland-debug -n '__fish_use_subcommand' -a shell -d 'Start the int
 complete -c treeland-debug -n '__fish_seen_subcommand_from event' -a 'motion button scroll key'
 complete -c treeland-debug -n '__fish_seen_subcommand_from screenshot' -a 'output window'
 complete -c treeland-debug -n '__fish_seen_subcommand_from debug' -a 'on off status'
+# `log` takes reset, a category or the start of a single rule, and after a
+# category a level. `-f` keeps fish from offering the files of the current
+# directory on top of those words. reset stays on offer past the first argument
+# too (the other three implementations drop it there): the condition has to stay a
+# plain `__fish_seen_subcommand_from` for testCompletionScriptsMatchCommandTable()
+# to read the words back, and a wrong word is rejected by command parsing anyway.
+complete -c treeland-debug -f -n '__fish_seen_subcommand_from log' -a 'reset'
+complete -c treeland-debug -f -n '__fish_seen_subcommand_from log' -a '(__treeland_debug_log_categories)'
+complete -c treeland-debug -f -n '__fish_seen_subcommand_from log' -a '(__treeland_debug_log_rule_candidates)'
+complete -c treeland-debug -f -n '__fish_seen_subcommand_from log' -a '(__treeland_debug_log_levels)'
 complete -c treeland-debug -n '__fish_seen_subcommand_from listen' -l port -r -d 'Port to bind'
 complete -c treeland-debug -n '__fish_seen_subcommand_from listen' -l host -r -d 'Address to bind'
+
+# The category list sits next to this file, so it survives installation and a
+# build-tree copy without a path lookup; fish expands -a lazily, but the path
+# itself is resolved once, here.
+set -g __treeland_debug_categories_file (dirname (status -f))/treeland-debug-categories.txt
+
+# The compositor logging categories, offered as `log`'s first argument only: a
+# category already on the line means the next word is its level.
+function __treeland_debug_log_categories
+    test (count (commandline -opc)) -eq 2; or return
+    test -r $__treeland_debug_categories_file; or return
+    grep -v '^#' $__treeland_debug_categories_file
+end
+
+# A single rule such as `log treeland.input.debug=true` is one word, so its type
+# and value are completed inside the word being typed; (commandline -ct) is what
+# has been typed of it so far. Same rule as logRuleCandidates() in debughelpers.cpp.
+function __treeland_debug_log_rule_candidates
+    test (count (commandline -opc)) -eq 2; or return
+    set -l cur (commandline -ct)
+    if string match -q '*=*' -- $cur
+        set -l head (string replace -r '=[^=]*$' '=' -- $cur)
+        set -l value (string replace -r '^.*=' '' -- $cur)
+        for v in true false
+            string match -q -- "$value*" $v; and echo $head$v
+        end
+        return
+    end
+    string match -q '*.*' -- $cur; or return
+    set -l stem (string replace -r '\.[^.]*$' '' -- $cur)
+    set -l segment (string replace -r '^.*\.' '' -- $cur)
+    for t in debug info warning critical
+        string match -q -- "$segment*" $t; or continue
+        echo $stem.$t=true
+        echo $stem.$t=false
+    end
+end
+
+# The level names `log <category> <level>` accepts (warn is warning), offered
+# once a category is on the line - but not after reset, which restores the startup
+# rules instead.
+function __treeland_debug_log_levels
+    set -l words (commandline -opc)
+    test (count $words) -eq 3; or return
+    switch $words[3]
+        case reset
+            return
+    end
+    echo error warning warn info debug
+end

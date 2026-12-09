@@ -219,6 +219,18 @@ local:...`），shell 模式则在进入时以 login 信息的形式给出同一
 | `screenshot output` | `[name] [file]` | PNG 文件路径（stdout）。 |
 | `screenshot window` | `<id> [file]` | PNG 文件路径（stdout）。 |
 
+#### 日志
+
+改的是运行中合成器的 Qt 日志规则，不写盘；`log reset` 回到合成器启动时的规则（`QT_LOGGING_RULES`）。环境变量里的规则优先级更高：环境变量关掉的分类无法在运行时打开。单条规则与 `<分类> <等级>` 只改它们点名的分类；`;` 分隔、多个参数或含 `*` 的写法整组替换。
+
+| 命令 | 参数 | 输出 |
+| --- | --- | --- |
+| `log` | _（无）_ | 当前覆盖规则与启动规则（`--json` 为 `{"rules","startupRules"}`）。 |
+| `log` | `<分类> <等级>` | `ok` / `failed`；等级为 `debug`、`info`、`warning`、`error`。 |
+| `log` | `<单条规则>` | `ok` / `failed`；只改这条规则点名的分类。 |
+| `log` | `<规则组>` | `ok` / `failed`；Qt 日志规则，`;` 分隔、一个参数一条或含 `*`，整组替换。 |
+| `log reset` | _（无）_ | `ok` / `failed`（回到启动规则）。 |
+
 #### 交互
 
 | 命令 | 参数 | 输出 |

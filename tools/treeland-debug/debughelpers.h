@@ -97,6 +97,7 @@ enum class DebugCommand {
     Watch,
     Scene,
     NoAuth,
+    Log,
     Listen,
     Unknown,
 };
@@ -131,10 +132,15 @@ struct ParseResult
     double dx = 0.0;
     double dy = 0.0;
 
-    // Event injection: resolved button/key code and action string.
+    // Event injection: resolved button/key code and action string. For `log`,
+    // action is show/set/reset and rules holds the rule string to apply.
     int code = 0;
     QString action;
     int steps = 0;
+    QString rules;
+    // For `log`: rules replaces the whole rule set unless this is set, in which
+    // case it only replaces the entries of the categories it names.
+    bool mergeRules = false;
 
     // Screenshot: output name and file path.
     QString outputName;
@@ -160,9 +166,27 @@ enum class LogLevel {
     Debug,
 };
 
-// Parses a --log-level value: error, warning, info or debug, case-insensitively.
-// Sets *ok=false (and returns the default Info) for anything else.
+// Parses a --log-level value: error, warning, info or debug (and `warn` for
+// warning), case-insensitively. Sets *ok=false (and returns the default Info)
+// for anything else.
 LogLevel parseLogLevel(const QString &name, bool *ok);
+
+// The names parseLogLevel() accepts, loudest first, i.e. what
+// `log <category> <level>` completes.
+QStringList logLevelCandidates();
+
+// The compositor logging categories `log <category> <level>` offers: the
+// treeland.* and waylib.* categories listed in
+// completions/treeland-debug-categories.txt, which the shell completion scripts
+// read too. Only suggestions - parseCommand() still accepts a category that is
+// not in the list.
+QStringList logCategoryCandidates();
+
+// What can still be added to one word of a single rule: a rule such as
+// `log treeland.input.debug=true` is typed as one word, so the type and then the
+// value are completed inside it rather than offered as the next word. Empty for a
+// prefix that cannot hold a rule.
+QStringList logRuleCandidates(const QString &prefix);
 
 // Where polkit should ask for the password: on this terminal (a text agent), or
 // through the desktop agent.  NoTerminal means a terminal was the right place
@@ -184,6 +208,19 @@ enum class PolkitPrompt {
 PolkitPrompt polkitPromptMode(bool forceTui, bool forceGui, bool hasTty,
                               const QString &sessionType, bool remoteSession);
 
+// Maps a category and one of the parseLogLevel() names to the Qt logging rules
+// that hold that category at the level: Qt switches every message type on or off
+// on its own, so a level means "on at this type and above, off below". Returns
+// an empty string when the level name is unknown or the category is empty.
+QString loggingRulesForLevel(const QString &category, const QString &level);
+
+// Folds @p added into the rule set @p current the way `log <category> <level>` and
+// a single `log <rule>` behave: every entry of the categories @p added names is
+// dropped from @p current and @p added is appended after the rest, so the new
+// rules win over anything already in effect for those categories while the other
+// categories keep their rules. Both arguments are rule sets, one rule per line.
+QString mergeLogRules(const QString &current, const QString &added);
+
 // The command verbs the REPL accepts and completes: every parseCommand() verb,
 // plus the REPL-only `debug` (one-shot only, it may escalate through polkit),
 // `exit` and `quit`. Kept in the order the help text groups them, and mirrored
@@ -192,10 +229,19 @@ PolkitPrompt polkitPromptMode(bool forceTui, bool forceGui, bool hasTty,
 // (tests/test_treeland_debug) fails until they agree.
 QStringList debugCommandNames();
 
+// The fixed first argument of the commands that have one (a category list, a
+// level or a window id is free-form and left alone). `log` adds its category
+// list on top, see logCategoryCandidates(). The shell completion scripts spell
+// these words out, so testCompletionScriptsMatchCommandTable() compares them with
+// this function.
+QStringList firstArgumentCandidates(const QString &command);
+
 // Completes the last word of a REPL line. @p words holds every word already
 // typed, the partial one included ("event " passes {"event", ""}). Only the
-// verb and a command's first argument are completed; deeper arguments stay
-// free-form because they are window ids, key names or paths.
+// verb and a command's fixed arguments are completed; deeper arguments stay
+// free-form because they are window ids, key names, paths or logging rules - the
+// one exception is a single `log` rule, whose type and value are completed inside
+// the word being typed.
 QStringList completionCandidates(const QStringList &words);
 
 // Outcome of applying completion to one REPL line.

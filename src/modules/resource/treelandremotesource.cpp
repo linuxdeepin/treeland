@@ -48,6 +48,7 @@
 #include <QMetaEnum>
 #include <QQuickItem>
 #include <QQuickItemGrabResult>
+#include <QLoggingCategory>
 #include <QRemoteObjectHost>
 #include <QSet>
 #include <QStringList>
@@ -65,6 +66,37 @@ namespace {
 // A requested no-auth window closes when it went this long without a single
 // call, and every call pushes it out again.
 constexpr int NoAuthIdleTimeout = 30 * 60 * 1000;
+
+// The Qt logging rules treeland-debug applied to this process (empty: the
+// compositor's startup rules). The rules are process-wide, so the record of
+// them is too: it has to outlive the source, which remoteDebug recreates.
+QString g_logRules;
+
+// Qt parses a rule set one rule per line and silently drops a line it cannot
+// read (QLoggingSettingsParser only warns), so the input is checked here: the
+// caller has to learn that nothing was applied. The grammar is the documented
+// one: `category[.type]=true|false`, '#' comments and blank lines ignored, the
+// type being one of debug/info/warning/critical or absent.
+bool loggingRulesAreAcceptable(const QString &rules)
+{
+    const QStringList lines = rules.split(QLatin1Char('\n'));
+    for (const QString &raw : lines) {
+        const QString line = raw.trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
+            continue;
+        const qsizetype equal = line.indexOf(QLatin1Char('='));
+        if (equal <= 0)
+            return false;
+        const QString name = line.left(equal).trimmed();
+        const QString value = line.mid(equal + 1).trimmed();
+        if (name.isEmpty() || name.startsWith(QLatin1Char('.'))
+            || name.endsWith(QLatin1Char('.')))
+            return false;
+        if (value != u"true" && value != u"false")
+            return false;
+    }
+    return true;
+}
 
 QString executableForPid(int pid)
 {
@@ -865,6 +897,45 @@ QList<ShortcutInfo> TreelandRemoteSource::getShortcuts()
         result.append(info);
     }
     return result;
+}
+
+QString TreelandRemoteSource::getLogRules()
+{
+    noteActivity();
+    return g_logRules;
+}
+
+QString TreelandRemoteSource::getStartupLogRules()
+{
+    noteActivity();
+    // Treeland adds no rules of its own, so the state it starts in is what Qt
+    // reads from the environment. Only QT_LOGGING_RULES is reported: Qt also
+    // loads the file QT_LOGGING_CONF names and a qtlogging.ini from its data
+    // paths, which are not rule sets and are deliberately not echoed back here.
+    return qEnvironmentVariable("QT_LOGGING_RULES");
+}
+
+bool TreelandRemoteSource::setLogRules(QString rules)
+{
+    noteActivity();
+    // ';' separates rules on the environment-variable path, where Qt rewrites it
+    // to a newline before parsing; accept the same spelling here so a rule list
+    // copied from QT_LOGGING_RULES works, instead of making the caller know that
+    // setFilterRules() itself is line-based.
+    rules.replace(QLatin1Char(';'), QLatin1Char('\n'));
+    rules = rules.trimmed();
+    if (!loggingRulesAreAcceptable(rules)) {
+        qCWarning(lcTlDebug) << "Rejected logging rules" << rules;
+        return false;
+    }
+    // setFilterRules() replaces the previous rule set, and an empty string drops
+    // it altogether: Qt then re-applies the environment rules, which is exactly
+    // the state the compositor started in.
+    QLoggingCategory::setFilterRules(rules);
+    g_logRules = rules;
+    qCInfo(lcTlDebug) << "Compositor logging rules set to"
+                      << (rules.isEmpty() ? QStringLiteral("(startup rules)") : rules);
+    return true;
 }
 
 QList<ClientInfo> TreelandRemoteSource::getClients()

@@ -190,27 +190,100 @@ QString formatRegion(const QRegion &region, int maxBoxes)
     return boxes.join(QLatin1Char(','));
 }
 
+// The level names parseLogLevel() accepts, loudest first; `warn` is the short
+// spelling of `warning`. The table is also what `log <category> <level>`
+// completes, so the accepted words and the offered ones cannot drift.
+static const struct
+{
+    const char *name;
+    LogLevel level;
+} logLevels[] = {
+    { "error", LogLevel::Error },
+    { "warning", LogLevel::Warning },
+    { "warn", LogLevel::Warning },
+    { "info", LogLevel::Info },
+    { "debug", LogLevel::Debug },
+};
+
 LogLevel parseLogLevel(const QString &name, bool *ok)
 {
     const QString level = name.toLower();
-    if (level == QLatin1String("error")) {
-        *ok = true;
-        return LogLevel::Error;
-    }
-    if (level == QLatin1String("warning") || level == QLatin1String("warn")) {
-        *ok = true;
-        return LogLevel::Warning;
-    }
-    if (level == QLatin1String("info")) {
-        *ok = true;
-        return LogLevel::Info;
-    }
-    if (level == QLatin1String("debug")) {
-        *ok = true;
-        return LogLevel::Debug;
+    for (const auto &candidate : logLevels) {
+        if (level == QLatin1String(candidate.name)) {
+            *ok = true;
+            return candidate.level;
+        }
     }
     *ok = false;
     return LogLevel::Info;
+}
+
+QStringList logLevelCandidates()
+{
+    QStringList names;
+    for (const auto &candidate : logLevels)
+        names << QLatin1String(candidate.name);
+    return names;
+}
+
+QStringList logCategoryCandidates()
+{
+    // The list lives in completions/treeland-debug-categories.txt so the REPL and
+    // the three shell scripts read one file instead of keeping a copy each; CMake
+    // embeds it as a resource, which also covers a binary that was never installed.
+    static const QStringList categories = [] {
+        QFile file(QStringLiteral(":/treeland-debug/completions/treeland-debug-categories.txt"));
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+            return QStringList();
+        QStringList names;
+        const QStringList lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
+        for (const QString &line : lines) {
+            const QString name = line.trimmed();
+            if (!name.isEmpty() && !name.startsWith(QLatin1Char('#')))
+                names << name;
+        }
+        return names;
+    }();
+    return categories;
+}
+
+// The message types a Qt logging rule can switch on or off. A rule is
+// `category.type=true|false`, so these are the words that follow a category and
+// a dot; completing them is what makes a single rule typable with TAB alone.
+static const char *const logRuleTypes[] = { "debug", "info", "warning", "critical" };
+
+QStringList logRuleCandidates(const QString &prefix)
+{
+    QStringList result;
+    // Past the `=`, only the value is left: `log treeland.input.debug=t` finishes
+    // as `...=true`, the whole word rather than a word of its own.
+    const qsizetype equal = prefix.indexOf(QLatin1Char('='));
+    if (equal >= 0) {
+        const QString head = prefix.left(equal + 1);
+        const QString value = prefix.mid(equal + 1);
+        for (const char *candidate : { "true", "false" }) {
+            if (QLatin1String(candidate).startsWith(value, Qt::CaseInsensitive))
+                result.append(head + QLatin1String(candidate));
+        }
+        return result;
+    }
+    // Before the type, the typed word has to carry the category already, which is
+    // what the dot before the last segment says; a plain category name is left to
+    // the category list.
+    const qsizetype dot = prefix.lastIndexOf(QLatin1Char('.'));
+    if (dot < 0)
+        return result;
+    const QString stem = prefix.left(dot);
+    const QString segment = prefix.mid(dot + 1);
+    for (const char *type : logRuleTypes) {
+        if (!QLatin1String(type).startsWith(segment, Qt::CaseInsensitive))
+            continue;
+        for (const char *value : { "true", "false" }) {
+            result.append(stem + QLatin1Char('.') + QLatin1String(type) + QLatin1Char('=')
+                          + QLatin1String(value));
+        }
+    }
+    return result;
 }
 
 PolkitPrompt polkitPromptMode(bool forceTui, bool forceGui, bool hasTty,
@@ -233,6 +306,107 @@ PolkitPrompt polkitPromptMode(bool forceTui, bool forceGui, bool hasTty,
     return remoteSession ? PolkitPrompt::NoTerminal : PolkitPrompt::Graphical;
 }
 
+// The category a rule is about: the name before '=', with a trailing message
+// type removed, so `treeland.input.debug=false` and `treeland.input=false` both
+// name `treeland.input`.
+static QString logRuleCategory(const QString &rule)
+{
+    const QString name = rule.section(QLatin1Char('='), 0, 0).trimmed();
+    const qsizetype dot = name.lastIndexOf(QLatin1Char('.'));
+    if (dot > 0) {
+        const QString tail = name.mid(dot + 1);
+        for (const char *type : logRuleTypes) {
+            if (tail == QLatin1String(type))
+                return name.left(dot);
+        }
+    }
+    return name;
+}
+
+// One rule set as separate rules, the way the compositor reads them: one rule per
+// line, blank lines and '#' comments dropped.
+static QStringList logRuleLines(const QString &rules)
+{
+    QStringList lines;
+    const auto parts = rules.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (const QString &part : parts) {
+        const QString line = part.trimmed();
+        if (!line.isEmpty() && !line.startsWith(QLatin1Char('#')))
+            lines.append(line);
+    }
+    return lines;
+}
+
+QString mergeLogRules(const QString &current, const QString &added)
+{
+    const QStringList addedLines = logRuleLines(added);
+    QStringList touched;
+    for (const QString &line : addedLines) {
+        const QString category = logRuleCategory(line);
+        if (!category.isEmpty() && !touched.contains(category))
+            touched.append(category);
+    }
+    // Everything already said about those categories goes, so the added rules are
+    // the only ones left for them; the rest of the set is kept as it is.
+    QStringList merged;
+    for (const QString &line : logRuleLines(current)) {
+        if (!touched.contains(logRuleCategory(line)))
+            merged.append(line);
+    }
+    merged += addedLines;
+    return merged.join(QLatin1Char('\n'));
+}
+
+QString loggingRulesForLevel(const QString &category, const QString &level)
+{
+    bool ok = false;
+    const LogLevel parsed = parseLogLevel(level, &ok);
+    if (!ok || category.isEmpty())
+        return {};
+
+    // Qt has no per-category level, only an on/off switch per message type, so a
+    // level means "on at this type and above, off below". `critical` is Qt's name
+    // for what the client calls error.
+    QStringList rules;
+    const auto rule = [&rules, &category](const char *type, bool enabled) {
+        rules << QStringLiteral("%1.%2=%3").arg(category, QLatin1String(type),
+                                                  enabled ? QStringLiteral("true")
+                                                          : QStringLiteral("false"));
+    };
+    switch (parsed) {
+    case LogLevel::Debug:
+        rule("debug", true);
+        rule("info", true);
+        rule("warning", true);
+        rule("critical", true);
+        break;
+    case LogLevel::Info:
+        rule("debug", false);
+        rule("info", true);
+        rule("warning", true);
+        rule("critical", true);
+        break;
+    case LogLevel::Warning:
+        rule("debug", false);
+        rule("info", false);
+        rule("warning", true);
+        rule("critical", true);
+        break;
+    case LogLevel::Error:
+        rule("debug", false);
+        rule("info", false);
+        rule("warning", false);
+        rule("critical", true);
+        break;
+    }
+    // Qt reads a filter-rule set one rule per line (`QLoggingSettingsParser`
+    // splits on '\n') and drops a line holding more than one rule; ';' is only
+    // the environment-variable spelling, which Qt rewrites to '\n' on that path.
+    // The compositor normalizes ';' too, so a rule list pasted from
+    // QT_LOGGING_RULES still works.
+    return rules.join(QLatin1Char('\n'));
+}
+
 QStringList debugCommandNames()
 {
     return {
@@ -243,6 +417,7 @@ QStringList debugCommandNames()
         QStringLiteral("clients"),
         QStringLiteral("idle"),
         QStringLiteral("shortcuts"),
+        QStringLiteral("log"),
         QStringLiteral("scene"),
         QStringLiteral("activate"),
         QStringLiteral("close"),
@@ -272,7 +447,7 @@ QStringList debugCommandNames()
 
 // The commands whose first argument is a fixed set of words. Every other command
 // takes a window id, a coordinate or a path, which completion cannot guess.
-static QStringList firstArgumentCandidates(const QString &command)
+QStringList firstArgumentCandidates(const QString &command)
 {
     if (command == QLatin1String("event"))
         return { QStringLiteral("motion"), QStringLiteral("button"),
@@ -281,6 +456,8 @@ static QStringList firstArgumentCandidates(const QString &command)
         return { QStringLiteral("output"), QStringLiteral("window") };
     if (command == QLatin1String("debug"))
         return { QStringLiteral("on"), QStringLiteral("off"), QStringLiteral("status") };
+    if (command == QLatin1String("log"))
+        return { QStringLiteral("reset") };
     if (command == QLatin1String("listen"))
         return { QStringLiteral("--port"), QStringLiteral("--host") };
     return {};
@@ -290,12 +467,24 @@ QStringList completionCandidates(const QStringList &words)
 {
     const QString prefix = words.isEmpty() ? QString() : words.last();
     // Word 0 is the command and word 1 its first argument; anything deeper is a
-    // window id, a coordinate or a path, which has nothing to offer.
+    // window id, a coordinate or a path, which has nothing to offer - `log` is
+    // the one command with a second word of its own (the level).
     QStringList source;
-    if (words.size() <= 1)
+    if (words.size() <= 1) {
         source = debugCommandNames();
-    else if (words.size() == 2)
+    } else if (words.size() == 2) {
         source = firstArgumentCandidates(words.first());
+        if (words.first() == QLatin1String("log")) {
+            source += logCategoryCandidates();
+            // A single rule such as `log treeland.input.debug=true` is one word, so
+            // the type and the value are completed inside it, not as the next word.
+            source += logRuleCandidates(prefix);
+        }
+    } else if (words.size() == 3 && words.first() == QLatin1String("log")
+               && words.at(1) != QLatin1String("reset")) {
+        // `log <category> ` takes a level; after `reset` comes no argument at all.
+        source = logLevelCandidates();
+    }
     QStringList result;
     for (const QString &candidate : source) {
         if (candidate.startsWith(prefix))
@@ -651,6 +840,67 @@ ParseResult parseCommand(const QString &command, const QStringList &args)
             r.target = args.first();
         if (args.size() >= 2)
             r.item = args[1];
+        return r;
+    }
+
+    // ---- log [reset | <category> <level> | <rules...>] ----
+    // The compositor reads its rules from the environment at startup; this
+    // changes them for the running process only, never on disk.
+    if (command == QLatin1String("log")) {
+        if (args.isEmpty()) {
+            r.ok = true;
+            r.command = DebugCommand::Log;
+            r.action = QStringLiteral("show");
+            return r;
+        }
+        if (args.first() == QLatin1String("reset")) {
+            if (args.size() > 1) {
+                r.error = QStringLiteral("log reset: takes no arguments");
+                return r;
+            }
+            r.ok = true;
+            r.command = DebugCommand::Log;
+            r.action = QStringLiteral("reset");
+            return r;
+        }
+        bool levelOk = false;
+        if (args.size() == 2)
+            parseLogLevel(args[1], &levelOk);
+        if (args.size() == 2 && levelOk) {
+            if (args[0].trimmed().isEmpty()) {
+                r.error = QStringLiteral("log: category must not be empty");
+                return r;
+            }
+            r.ok = true;
+            r.command = DebugCommand::Log;
+            r.action = QStringLiteral("set");
+            r.rules = loggingRulesForLevel(args[0], args[1]);
+            r.mergeRules = true;
+            return r;
+        }
+        if (std::any_of(args.cbegin(), args.cend(), [](const QString &arg) {
+                return arg.trimmed().isEmpty();
+            })) {
+            // An empty rule set is a reset, so it must never be built by accident.
+            r.error = QStringLiteral(
+                "log: a rule must not be empty (e.g. 'treeland.input.debug=true')");
+            return r;
+        }
+        // Anything else is a Qt filter-rule set: one rule per argument, or a
+        // quoted list. The compositor also accepts ';' between rules and rejects
+        // the whole set when it cannot read one of them.
+        r.ok = true;
+        r.command = DebugCommand::Log;
+        r.action = QStringLiteral("set");
+        r.rules = args.join(QLatin1Char('\n'));
+        // A command line carries no quoting by the time it reaches us, so only the
+        // shape can tell an increment from a full replacement: one plain rule
+        // with no wildcard and no second rule updates that category and leaves
+        // the others alone; a rule list (`;`, several arguments) or a wildcard is
+        // taken as the complete set the user wants.
+        r.mergeRules = args.size() == 1 && args[0].contains(QLatin1Char('='))
+                && !args[0].contains(QLatin1Char('*'))
+                && !args[0].contains(QLatin1Char(';'));
         return r;
     }
 

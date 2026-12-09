@@ -54,7 +54,7 @@ socket 选择顺序与探测细节见 [access.md](access.md)。`--tree`、`--cur
 
 ### `--json` 覆盖范围
 
-`tree`、`cursor`、`windows`、`window`、`clients`、`idle`、`shortcuts`、`no-auth`、`scene`
+`tree`、`cursor`、`windows`、`window`、`clients`、`idle`、`shortcuts`、`log`、`no-auth`、`scene`
 输出 JSON，内容与 `listen` 的 HTTP/WS/MCP 接口一致。`top`、`events`、`watch`、`screenshot`
 没有 JSON 形式（它们是流或二进制）。
 
@@ -72,6 +72,28 @@ socket 选择顺序与探测细节见 [access.md](access.md)。`--tree`、`--cur
   （`treeland-debug: connected to local:...`），`shell` 进入时则作为 login 信息给出同一句话；
   `help`、`--version`、`debug`、`listen` 不建立调试连接，不输出这行。`(fallback from ...)`
   只有在 `--log-level debug` 下才出现（`error`/`warning` 目前与 `info` 无差别）。
+
+## 日志规则（log）
+
+| 命令 | 行为 |
+| --- | --- |
+| `log` | `Key: value` 块：`Rules`（当前生效的覆盖规则，为空表示启动规则）与 `Startup`（合成器启动时读到的 `QT_LOGGING_RULES`）。`--json` 为 `{rules,startupRules}`。 |
+| `log <category> <level>` | 把单个分类固定在 `debug`/`info`/`warning`/`error`。Qt 没有等级概念，每种消息类型各自一个开关，因此这一形式写成 `<category>.debug=false`（低于该等级的类型关掉）+ `=true`（该等级及以上的类型打开）。分类名是精确匹配：`treeland.input` 不覆盖 `treeland.input.manager`，要覆盖子树得写 `treeland.input.*`。只改这个分类的规则，其他分类保持原样。 |
+| `log <rule>` | 下发单条规则 `<category>[.<type>]=true\|false`，只作用于它点名的分类：该分类原有的规则被挤掉，新规则排在最后生效，其他分类不动。 |
+| `log <rules>` | 下发一整组规则：用 `;` 分隔、一个参数一条，或含 `*` 的通配规则。**整组替换上一组规则**；合成器读不懂的规则会让整次调用失败，不会被静默丢弃。 |
+| `log reset` | 丢弃覆盖规则，回到合成器启动时的规则（环境变量 `QT_LOGGING_RULES`，以及 `QT_LOGGING_CONF` 指向的文件、`qtlogging.ini`，若存在）。注意 `log` 输出里的 `Startup` 一列只回显环境变量。 |
+
+规则只改运行中的进程、不写盘，重启即失效。环境变量里的规则优先级更高：Qt 每次都会重新套用 `QT_LOGGING_RULES`，所以环境变量里关掉的分类无法在运行时打开 —— 那种情况只能改 drop-in 再重启。`log` 不在 `listen` 的 HTTP/WebSocket/MCP 接口里（它改的是合成器进程本身，不是某个窗口）。
+
+命令行到达程序时引号已经被 shell 剥掉，所以只能按参数形状区分增量与整组：单条规则、不带 `*`、不带 `;` 时只改它点名的分类，其余写法（`;` 分隔、多个参数、含 `*`）都当作完整的一组替换。要把单条规则强制当成整组，末尾加一个 `;`，或者先 `log reset`。
+
+```bash
+treeland-debug log
+treeland-debug log treeland.surface debug
+treeland-debug log treeland.surface.debug=false   # 只关这一级
+treeland-debug log 'treeland.*.debug=true;waylib.input.debug=true'
+treeland-debug log reset
+```
 
 ## 窗口控制
 
@@ -101,14 +123,26 @@ socket 选择顺序与探测细节见 [access.md](access.md)。`--tree`、`--cur
 ## 交互式 shell
 
 `shell` 启动 REPL（`help` 看命令、`exit`/`quit` 退出），所有命令（含 `top`/`events`/`watch`）
-都可用；Ctrl+C 中断实时视图并回到提示符。Tab 补全命令动词与 `event`/`screenshot`/`debug`/`listen`
-的首个参数，↑/↓ 翻历史，提示符下 Ctrl+C 丢弃当前行、Ctrl+D 退出（管道输入仍按行读取）。
+都可用；Ctrl+C 中断实时视图并回到提示符。Tab 补全命令动词、`event`/`screenshot`/`debug`/`listen`
+的首个参数，以及 `log`：`log` 之后是 `reset` 与合成器日志分类，分类之后是日志级别，单条规则内部还会补全类型和取值；
+↑/↓ 翻历史，提示符下 Ctrl+C 丢弃当前行、Ctrl+D 退出（管道输入仍按行读取）。
 一次性命令行的补全定义在 `tools/treeland-debug/completions/`（bash/zsh/fish）。`debug [on|off|status]`
 在 REPL 里不可用 —— 它可能需要转发 polkit 提权，只能以一次性命令运行。
 
+`log` 的分类列表是 `completions/treeland-debug-categories.txt`：安装时与三份脚本放在一起，
+同时以资源形式内嵌进 `treeland-debug`，所以 REPL 和三个 shell 共用同一份，而不是各自复述。
+它是 `src/common/treelandlogging.cpp` 的 `treeland.*` 与 `waylib/` 子模块（0.12.2，随子模块漂移）
+里 `waylib.*` 的快照，文件头部写了重新生成用的 grep。列表只是候选项 —— 不在列表里的分照仍可手写，
+`treeland.*` 这类通配写法能输入但不会被补全。
+
 三份脚本与命令表由 `tests/test_treeland_debug` 的 `testCompletionScriptsMatchCommandTable()` 逐项
-比对（动词 = `debugCommandNames()` 去掉 REPL 专属的 `exit`/`quit`，首参 = `completionCandidates()`），
+比对（动词 = `debugCommandNames()` 去掉 REPL 专属的 `exit`/`quit`，首参 = `firstArgumentCandidates()`），
 所以**新增/改名命令或首参时必须同步改这三份脚本**，否则该测试失败。
+
+对 `log` 这一部分，这个测试只能核实代码文本里能看出来的事：每份脚本指向那份分类文件而非自带副本、
+写全了 `parseLogLevel()` 接受的级别词、zsh 脚本没有用 `$0` 推导自身目录（zsh 函数里 `$0` 是函数名而
+不是文件，FUNCTION_ARGZERO）。至于某个 shell 在补全时是否真能读到该文件，取决于该 shell 自己的路径解析，
+不在这个测试的覆盖范围内，`log <TAB>` 仍值得实机确认。
 
 ## 访问
 
@@ -117,7 +151,8 @@ socket 选择顺序与探测细节见 [access.md](access.md)。`--tree`、`--cur
 ## listen（HTTP / WebSocket / MCP）
 
 `listen [--port <p>] [--host <addr>]`（默认 `0.0.0.0:8080`，端口范围 1-65535）通过 HTTP、
-WebSocket 与 MCP 暴露同样的能力，供浏览器前端或其它程序使用。`listen` **始终编译进来**
+WebSocket 与 MCP 暴露检查与控制命令，供浏览器前端或其它程序使用（`log` 改的是合成器进程本身，
+只在 CLI/REPL 里提供）。`listen` **始终编译进来**
 （`Qt6::HttpServer` 与 `Qt6::WebSockets` 是硬依赖，见 `tools/treeland-debug/CMakeLists.txt`）。
 
 - REST：`/api/tree`、`/api/cursor`、`/api/windows`、`/api/window`、`/api/clients`、`/api/idle`、

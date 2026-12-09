@@ -12,3 +12,6 @@ usr/share/polkit-1/actions/org.deepin.dde.treeland-debug.policy
 usr/share/bash-completion/completions/treeland-debug
 usr/share/zsh/site-functions/_treeland-debug
 usr/share/fish/vendor_completions.d/treeland-debug.fish
+usr/share/bash-completion/completions/treeland-debug-categories.txt
+usr/share/zsh/site-functions/treeland-debug-categories.txt
+usr/share/fish/vendor_completions.d/treeland-debug-categories.txt
