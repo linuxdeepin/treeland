@@ -10,6 +10,7 @@
 #include <wwaylandresource.h>
 
 #include <QByteArray>
+#include <QList>
 #include <QMap>
 #include <QPoint>
 #include <QRect>
@@ -47,6 +48,13 @@ public:
         _NET_WM_WINDOW_TYPE_NOTIFICATION,
         _NET_WM_WINDOW_TYPE_SPLASH,
         _NET_WM_WINDOW_TYPE_DIALOG,
+        _NET_WM_WINDOW_TYPE_DESKTOP,
+        _NET_WM_WINDOW_TYPE_DOCK,
+        _NET_WM_WINDOW_TYPE_TOOLBAR,
+        _NET_WM_ALLOWED_ACTIONS,
+        _NET_WM_ACTION_MINIMIZE,
+        _NET_WM_STATE,
+        _NET_WM_STATE_SKIP_TASKBAR,
         _NET_SUPPORTED,
         AtomCount
     };
@@ -86,6 +94,8 @@ public:
     QByteArray windowProperty(xcb_window_t window,
                               xcb_atom_t atom,
                               xcb_atom_t type) const;
+
+    QList<xcb_atom_t> windowPropertyAtoms(xcb_window_t window, xcb_atom_t atom) const;
 
     QVector<WXWaylandSurface*> surfaceList() const;
 
