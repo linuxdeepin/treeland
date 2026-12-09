@@ -3658,25 +3658,63 @@ bool SurfaceWrapper::socketEnabled() const
 
 void SurfaceWrapper::updateSurfaceSizeRatio()
 {
-    if (m_type == Type::XWayland && m_surfaceItem && (desktop() || window())) {
-        // A destroyed wrapper can still be alive in the scene while its close
-        // animation runs, and a QPointer can already be nulled by the
-        // WToplevelSurface destructor. Neither is a programming error: there is
-        // no shell surface left to keep in sync, so skip the update instead of
-        // aborting the whole compositor.
-        if (!m_shellSurface || m_wrapperAboutToRemove) {
-            qCWarning(lcTlSurface) << "Skip surface size ratio update for destroyed surface,"
-                                   << "aboutToRemove:" << m_wrapperAboutToRemove
-                                   << "proxy:" << m_isProxy << "type:" << int(m_type);
-            return;
-        }
-        const qreal targetScale = desktop() ? desktop()->outputs()->effectiveScale()
-                                           : window()->effectiveDevicePixelRatio();
-        if (m_surfaceItem->bufferScale() < targetScale)
-            m_surfaceItem->setSurfaceSizeRatio(targetScale / m_surfaceItem->bufferScale());
-        else
-            m_surfaceItem->setSurfaceSizeRatio(1.0);
+    // Only desktop() is required, not window(): setup() runs while the wrapper is
+    // still parentless, and it records the first X11 position through
+    // WXWaylandSurfaceItem::implicitPosition(), which divides the X geometry by this
+    // ratio. Waiting for a scene made that very first conversion use the 1.0 default,
+    // so on a scaled output the position was recorded 1/scale too large and
+    // Output::placeClientRequstPos() later moved the X window to position * scale.
+    if (m_type != Type::XWayland || !m_surfaceItem || (!desktop() && !window()))
+        return;
+
+    // A destroyed wrapper can still be alive in the scene while its close
+    // animation runs, and a QPointer can already be nulled by the
+    // WToplevelSurface destructor. Neither is a programming error: there is
+    // no shell surface left to keep in sync, so skip the update instead of
+    // aborting the whole compositor.
+    if (!m_shellSurface || m_wrapperAboutToRemove) {
+        qCWarning(lcTlSurface) << "Skip surface size ratio update for destroyed surface,"
+                               << "aboutToRemove:" << m_wrapperAboutToRemove
+                               << "proxy:" << m_isProxy << "type:" << int(m_type);
+        return;
     }
+
+    const qreal targetScale = desktop() ? desktop()->outputs()->effectiveScale()
+                                       : window()->effectiveDevicePixelRatio();
+    const qreal previousRatio = m_surfaceItem->surfaceSizeRatio();
+    if (m_surfaceItem->bufferScale() < targetScale)
+        m_surfaceItem->setSurfaceSizeRatio(targetScale / m_surfaceItem->bufferScale());
+    else
+        m_surfaceItem->setSurfaceSizeRatio(1.0);
+
+    // setup() may still run before the session or the output scale is known, in
+    // which case the ratio settled now rather than there. The pending X11
+    // position was converted with the old ratio, so convert it again from the
+    // live X geometry; leaving it would place the window at logical * old ratio.
+    if (!qFuzzyCompare(previousRatio, m_surfaceItem->surfaceSizeRatio()))
+        resyncXWaylandClientRequstPos();
+}
+
+void SurfaceWrapper::resyncXWaylandClientRequstPos()
+{
+    // Only the not yet applied request is rewritten: once arrange consumed it
+    // the window belongs to the user (and to whatever move came after), and
+    // implicitPositionChanged() keeps tracking the client from then on.
+    //
+    // This therefore depends on the request being recorded before the first
+    // arrange pass consumes it: setup() runs in the constructor, while
+    // Output::layoutSurface() only picks the surface up once
+    // hasInitializeContainer() is set, i.e. once it has an output and a
+    // container. A ratio that settles only after that placement cannot be
+    // corrected here, and the window keeps the position it was moved to with
+    // the stale ratio (see updateSurfaceSizeRatio()).
+    if (m_type != Type::XWayland || m_isProxy || !m_clientRequstPos)
+        return;
+
+#ifndef DISABLE_XWAYLAND
+    if (auto *item = qobject_cast<WXWaylandSurfaceItem *>(m_surfaceItem))
+        setClientRequstPos(item->implicitPosition().toPoint());
+#endif
 }
 
 bool SurfaceWrapper::isXWaylandBypassManager() const

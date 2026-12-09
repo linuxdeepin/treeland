@@ -479,6 +479,9 @@ public:
     // position synchronisation: a compositor-driven move is still written back
     // to the X window, exactly as for a managed surface.
     bool isXWaylandBypassManager() const;
+    // Rewrites the pending X11 position request with the surface size ratio that
+    // is current now, for the case where it settled after setup() recorded it.
+    void resyncXWaylandClientRequstPos();
 
     bool hasInitializeContainer() const;
     void setHasInitializeContainer(bool value);
