@@ -128,6 +128,7 @@ public:
     QString groupOwningOutput(const QString &uuid, const QString &exceptGroup = {}) const;
 
     void loadPersistedGroupsIfReady();
+    bool ensurePersistedGroupsLoaded();
     void loadPersistedGroups();
     void persistGroupRegistry();
 
@@ -137,7 +138,7 @@ public:
                                                bool valid);
 
     void sendInitialState(OutputGroupInterfaceV1Private *handle);
-    void recomputeEffectiveState();
+    void recomputeEffectiveState(bool applyToHost = true);
     void broadcastGroupAdded(const QString &name, wl_resource *skipClient);
     void broadcastGroupRemoved(const QString &name);
     void dissolveGroup(const QString &name);
@@ -414,14 +415,21 @@ void OutputGroupManagerInterfaceV1Private::loadPersistedGroupsIfReady()
         Qt::SingleShotConnection);
 }
 
-void OutputGroupManagerInterfaceV1Private::loadPersistedGroups()
+bool OutputGroupManagerInterfaceV1Private::ensurePersistedGroupsLoaded()
 {
     if (groupsLoaded) {
-        return;
+        return false;
     }
-    groupsLoaded = true;
 
     auto *global = DConfigManager::instance()->globalConfig();
+    if (global->isInitializeFailed()) {
+        groupsLoaded = true;
+        return false;
+    }
+    if (!global->isInitializeSucceeded()) {
+        return false;
+    }
+    groupsLoaded = true;
 
     // The registry is the single authority on which groups exist. Membership
     // is restored lazily: recomputeEffectiveState() groups the connected
@@ -448,7 +456,14 @@ void OutputGroupManagerInterfaceV1Private::loadPersistedGroups()
         broadcastGroupAdded(name, nullptr);
     }
 
-    recomputeEffectiveState();
+    return true;
+}
+
+void OutputGroupManagerInterfaceV1Private::loadPersistedGroups()
+{
+    if (ensurePersistedGroupsLoaded()) {
+        recomputeEffectiveState();
+    }
 }
 
 void OutputGroupManagerInterfaceV1Private::persistGroupRegistry()
@@ -489,7 +504,7 @@ void OutputGroupManagerInterfaceV1Private::sendInitialState(OutputGroupInterface
     handle->sendState(effective.value(handle->name));
 }
 
-void OutputGroupManagerInterfaceV1Private::recomputeEffectiveState()
+void OutputGroupManagerInterfaceV1Private::recomputeEffectiveState(bool applyToHost)
 {
     if (recomputing || !host) {
         return;
@@ -548,7 +563,9 @@ void OutputGroupManagerInterfaceV1Private::recomputeEffectiveState()
     // while applying an output configuration without changing the effective
     // state, and the reported state must stay consistent with what is
     // rendered. applyOutputGroups() is idempotent.
-    host->applyOutputGroups();
+    if (applyToHost) {
+        host->applyOutputGroups();
+    }
 }
 
 void OutputGroupManagerInterfaceV1Private::broadcastGroupAdded(const QString &name,
@@ -857,6 +874,49 @@ QList<OutputGroupRuntime> OutputGroupManagerInterfaceV1::effectiveGroups() const
         result.append(d->effective.value(groupName));
     }
     return result;
+}
+
+QList<OutputGroupRuntime> OutputGroupManagerInterfaceV1::resolveGroups(
+    const QList<OutputGroupMemberInfo> &availableMembers) const
+{
+    QStringList names = d->groupNames;
+    if (!d->groupsLoaded) {
+        auto *global = DConfigManager::instance()->globalConfig();
+        if (global && global->isInitializeSucceeded()) {
+            const auto persisted =
+                global->outputGroups().split(kGroupNameSeparator, Qt::SkipEmptyParts);
+            for (const auto &name : persisted) {
+                if (!name.isEmpty() && !names.contains(name)) {
+                    names.append(name);
+                }
+            }
+        }
+    }
+
+    QList<OutputGroupRuntime> result;
+    result.reserve(names.size());
+    for (const auto &groupName : std::as_const(names)) {
+        OutputGroupRuntime runtime;
+        runtime.name = groupName;
+
+        QList<OutputGroupMemberInfo> groupMembers;
+        for (const auto &member : availableMembers) {
+            if (member.groupName == groupName && !member.uuid.isEmpty()) {
+                groupMembers.append(member);
+            }
+        }
+
+        runtime.sourceUuid = resolveGroupSource(groupMembers);
+        runtime.mirrorUuids = resolveGroupMirrors(groupMembers, runtime.sourceUuid);
+        result.append(runtime);
+    }
+    return result;
+}
+
+void OutputGroupManagerInterfaceV1::syncEffectiveState()
+{
+    d->ensurePersistedGroupsLoaded();
+    d->recomputeEffectiveState(false);
 }
 
 void OutputGroupManagerInterfaceV1::notifyOutputAvailabilityChanged()

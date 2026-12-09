@@ -102,6 +102,7 @@ public:
     const QList<Output *> &outputs() const;
 
     void addOutput(Output *output) override;
+    void addOutput(Output *output, bool addToLayout);
     void removeOutput(Output *output) override;
 
     // TODO(Lyn): These global move/resize interfaces should eventually be moved into the Seat

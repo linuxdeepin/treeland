@@ -144,11 +144,18 @@ void RootSurfaceContainer::destroyForSurface(SurfaceWrapper *wrapper)
 
 void RootSurfaceContainer::addOutput(Output *output)
 {
+    addOutput(output, true);
+}
+
+void RootSurfaceContainer::addOutput(Output *output, bool addToLayout)
+{
     m_outputModel->addObject(output);
-    if (auto *native = output->output())
-        m_outputLayout->autoAdd(native);
-    if (!m_primaryOutput)
-        setPrimaryOutput(output);
+    if (addToLayout) {
+        if (auto *native = output->output())
+            m_outputLayout->autoAdd(native);
+        if (!m_primaryOutput && output->isSource())
+            setPrimaryOutput(output);
+    }
 
     // Register all outputs (including primary and proxy/copy) to ensure
     // LayerSurfaceContainer is initialized for every active display.

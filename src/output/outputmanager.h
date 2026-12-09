@@ -124,7 +124,6 @@ private:
     void onScreenEnabled(Output *output);
 
     bool restoreConfiguredSingleOutput(const QList<SurfaceWrapper *> &surfaces, bool updatePrimaryOutputConfig = false);
-    void restorePrimaryOutput();
     void storeSingleOutputConfig();
     void clearSingleOutputConfig();
     // Converts every mirror output back to a normal output; used before the
@@ -135,6 +134,14 @@ private:
 
     Output *createNormalOutput(WAYLIB_SERVER_NAMESPACE::WOutput *output);
     Output *createCopyOutput(WAYLIB_SERVER_NAMESPACE::WOutput *output, Output *proxy);
+    Output *createAndRegisterNormalOutput(WAYLIB_SERVER_NAMESPACE::WOutput *output,
+                                          bool disabledForSingleOutput,
+                                          bool deferEnable = false);
+    Output *createAndRegisterMirrorOutput(WAYLIB_SERVER_NAMESPACE::WOutput *output,
+                                          Output *source);
+    void connectOutputSignals(WAYLIB_SERVER_NAMESPACE::WOutput *output);
+    OutputGroupMemberInfo memberInfoFor(OutputConfig *config) const;
+    void updateModeFromGroups(const QList<OutputGroupRuntime> &groups);
     bool ensureInRootContainer(Output *output);
     void removeFromRootContainer(Output *output);
     void removeFromRootContainer(WAYLIB_SERVER_NAMESPACE::WOutput *output);
@@ -150,8 +157,7 @@ private:
     void saveCurrentConfig(Output *output);
     void publishOutput(Output *outputObject);
     void restoreOutputConfig(WAYLIB_SERVER_NAMESPACE::WOutput *output,
-                             Output *outputObject,
-                             bool isInitialOutput);
+                             Output *outputObject);
     void restoreExtensionOutput(Output *outputObject);
     void handleOutputCommit(bool success,
                             WAYLIB_SERVER_NAMESPACE::WOutputHelper::ExtraState committedState,
@@ -169,7 +175,6 @@ private:
     void allowNonDrmOutputAutoChangeMode(WAYLIB_SERVER_NAMESPACE::WOutput *output);
     void enableAllOutputs();
     void restoreExtensionModeFromConfig();
-    void restoreInitialOutputConfiguration();
     void finishInitialOutputScanIfReady();
     Output *findFirstAvailableOutput(Output *excludeOutput) const;
     void markScreenAsPrimaryIntent(Output *output);
@@ -204,10 +209,12 @@ private:
     QHash<QString, OutputGroupMemberInfo> m_groupMembership;
     QMap<QString, bool> m_primaryRestoreIntents;
     QList<Output *> m_outputs;
+    QList<WAYLIB_SERVER_NAMESPACE::WOutput *> m_initialOutputs;
     QMap<WAYLIB_SERVER_NAMESPACE::WOutput *, OutputConfig *> m_pendingOutputs;
     QSet<wlr_output *> m_powerOffOutputs;
     bool m_backendStartFinished = false;
     bool m_initialOutputScanFinished = false;
+    bool m_finishingInitialScan = false;
 
     struct PendingOutputConfig
     {
