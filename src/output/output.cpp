@@ -28,6 +28,7 @@
 #include <woutputitem.h>
 #include <woutputlayout.h>
 #include <woutputrenderwindow.h>
+#include <woutputviewport.h>
 #include <wquicktextureproxy.h>
 #include <wsurfaceitem.h>
 #include <wxdgpopupsurface.h>
@@ -194,16 +195,6 @@ Output::~Output()
     // Doing it here makes the invariant part of the type: every deletion path gets
     // it, including the ones that only delete later or run at shutdown.
     invalidate();
-
-    // Mirror outputs reuse the source output's hardware layers. Detach them
-    // explicitly before destroying the viewport so that the output gets a new
-    // frame and stale hardware-plane contents (notably the cursor) are cleared.
-    if (m_type == Type::Mirror && m_outputViewport) {
-        for (auto *layer : std::as_const(m_hardwareLayersOfSourceOutput)) {
-            WaylandServer::instance()->window()->detach(layer, m_outputViewport);
-        }
-        m_hardwareLayersOfSourceOutput.clear();
-    }
 
     if (m_debugMenuBar) {
         delete m_debugMenuBar;
@@ -742,6 +733,35 @@ void Output::invalidate()
     // Report output() as gone before detaching, so the ownsOutputChanged handlers
     // cannot hand a surface back to this wrapper.
     m_invalidated = true;
+
+    // Detach render-window resources while the window is still alive. The wrapper
+    // can outlive the window (deleteLater/shutdown); once the window is gone,
+    // QQuickItem::~QQuickItem() -> setParentItem(nullptr) may dereference freed
+    // memory in QQuickItemPrivate::derefWindow(), the render window can still hold
+    // an OutputHelper pointing at the viewport, and mirror layers can point at a
+    // dead viewport.
+    if (m_outputViewport) {
+        if (auto *renderWindow =
+                qobject_cast<WOutputRenderWindow *>(m_outputViewport->window())) {
+            if (m_type == Type::Mirror) {
+                for (auto *layer : std::as_const(m_hardwareLayersOfSourceOutput))
+                    renderWindow->detach(layer, m_outputViewport);
+                m_hardwareLayersOfSourceOutput.clear();
+            }
+            if (renderWindow->getOutputHelper(m_outputViewport))
+                renderWindow->detach(m_outputViewport);
+        }
+    }
+
+    if (m_debugMenuBar) {
+        m_debugMenuBar->setParentItem(nullptr);
+        m_debugMenuBar->setVisible(false);
+    }
+
+    if (m_item) {
+        m_item->setParentItem(nullptr);
+        m_item->setVisible(false);
+    }
 
     // OutputManager::outputRemoved() only re-homes the surfaces of the current
     // workspace and only while another output is left; everything else would keep

@@ -925,7 +925,14 @@ void OutputManager::outputRemoved(WOutput *output)
     // current workspace and onScreenRemoved() re-homes them only while another
     // output is left, so anything else would keep an ownsOutput() that dangles once
     // the wrapper is freed.
-    delete o;
+    //
+    // invalidate() also detaches the QML item from the render window while it is
+    // still alive; deleteLater() then keeps the wrapper (and QML treelandOutput
+    // references) valid until the event loop deletes it. Without the early detach,
+    // QQuickItem::~QQuickItem() -> setParentItem(nullptr) ->
+    // QQuickItemPrivate::derefWindow() can dereference a freed contentItem/window.
+    o->invalidate();
+    o->deleteLater();
     placementInhibitor.release();
     Q_EMIT outputsChanged();
 }
