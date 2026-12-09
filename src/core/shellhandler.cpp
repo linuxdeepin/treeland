@@ -977,10 +977,23 @@ void ShellHandler::onSurfaceInactivationRequested(SurfaceWrapper *wrapper)
             // TODO(multi-seat): non-primary seats should also perform focus fallback once
             // per-seat workspace stacking is supported.
             if (seat == primarySeat) {
-                server->activateSurface(m_workspace->current()->latestActiveSurface(),
-                                        Qt::OtherFocusReason,
-                                        seat,
-                                        false);
+                auto *reactivationTarget = m_workspace->current()->latestActiveSurface();
+                server->activateSurface(reactivationTarget, Qt::OtherFocusReason, seat, false);
+                // Fallback: activateSurface silently returns when the target surface has not
+                // finished rendering; renderingEnabled is false, checked via isActiveWindow
+                // in FocusController activateSurface; defer the activation until rendering
+                // is enabled, then force-activate to ensure the surface is brought to the top
+                // instead of being left behind the window that just closed.
+                if (reactivationTarget && !reactivationTarget->renderingEnabled()) {
+                    QPointer<SurfaceWrapper> target(reactivationTarget);
+                    QPointer<WSeat> seatPtr(seat);
+                    connect(reactivationTarget, &SurfaceWrapper::renderingEnabledChanged,
+                            this, [target, seatPtr]() {
+                        if (target && target->renderingEnabled())
+                            WaylandServer::instance()->forceActivateSurface(
+                                target, Qt::OtherFocusReason, seatPtr);
+                    }, Qt::SingleShotConnection);
+                }
             } else {
                 server->requestKeyboardFocus(nullptr, Qt::OtherFocusReason, seat);
             }
