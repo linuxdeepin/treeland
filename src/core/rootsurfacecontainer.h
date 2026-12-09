@@ -112,6 +112,7 @@ public:
     void endMoveResize();
     SurfaceWrapper *moveResizeSurface() const;
     bool isInMoveResize() const;
+    bool isSurfaceInMoveResize(const SurfaceWrapper *surface) const;
 
     OutputListModel *outputModel() const;
     void moveSurfacesToOutput(const QList<SurfaceWrapper *> &surfaces,

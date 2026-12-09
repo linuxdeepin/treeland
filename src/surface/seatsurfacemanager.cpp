@@ -55,7 +55,7 @@ SeatSurfaceManager::~SeatSurfaceManager()
     // (QObject::connect on qw_seat used to auto-disconnect.)
     keyboardGrabBeginListener.disconnect();
     keyboardGrabEndListener.disconnect();
-    endMoveResize();
+    endMoveResize(/*alignLayerPosition=*/false, MoveResizeEnd::Discard);
 }
 
 void SeatSurfaceManager::setActivatedSurface(SurfaceWrapper *surface, Qt::FocusReason reason)
@@ -213,7 +213,8 @@ void SeatSurfaceManager::beginMoveResize(SurfaceWrapper *surface, Qt::Edges edge
     if (!surface)
         return;
     if (m_moveResizeState.surface)
-        endMoveResize();
+        // Keep the interrupted drag's geometry and count it as a committed user edit.
+        endMoveResize(/*alignLayerPosition=*/false, MoveResizeEnd::Commit);
     // Move of a tiled/maximized window: instantly de-tile to Normal BEFORE
     // recording startGeometry, so startGeometry captures normalGeometry and no
     // state-change animation contends with doMoveResize's setPosition.
@@ -277,7 +278,9 @@ void SeatSurfaceManager::doMoveResize(const QPointF &delta)
     }
 }
 
-void SeatSurfaceManager::endMoveResize(bool alignLayerPosition, bool applyDetectedTile)
+void SeatSurfaceManager::endMoveResize(bool alignLayerPosition,
+                                       MoveResizeEnd end,
+                                       bool applyDetectedTile)
 {
     stopEdgeTileDelay();
     if (!m_moveResizeState.surface)
@@ -332,6 +335,9 @@ void SeatSurfaceManager::endMoveResize(bool alignLayerPosition, bool applyDetect
         surface->applyTileMode(detectedMode, out);
     }
 
+    if (end == MoveResizeEnd::Commit)
+        surface->incrementInteractiveMoveResizeCount();
+
     Q_EMIT moveResizeChanged(surface);
 }
 
@@ -356,7 +362,7 @@ void SeatSurfaceManager::cancelMoveResize()
         surface->setPosition(surface->alignToPixelGrid(startGeo.topLeft()));
     }
 
-    endMoveResize();
+    endMoveResize(/*alignLayerPosition=*/false, MoveResizeEnd::Discard);
 }
 
 void SeatSurfaceManager::setResizeClamp(qreal minW, qreal maxW, qreal minH, qreal maxH)
@@ -400,7 +406,7 @@ void SeatSurfaceManager::cancelMoveResize(SurfaceWrapper *surface)
     // Only cancel if this surface is the one being moved/resized
     if (m_moveResizeState.surface != surface)
         return;
-    endMoveResize();
+    endMoveResize(/*alignLayerPosition=*/false, MoveResizeEnd::Discard);
 }
 
 void SeatSurfaceManager::startEdgeTileDelay()
@@ -464,7 +470,7 @@ void SeatSurfaceManager::setMetaKeyPressed(bool pressed)
 void SeatSurfaceManager::surfaceDestroyed(SurfaceWrapper *surface)
 {
     if (m_moveResizeState.surface == surface) {
-        endMoveResize();
+        endMoveResize(/*alignLayerPosition=*/false, MoveResizeEnd::Discard);
     }
 
     if (m_activatedSurface == surface) {

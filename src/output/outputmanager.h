@@ -18,9 +18,13 @@
 #include <woutputhelper.h>
 #include <wglobal.h>
 
+#include <memory>
+#include <optional>
+
 class Output;
 class OutputConfig;
 class OutputGroupManagerInterfaceV1;
+class PlacementTracker;
 class RootSurfaceContainer;
 class SessionManager;
 class SurfaceWrapper;
@@ -59,7 +63,11 @@ public:
                            TreelandConfig *config,
                            WAYLIB_SERVER_NAMESPACE::WOutputRenderWindow *renderWindow,
                            QObject *parent = nullptr);
-    ~OutputManager() override = default;
+    ~OutputManager() override;
+
+    QList<Output *> activeLayoutOutputs() const;
+    QString outputLayoutId() const;
+    Output *findActiveOutput(const QString &outputId, const QRectF &preferredGeometry = QRectF()) const;
 
     Mode mode() const;
     // The cursor placement belongs to the startup: before the initial output scan
@@ -216,6 +224,24 @@ private:
     bool m_initialOutputScanFinished = false;
     bool m_finishingInitialScan = false;
 
+    class PlacementInhibitor
+    {
+    public:
+        explicit PlacementInhibitor(OutputManager *owner);
+        PlacementInhibitor(const PlacementInhibitor &) = delete;
+        PlacementInhibitor &operator=(const PlacementInhibitor &) = delete;
+        PlacementInhibitor(PlacementInhibitor &&other) noexcept;
+        PlacementInhibitor &operator=(PlacementInhibitor &&other) noexcept;
+        ~PlacementInhibitor();
+
+        void release();
+
+    private:
+        QPointer<OutputManager> m_owner;
+    };
+
+    std::unique_ptr<PlacementTracker> m_placementTracker;
+
     struct PendingOutputConfig
     {
         wlr_output_configuration_v1 *config = nullptr;
@@ -224,6 +250,7 @@ private:
         QList<WAYLIB_SERVER_NAMESPACE::WOutputState> states;
         int pendingCommits = 0;
         bool allSuccess = true;
+        std::optional<PlacementInhibitor> placementInhibitor;
     };
     PendingOutputConfig m_pendingOutputConfig;
 

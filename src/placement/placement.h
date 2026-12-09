@@ -5,7 +5,11 @@
 #include <QList>
 #include <QPointF>
 #include <QRectF>
+#include <QSet>
 #include <QSizeF>
+#include <QString>
+
+#include <optional>
 
 // Pure geometry helpers for placing windows on screen and for keeping them
 // reachable afterwards. No dependency on SurfaceWrapper/Output/
@@ -142,5 +146,37 @@ QPointF cascaded(CascadeSequencer &state,
                  const QSizeF &windowSize,
                  const QRectF &activeWindowAnchor,
                  qreal step);
+
+struct OutputLayoutEntry
+{
+    QString id;
+    QRectF geometry;
+};
+
+// Order-independent fingerprint of the active output topology formatted as
+// sorted "id@x,y,wxh" entries (quantized to 0.01 logical pixels) joined by '|'.
+// Returns an empty string when there are no valid active outputs.
+QString outputLayoutId(const QList<OutputLayoutEntry> &outputs);
+
+struct PlacementSnapshotState
+{
+    QString outputId;
+    int state = 0;
+    int tileMode = 0;
+    quint64 interactiveMoveResizeCount = 0;
+};
+
+// KWin PlacementTracker::restore() intent-protection rule:
+// 1. Restore if the window's interaction counter, state, and tile mode still
+//    match the target layout's saved snapshot;
+// 2. Or if they still match the last restore PlacementTracker itself performed
+//    on the same output (avoids false negatives when a previous restore changed state);
+// 3. Or if the output the window was sitting on in the previous layout is no
+//    longer active.
+bool shouldRestorePlacement(const PlacementSnapshotState &current,
+                            const PlacementSnapshotState &target,
+                            const std::optional<PlacementSnapshotState> &lastRestore,
+                            const std::optional<PlacementSnapshotState> &previous,
+                            const QSet<QString> &activeOutputIds);
 
 } // namespace Placement

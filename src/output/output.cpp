@@ -839,6 +839,11 @@ void Output::arrangeNonLayerSurface(SurfaceWrapper *surface,
     surface->setFullscreenGeometry(fullGeometry);
     const auto validGeo = validGeometryForSurface(surface);
     surface->setMaximizedGeometry(validGeo);
+    if (surface->tileMode() != SurfaceWrapper::TileMode::None) {
+        const auto tileGeo = tileGeometry(surface->tileMode(), surface);
+        if (tileGeo.isValid())
+            surface->setTilingGeometry(tileGeo);
+    }
 
     // A mode or transform change maps the content into a different work area, so
     // the restore rect has to move together with the area it was laid out in; a

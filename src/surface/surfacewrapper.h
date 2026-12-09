@@ -337,9 +337,20 @@ public:
     bool isWindowAnimationRunning() const;
 
     bool supportsTileMode(TileMode mode) const;
+    TileMode tileMode() const;
     void applyTileMode(TileMode mode, Output *output);
     // Instantly restore `this` to Normal
     void cancelTileMode();
+
+    quint64 interactiveMoveResizeCount() const;
+    void incrementInteractiveMoveResizeCount();
+    void restorePlacement(Output *targetOutput,
+                          State targetState,
+                          TileMode targetTileMode,
+                          const QRectF &targetGeometry,
+                          const QRectF &targetNormalGeometry,
+                          const QRectF &targetNormalArea,
+                          const QRectF &targetTilingGeometry);
 
     bool cornerRadiusEnabled() const;
     qreal radius() const;
@@ -527,6 +538,8 @@ Q_SIGNALS:
     void positionAutomaticChanged();
     void previousSurfaceStateChanged();
     void surfaceStateChanged();
+    void tileModeChanged();
+    void interactiveMoveResizeCountChanged();
     void minimizedChanged();
     void radiusChanged();
     void frameGeometryChanged();
@@ -708,6 +721,8 @@ private:
     // geometry animation is in flight: the shell surface is only notified at the
     // animation's first frame, so the two are intentionally allowed to differ.
     State m_appliedSurfaceState = State::Normal;
+    TileMode m_tileMode = TileMode::None;
+    quint64 m_interactiveMoveResizeCount = 0;
     QPointer<QQuickItem> m_windowAnimation;
     QPointer<QQuickItem> m_minimizeAnimation;
     QPointer<QQuickItem> m_showDesktopAnimation;
