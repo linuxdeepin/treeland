@@ -160,6 +160,7 @@ void PictureControlV2Private::attachOutput(Output *output)
 void PictureControlV2Private::destroy_resource(Resource *resource)
 {
     Q_UNUSED(resource);
+    becomeInert();
     q->deleteLater();
 }
 
@@ -245,7 +246,7 @@ void PictureControlV2Private::commit(Resource *resource)
 
     QPointer<PictureControlV2> guard(q);
     owner->applyColor(controlOutput, treelandBrightness, treelandColorTemp, [guard, this](Output::CommitColorResult result) {
-        if (!guard)
+        if (!guard || inert)
             return;
         switch (result) {
         case Output::CommitColorResult::Success:
