@@ -111,7 +111,11 @@ void SeatSurfaceManager::onActivatedSurfaceFocusCapabilityChanged()
 
 void SeatSurfaceManager::setKeyboardFocusSurface(SurfaceWrapper *surface, Qt::FocusReason reason)
 {
-    if (m_keyboardFocusSurface == surface)
+    auto *nativeSurface = surface ? surface->surface() : nullptr;
+    // A splash keeps its wrapper when a real client takes over, but the seat's
+    // native keyboard focus must still be updated to the new surface.
+    if (m_keyboardFocusSurface == surface
+        && m_seat->keyboardFocusSurface() == nativeSurface)
         return;
     Q_ASSERT(m_seat && m_seat->handle());
 
@@ -161,7 +165,7 @@ void SeatSurfaceManager::setKeyboardFocusSurface(SurfaceWrapper *surface, Qt::Fo
 
     // Assign new keyboard focus surface and update interaction metadata
     m_keyboardFocusSurface = surface;
-    m_seat->setKeyboardFocusSurface(surface ? surface->surface() : nullptr);
+    m_seat->setKeyboardFocusSurface(nativeSurface);
 
     if (surface) {
         surface->setFocus(true, reason);

@@ -14,6 +14,15 @@ struct app_id_resolver_desktop_state {
     int wrapper_converted_to_xdg;
     int wrapper_app_id_matches;
     int workspace_surface_count;
+    int splash_focus_capable;
+    int focus_disabled_count;
+    int focus_enabled_count;
+    int native_focus_matches;
+    int mapped_handoff_notified;
+    int mapped_handoff_qt_focus;
+    int mapped_probe_removed;
+    int transition_qt_focus;
+    int splash_minimize_roundtrip;
 };
 
 int protocol_test_run(const char *socket_name);
