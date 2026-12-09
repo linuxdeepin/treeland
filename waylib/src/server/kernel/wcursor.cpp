@@ -688,7 +688,6 @@ void WCursor::detachInputDevice(WInputDevice *device)
     qCDebug(lcWlCursor) << "Detaching input device" << device->qtDevice()->name() 
                          << "from cursor";
     wlr_cursor_detach_input_device(d->handle(), device->handle());
-    wlr_cursor_map_input_to_output(d->handle(), device->handle(), nullptr);
 
     if (d->eventWindow && device->seat()) {
         Q_ASSERT(d->seat);
