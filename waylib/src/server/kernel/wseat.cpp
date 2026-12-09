@@ -71,6 +71,10 @@ public:
     {
         pendingEvents.reserve(2);
 
+        fingerScrollEndTimer.setSingleShot(true);
+        fingerScrollEndTimer.setInterval(100);
+        fingerScrollEndTimer.callOnTimeout([this] { endFingerScroll(); });
+
         m_repeatTimer.callOnTimeout([&](){
             if (!focusWindow || !m_repeatKey) {
                 return;
@@ -452,6 +456,40 @@ public:
     };
     QList<EventState> pendingEvents;
 
+    // dde-wlroots' libinput backend ignores LIBINPUT_EVENT_POINTER_SCROLL_FINGER_STOP,
+    // so no zero-delta axis event marks the end of a two-finger scroll. One touchpad
+    // scrolls at a time, so a single active device plus an idle timeout is enough.
+    QPointer<WInputDevice> fingerScrollDevice;
+    uint32_t fingerScrollTimestamp = 0;
+    QTimer fingerScrollEndTimer;
+
+    // End the active finger scroll with a synthetic ScrollEnd so QML receives a
+    // complete gesture (Begin/Update.../End) even though the backend sends no stop event.
+    void endFingerScroll()
+    {
+        fingerScrollEndTimer.stop();
+        auto *device = fingerScrollDevice.data();
+        fingerScrollDevice = nullptr;
+        if (!device || !cursor)
+            return;
+        QWindow *w = cursor->eventWindow();
+        // Without an event window the axis events went to the wayland client
+        // through doNotifyAxis(), and there is nothing to end here.
+        if (!w)
+            return;
+        auto *qwDevice = static_cast<QPointingDevice *>(device->qtDevice());
+        if (!qwDevice)
+            return;
+        const QPointF &global = cursor->position();
+        const QPointF local = global - QPointF(w->position());
+        WSeatWheelEvent e(WL_POINTER_AXIS_SOURCE_FINGER, 0, Qt::Vertical,
+                          WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL, local, global,
+                          QPoint(), QPoint(), Qt::NoButton, keyModifiers, Qt::ScrollEnd,
+                          false, Qt::MouseEventNotSynthesized, qwDevice);
+        e.setTimestamp(fingerScrollTimestamp);
+        QCoreApplication::sendEvent(w, &e);
+    }
+
     inline EventState *addEventState(QInputEvent *event) {
         Q_ASSERT(indexOfEventState(event) < 0);
         pendingEvents.append({.event = event, .timestamp = event->timestamp(), .isAccepted = true});
@@ -766,6 +804,14 @@ void WSeatPrivate::attachInputDevice(WInputDevice *device)
 
 void WSeatPrivate::detachInputDevice(WInputDevice *device)
 {
+    if (fingerScrollDevice == device) {
+        if (cursor)
+            endFingerScroll();
+        else {
+            fingerScrollEndTimer.stop();
+            fingerScrollDevice = nullptr;
+        }
+    }
     // detachInputDevice is idempotent, so no type check is needed here.
     if (cursor)
         cursor->detachInputDevice(device);
@@ -1442,10 +1488,22 @@ void WSeat::notifyAxis(WCursor *cursor, WInputDevice *device, wl_pointer_axis_so
         angleDelta = orientation == Qt::Horizontal ? QPoint(fallback, 0)
                                                    : QPoint(0, fallback);
     }
+    // Build Begin/Update phases for finger scrolls; the end is driven by the idle
+    // timeout in endFingerScroll() because the backend reports no scroll stop.
+    Qt::ScrollPhase phase = Qt::NoScrollPhase;
+    if (source == WL_POINTER_AXIS_SOURCE_FINGER) {
+        phase = d->fingerScrollDevice == device ? Qt::ScrollUpdate : Qt::ScrollBegin;
+        if (phase == Qt::ScrollBegin && d->fingerScrollDevice)
+            d->endFingerScroll();
+        d->fingerScrollDevice = device;
+        d->fingerScrollTimestamp = timestamp;
+        d->fingerScrollEndTimer.start();
+    }
+
     WSeatWheelEvent e(static_cast<wl_pointer_axis_source>(source), delta, orientation,
                       static_cast<wl_pointer_axis_relative_direction>(rd),
                       local, global, QPoint(), angleDelta, Qt::NoButton, d->keyModifiers,
-                      Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized, qwDevice);
+                      phase, false, Qt::MouseEventNotSynthesized, qwDevice);
     e.setTimestamp(timestamp);
 
     if (w) {
