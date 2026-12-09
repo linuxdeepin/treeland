@@ -9,6 +9,7 @@
 #include "test-accounts-service.h"
 #include "server-bridge-api.h"
 #include "test-dconfig-service.h"
+#include "test-logind-service.h"
 #include "core/waylandserver.h"
 #include "session/session.h"
 
@@ -222,7 +223,8 @@ int main(int argc, char *argv[])
         return 1;
     }
     TestAccountsService accountsService;
-    if (!accountsService.registerObjects()) {
+    TestLogindService logindService;
+    if (!accountsService.registerObjects() || !logindService.registerObjects()) {
         dconfigService.stop();
         return 1;
     }

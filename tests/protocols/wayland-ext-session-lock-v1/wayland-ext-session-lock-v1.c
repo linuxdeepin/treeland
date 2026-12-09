@@ -369,8 +369,16 @@ static void cleanup(void) {
 	 * an already destroyed object and raise a protocol error. */
 	if (lock_surface_v1)
 		ext_session_lock_surface_v1_destroy(lock_surface_v1);
-	if (lock)
-		ext_session_lock_v1_unlock_and_destroy(lock);
+	if (lock) {
+		/* The lock object must be destroyed with the request that matches its
+		 * state: unlock_and_destroy is only valid once `locked` arrived, while
+		 * destroy is required when it has not (e.g. after `finished` or on the
+		 * failure paths that exit before stage 3 completes). */
+		if (observed.locked)
+			ext_session_lock_v1_unlock_and_destroy(lock);
+		else
+			ext_session_lock_v1_destroy(lock);
+	}
 	if (lock_surface)
 		wl_surface_destroy(lock_surface);
 	if (lock_buffer)

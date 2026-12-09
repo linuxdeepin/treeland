@@ -39,6 +39,8 @@ add_library(treeland_protocol_test_framework STATIC
     "${TREELAND_PROTOCOL_TEST_FRAMEWORK_DIR}/client-connection.c"
     "${TREELAND_PROTOCOL_TEST_FRAMEWORK_DIR}/test-dconfig-service.cpp"
     "${TREELAND_PROTOCOL_TEST_FRAMEWORK_DIR}/test-dconfig-service.h"
+    "${TREELAND_PROTOCOL_TEST_FRAMEWORK_DIR}/test-logind-service.cpp"
+    "${TREELAND_PROTOCOL_TEST_FRAMEWORK_DIR}/test-logind-service.h"
     "${TREELAND_PROTOCOL_TEST_FRAMEWORK_DIR}/server-bridge.cpp"
     "${TREELAND_PROTOCOL_TEST_FRAMEWORK_DIR}/server-bridge-api.h"
     "${TREELAND_PROTOCOL_TEST_FRAMEWORK_DIR}/xdg-toplevel-client.c"
