@@ -1,3 +1,20 @@
+treeland (0.12.3) unstable; urgency=medium
+
+  * fix(xwayland): refine X11 popup placement
+  * refactor(output): resolve output topology before creation
+  * fix(surface): switch show-desktop hit-testing from the first frame
+  * fix(xwayland): keep maximize/restore state and geometry in sync
+  * fix(surface): only commit edge-tile preview on explicit move/resize
+    end
+  * feat(task-switcher): show app icon and sharpen preview title
+  * fix(workspace): assign a window to the output it covers most
+  * fix(lockscreen): pin login actions to the password box
+  * fix(output): prevent exclusive zones from covering titlebars or
+    yanking half-off-screen windows
+  * fix(seat): notify a pointer frame when the cursor is warped
+
+ -- rewine <luhongxu@deepin.org>  Wed, 09 Dec 2026 13:53:13 +0800
+
 treeland (0.12.2) unstable; urgency=medium
 
   * fix(waylib): activate the text input when the input method comes
