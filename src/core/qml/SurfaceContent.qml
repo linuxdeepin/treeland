@@ -10,6 +10,7 @@ Item {
     id: root
 
     required property SurfaceItem surface
+    readonly property Item eventItem: surface?.eventItem ?? null
     // surface?.parent maybe is a `SubsurfaceContainer`
     readonly property SurfaceWrapper wrapper: surface?.parent as SurfaceWrapper
     readonly property QtObject effectConfig: {
@@ -39,14 +40,14 @@ Item {
         sourceComponent: FrameInputMask {
             geometry: root.wrapper.frameGeometry
             frameItem: root.wrapper.frameItem
-            target: root.surface?.eventItem ?? null
+            target: root.eventItem
         }
     }
     Binding {
-        target: root.surface?.eventItem ?? null
+        target: root.eventItem
         property: "containmentMask"
         value: clientMask.item
-        when: clientMask.active && target !== null
+        when: clientMask.active && root.eventItem !== null
     }
 
     anchors.fill: parent
