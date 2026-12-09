@@ -338,16 +338,105 @@ Item {
         orientation: ListView.Horizontal
         height: workspaceDelegateHeight
         model: visualModel
-        WheelHandler {
-            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            onWheel: function (event) {
-                const directionDelta = event.inverted ? -event.angleDelta.y: event.angleDelta.y
-                if (directionDelta < 0) {
-                    root.multitaskview.desktop.workspace.switchToNext()
-                } else {
-                    root.multitaskview.desktop.workspace.switchToPrev()
+        HoverHandler {
+            id: workspaceHoverHandler
+            enabled: workspaceWheelHandler.enabled
+            blocking: false
+            onHoveredChanged: {
+                if (!hovered && workspaceWheelHandler.swiping) {
+                    workspaceWheelHandler.swipeCanceled = true
+                    workspaceWheelHandler.finishSwipe(false)
                 }
             }
+        }
+        WheelHandler {
+            id: workspaceWheelHandler
+
+            readonly property QtObject workspace: root.multitaskview.desktop.workspace
+            // WSeat turns continuous scroll distance into angle units with a factor of 12;
+            // the four-finger swipe recognizer commits after 200 units of travel.
+            readonly property real scrollTravelPerCommit: 12 * 200
+            enabled: root.visible && root.multitaskview.status === Multitaskview.Active
+            property bool swiping: false
+            property bool swipeCanceled: false
+            property int fromIndex: -1
+            property real offset: 0
+
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            target: null
+
+            function finishSwipe(commit: bool) {
+                if (!swiping)
+                    return
+                swiping = false
+                const ws = workspace
+                if (!ws || ws.count <= 0)
+                    return
+                const count = ws.count
+                let destination = Math.max(0, Math.min(ws.currentIndex, count - 1))
+                // Match the four-finger workspace swipe's commit threshold.
+                if (commit && ws.currentIndex === fromIndex) {
+                    if (offset > 0.3)
+                        destination = Math.min(fromIndex + 1, count - 1)
+                    else if (offset <= -0.3)
+                        destination = Math.max(fromIndex - 1, 0)
+                }
+                const controller = ws.animationController
+                controller.slideRunning(destination)
+                controller.startSlideAnimation()
+                ws.switchTo(destination, false)
+                offset = 0
+            }
+
+            function handleWheel(event) {
+                if (event.phase === Qt.NoScrollPhase) {
+                    // Preserve the existing discrete mouse-wheel behavior.
+                    finishSwipe(false)
+                    const delta = event.inverted ? -event.angleDelta.y : event.angleDelta.y
+                    if (delta < 0)
+                        workspace.switchToNext()
+                    else
+                        workspace.switchToPrev()
+                    return
+                }
+
+                if (event.phase === Qt.ScrollBegin) {
+                    swipeCanceled = false
+                    finishSwipe(false)
+                }
+                if (event.phase === Qt.ScrollEnd) {
+                    finishSwipe(!swipeCanceled)
+                    swipeCanceled = false
+                    return
+                }
+                // Ignore the remainder of a gesture canceled by leaving the list.
+                if (swipeCanceled)
+                    return
+                const delta = event.inverted ? -event.angleDelta.y : event.angleDelta.y
+                if (delta === 0 || workspace.count <= 0)
+                    return
+                const controller = workspace.animationController
+                if (!swiping) {
+                    fromIndex = workspace.currentIndex
+                    offset = 0
+                    controller.slideNormal(fromIndex)
+                    swiping = true
+                    controller.setRunning(true)
+                }
+                // WSeat converts continuous scroll distance to angle units with a factor
+                // of 12. Use the same 200-unit travel as the four-finger swipe recognizer.
+                offset = Math.max(-1, Math.min(1, offset - delta / scrollTravelPerCommit))
+                const bounce = (fromIndex === 0 && offset < 0)
+                            || (fromIndex === workspace.count - 1 && offset > 0)
+                controller.startGestureSlide(offset, bounce)
+            }
+
+            onWheel: event => handleWheel(event)
+            onEnabledChanged: {
+                if (!enabled)
+                    finishSwipe(false)
+            }
+            Component.onDestruction: finishSwipe(false)
         }
     }
 
