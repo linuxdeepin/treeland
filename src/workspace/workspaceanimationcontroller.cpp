@@ -154,6 +154,8 @@ void WorkspaceAnimationController::slideRunning(uint toWorkspaceIndex)
 
 void WorkspaceAnimationController::slideNormal(uint fromWorkspaceIndex)
 {
+    // A new slide must not replay a bounce queued by the previous transition.
+    m_needBounce = false;
     m_slideAnimation->stop();
     m_bounceAnimation->stop();
     m_initialIndex = fromWorkspaceIndex;

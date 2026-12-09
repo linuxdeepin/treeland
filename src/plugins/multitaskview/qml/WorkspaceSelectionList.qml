@@ -338,15 +338,91 @@ Item {
         orientation: ListView.Horizontal
         height: workspaceDelegateHeight
         model: visualModel
+        HoverHandler {
+            id: workspaceHoverHandler
+            enabled: workspaceWheelHandler.enabled
+            blocking: false
+            onHoveredChanged: {
+                if (!hovered && workspaceWheelHandler.swipeStarted)
+                    workspaceWheelHandler.endScroll()
+            }
+        }
         WheelHandler {
+            id: workspaceWheelHandler
+
+            readonly property QtObject workspace: root.multitaskview.desktop.workspace
+            enabled: root.visible && root.multitaskview.status === Multitaskview.Active
+            property bool swipeStarted: false
+            property QtObject scrollDevice: null
+            property real offset: 0
+
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            onWheel: function (event) {
-                const directionDelta = event.inverted ? -event.angleDelta.y: event.angleDelta.y
-                if (directionDelta < 0) {
-                    root.multitaskview.desktop.workspace.switchToNext()
-                } else {
-                    root.multitaskview.desktop.workspace.switchToPrev()
+            target: null
+
+            function beginScroll(event) {
+                endScroll()
+                scrollDevice = event.device
+                swipeStarted = true
+            }
+
+            onScrollDeviceChanged: {
+                // QWlrootsIntegration deletes the Qt input device on detach.
+                // Its QObject guard becomes null without a normal ScrollEnd.
+                if (!scrollDevice && swipeStarted)
+                    endScroll()
+            }
+
+            function endScroll() {
+                // An idle handler must not finish a swipe started by another input.
+                if (!swipeStarted)
+                    return
+                swipeStarted = false
+                offset = 0
+                if (workspace)
+                    workspace.finishSwipe()
+            }
+
+            function handleWheel(event) {
+                if (event.phase === Qt.NoScrollPhase) {
+                    // Preserve the existing discrete mouse-wheel behavior.
+                    endScroll()
+                    const delta = event.inverted ? -event.angleDelta.y : event.angleDelta.y
+                    if (delta < 0)
+                        workspace.switchToNext()
+                    else
+                        workspace.switchToPrev()
+                    return
                 }
+
+                if (event.phase === Qt.ScrollBegin)
+                    beginScroll(event)
+                if (event.phase === Qt.ScrollEnd) {
+                    if (event.device !== scrollDevice)
+                        return
+                    endScroll()
+                    scrollDevice = null
+                    return
+                }
+                // Never take over a scroll started outside the list, or an ended one.
+                if (!swipeStarted || event.device !== scrollDevice)
+                    return
+                const delta = event.inverted ? -event.angleDelta.y : event.angleDelta.y
+                if (delta === 0 || workspace.count <= 0)
+                    return
+                // WSeat converts continuous scroll distance to angle units with a factor
+                // of 12. Use the same 200-unit travel as the four-finger swipe recognizer.
+                offset = Math.max(-1, Math.min(1, offset - delta / (12 * 200)))
+                workspace.updateSwipe(offset)
+            }
+
+            onWheel: event => handleWheel(event)
+            onEnabledChanged: {
+                if (!enabled)
+                    endScroll()
+            }
+            Component.onDestruction: {
+                if (workspace)
+                    endScroll()
             }
         }
     }

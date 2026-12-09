@@ -45,6 +45,9 @@ TreelandUserConfig *Workspace::config() const
 void Workspace::resetView()
 {
     stopPreviewing();
+    m_swipeActive = false;
+    m_swipeFrom = 0;
+    m_swipeOffset = 0;
     m_animationController->cancel();
     m_switcherEnabled = true;
     if (m_switcher) {
@@ -305,6 +308,56 @@ void Workspace::switchTo(int index, bool animated)
         Q_ASSERT(switcherParent && !switcherParent->childItems().isEmpty());
         m_switcher->stackAfter(switcherParent->childItems().last());
     }
+}
+
+void Workspace::updateSwipe(qreal offset)
+{
+    if (count() <= 0)
+        return;
+
+    offset = qBound(qreal(-1), offset, qreal(1));
+    if (m_swipeActive && qFuzzyCompare(offset, m_swipeOffset))
+        return;
+    if (!m_swipeActive) {
+        if (qFuzzyIsNull(offset))
+            return;
+        m_swipeActive = true;
+        m_swipeFrom = currentIndex();
+        m_animationController->slideNormal(m_swipeFrom);
+        createSwitcher();
+        m_animationController->setRunning(true);
+    }
+    m_swipeOffset = offset;
+    const bool bounce = (offset > 0 && m_swipeFrom >= count() - 1)
+                     || (offset < 0 && m_swipeFrom <= 0);
+    m_animationController->startGestureSlide(offset, bounce);
+}
+
+void Workspace::finishSwipe()
+{
+    if (!m_swipeActive)
+        return;
+
+    m_swipeActive = false;
+    const qreal offset = m_swipeOffset;
+    m_swipeOffset = 0;
+    const int workspaceCount = count();
+    if (workspaceCount <= 0) {
+        m_animationController->cancel();
+        return;
+    }
+    int target = currentIndex();
+    // Preserve an external selection change made while the swipe was active.
+    if (target == m_swipeFrom) {
+        if (offset > 0.3)
+            ++target;
+        else if (offset <= -0.3)
+            --target;
+    }
+    target = qBound(0, target, workspaceCount - 1);
+    m_animationController->slideRunning(target);
+    m_animationController->startSlideAnimation();
+    switchTo(target, false);
 }
 
 WorkspaceModel *Workspace::current() const

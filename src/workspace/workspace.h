@@ -76,6 +76,8 @@ public:
     Q_INVOKABLE void switchToNext();
     Q_INVOKABLE void switchToPrev();
     Q_INVOKABLE void switchTo(int index, bool animated = true);
+    Q_INVOKABLE void updateSwipe(qreal offset);
+    Q_INVOKABLE void finishSwipe();
 
     WorkspaceModel *current() const;
     void setCurrent(WorkspaceModel *container);
@@ -122,5 +124,8 @@ private:
     SurfaceFilterProxyModel *m_currentFilter;
     WorkspaceAnimationController *m_animationController;
     bool m_switcherEnabled = true;
+    bool m_swipeActive = false;
+    int m_swipeFrom = 0;
+    qreal m_swipeOffset = 0;
     QPointer<SurfaceWrapper> m_previewingItem;
 };

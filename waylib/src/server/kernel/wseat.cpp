@@ -19,6 +19,7 @@
 #include <QGuiApplication>
 #include <QDebug>
 #include <QTimer>
+#include <QHash>
 
 #include <qpa/qwindowsysteminterface.h>
 #include <private/qxkbcommon_p.h>
@@ -442,6 +443,7 @@ public:
         bool isAccepted;
     };
     QList<EventState> pendingEvents;
+    QHash<WInputDevice *, Qt::Orientations> fingerScrollAxes;
 
     inline EventState *addEventState(QInputEvent *event) {
         Q_ASSERT(indexOfEventState(event) < 0);
@@ -757,6 +759,7 @@ void WSeatPrivate::attachInputDevice(WInputDevice *device)
 
 void WSeatPrivate::detachInputDevice(WInputDevice *device)
 {
+    fingerScrollAxes.remove(device);
     // detachInputDevice is idempotent, so no type check is needed here.
     if (cursor)
         cursor->detachInputDevice(device);
@@ -1433,10 +1436,28 @@ void WSeat::notifyAxis(WCursor *cursor, WInputDevice *device, wl_pointer_axis_so
         angleDelta = orientation == Qt::Horizontal ? QPoint(fallback, 0)
                                                    : QPoint(0, fallback);
     }
+    // libinput reports a zero delta for each stopped finger-scroll axis.
+    // Keep the axes separate: diagonal scrolling can stop one before the other.
+    Qt::ScrollPhase phase = Qt::NoScrollPhase;
+    if (source == WL_POINTER_AXIS_SOURCE_FINGER) {
+        auto axes = d->fingerScrollAxes.value(device);
+        if (delta != 0) {
+            phase = axes ? Qt::ScrollUpdate : Qt::ScrollBegin;
+            axes.setFlag(orientation);
+        } else {
+            axes.setFlag(orientation, false);
+            phase = axes ? Qt::ScrollUpdate : Qt::ScrollEnd;
+        }
+        if (axes)
+            d->fingerScrollAxes.insert(device, axes);
+        else
+            d->fingerScrollAxes.remove(device);
+    }
+
     WSeatWheelEvent e(static_cast<wl_pointer_axis_source>(source), delta, orientation,
                       static_cast<wl_pointer_axis_relative_direction>(rd),
                       local, global, QPoint(), angleDelta, Qt::NoButton, d->keyModifiers,
-                      Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized, qwDevice);
+                      phase, false, Qt::MouseEventNotSynthesized, qwDevice);
     e.setTimestamp(timestamp);
 
     if (w) {
