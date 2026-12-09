@@ -10,6 +10,11 @@ FocusScope {
 
     signal switchUser()
 
+    Keys.onEscapePressed: function(event) {
+        GreeterProxy.showShutdownView = false
+        event.accepted = true
+    }
+
     // The menu focuses the button the caller asked for; with no preference and
     // when opened from the dock it is the lock button, the entry point when it
     // is shown at all. Focus does not come back on its own when an ancestor

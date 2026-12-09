@@ -112,11 +112,18 @@ RowLayout {
             x: 0
             y: 0
 
+            Keys.onEscapePressed: function(event) {
+                powerItem.expand = false
+                bottomGroup.inputFocusRequested()
+                event.accepted = true
+            }
+
             // Click outside the PowerList to close
             MouseArea {
                 anchors.fill: parent
                 onClicked: {
                     powerItem.expand = false
+                    bottomGroup.inputFocusRequested()
                 }
             }
 
