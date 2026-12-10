@@ -117,7 +117,10 @@ FocusScope {
         anchors {
             verticalCenter : parent.verticalCenter
             right: leftComp.right
-            rightMargin: leftComp.width / 9
+            // The column's ninth leaves the time off the left edge when the
+            // output is scaled (200% gives half the logical width, the widget
+            // keeps its size), so stop at the left inset of the column.
+            rightMargin: Math.min(leftComp.width / 9, leftComp.width - quickAction.width)
         }
     }
 
