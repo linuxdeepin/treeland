@@ -472,10 +472,9 @@ Output *OutputManager::createAndRegisterMirrorOutput(WAYLIB_SERVER_NAMESPACE::WO
     Output *mirror = createCopyOutput(output, source);
     removeFromRootContainer(output);
     m_outputs.append(mirror);
-    m_rootContainer->addOutput(mirror);
-    if (!ensureInRootContainer(mirror)) {
-        qCWarning(lcTlOutput) << "Failed to register mirror output" << output->name();
-    }
+    // Mirror outputs display a copy of their source output and must not enter
+    // m_outputLayout, otherwise cursor and window bounds include a ghost region.
+    m_rootContainer->addOutput(mirror, false);
     mirror->enable();
     publishOutput(mirror);
     return mirror;
@@ -1078,28 +1077,22 @@ void OutputManager::removeFromRootContainer(Output *output)
         return;
     }
 
-    if (!inRoot || !inLayout) {
-        if (!inRoot || output->output()->isEnabled()) {
-            qCWarning(lcTlCore) << "Output root/layout registration is inconsistent before removal"
-                                << output->output()->name()
-                                << "in root:" << inRoot
-                                << "in layout:" << inLayout;
-        }
-        if (inRoot && !inLayout) {
-            m_rootContainer->outputModel()->removeObject(output);
-            // Same ordering rule as RootSurfaceContainer::removeOutput(): the
-            // primary must move away before the per-output containers go away,
-            // otherwise layer surfaces without an output look up the container
-            // of the output being removed.
-            m_rootContainer->movePrimaryOutputAwayFrom(output);
-            m_rootContainer->SurfaceContainer::removeOutput(output);
-        } else if (!inRoot && inLayout) {
-            layout->remove(output->output());
-        }
-        return;
+    const bool layoutExpected = output->isSource()
+        && (output->output()->isEnabled()
+            || m_powerOffOutputs.contains(output->output()->handle()));
+    if (!inRoot || inLayout != layoutExpected) {
+        qCWarning(lcTlCore) << "Output root/layout registration is inconsistent before removal"
+                            << output->output()->name()
+                            << "in root:" << inRoot
+                            << "in layout:" << inLayout
+                            << "expected in layout:" << layoutExpected;
     }
 
-    m_rootContainer->removeOutput(output);
+    if (inRoot) {
+        m_rootContainer->removeOutput(output);
+    } else if (inLayout) {
+        layout->remove(output->output());
+    }
 }
 
 void OutputManager::removeFromRootContainer(WAYLIB_SERVER_NAMESPACE::WOutput *output)
@@ -1452,6 +1445,8 @@ Output *OutputManager::outputAtCursor() const
 {
     const QPoint cursorPosition = QCursor::pos();
     for (auto *output : std::as_const(m_outputs)) {
+        if (!output || !output->isSource() || !output->outputItem())
+            continue;
         const QRectF geometry(output->outputItem()->position(), output->outputItem()->size());
         if (geometry.contains(cursorPosition)) {
             return output;
@@ -1476,7 +1471,9 @@ void OutputManager::enableAllOutputs()
         }
 
         if (auto *layout = m_rootContainer->outputLayout();
-            layout && !layout->outputs().contains(output->output())) {
+            output->isSource()
+            && layout
+            && !layout->outputs().contains(output->output())) {
             layout->autoAdd(output->output());
         }
     }
@@ -1689,26 +1686,9 @@ void OutputManager::applyOutputGroups()
         }
     }
 
-    // Group sources are always available (the protocol filtered them), make
-    // sure they are enabled and present in the layout.
-    for (const auto &uuid : std::as_const(desiredSources)) {
-        Output *source = findOutputByUuid(uuid);
-        if (!source || !source->output()) {
-            continue;
-        }
-        if (!source->output()->isEnabled()) {
-            source->enable();
-        }
-        if (auto *layout = m_rootContainer->outputLayout();
-            source->output()->isEnabled()
-            && layout
-            && !layout->outputs().contains(source->output())) {
-            layout->autoAdd(source->output());
-        }
-    }
-
     // First turn every output that should not be a mirror into a normal output,
-    // so that a mirror can never keep a proxy that is about to be recreated.
+    // so that a mirror can never keep a proxy that is about to be recreated
+    // and any promoted source becomes isSource() before entering m_outputLayout.
     for (int i = 0; i < m_outputs.size(); ++i) {
         Output *output = m_outputs.at(i);
         if (!output || !output->output()) {
@@ -1725,6 +1705,25 @@ void OutputManager::applyOutputGroups()
             }
 
             convertMirrorToNormal(i);
+        }
+    }
+
+    // Group sources are always available (the protocol filtered them), make
+    // sure they are enabled and present in the layout.
+    for (const auto &uuid : std::as_const(desiredSources)) {
+        Output *source = findOutputByUuid(uuid);
+        if (!source || !source->output()) {
+            continue;
+        }
+        if (!source->output()->isEnabled()) {
+            source->enable();
+        }
+        if (auto *layout = m_rootContainer->outputLayout();
+            source->isSource()
+            && source->output()->isEnabled()
+            && layout
+            && !layout->outputs().contains(source->output())) {
+            layout->autoAdd(source->output());
         }
     }
 
@@ -1754,10 +1753,9 @@ void OutputManager::applyOutputGroups()
         // the layout while the QML item was created.
         removeFromRootContainer(woutput);
         m_outputs.insert(i, replacement);
-        m_rootContainer->addOutput(replacement);
-        if (!ensureInRootContainer(replacement)) {
-            qCWarning(lcTlOutput) << "Failed to register mirror output" << output->uuid();
-        }
+        // Mirror outputs stay out of m_outputLayout so the cursor and windows
+        // cannot move into the mirrored screen's former extension region.
+        m_rootContainer->addOutput(replacement, false);
         replacement->enable();
         // The wrapper left every container but still owns the windows of this
         // screen. Hand them to the source the mirror shows before deleteLater()
@@ -1832,13 +1830,14 @@ void OutputManager::restoreExtensionModeFromConfig()
 
         outputObject->enable();
         if (auto *layout = m_rootContainer->outputLayout();
-            outputObject->output()->isEnabled()
+            outputObject->isSource()
+            && outputObject->output()->isEnabled()
             && layout
             && !layout->outputs().contains(outputObject->output())) {
             layout->autoAdd(outputObject->output());
         }
 
-        if (configurationReady(outputObject->config())) {
+        if (outputObject->isSource() && configurationReady(outputObject->config())) {
             restoreExtensionOutput(outputObject);
         }
     }
@@ -1857,6 +1856,7 @@ void OutputManager::restoreExtensionModeFromConfig()
 void OutputManager::restoreExtensionOutput(Output *outputObject)
 {
     if (!outputObject || !outputObject->output()
+        || !outputObject->isSource()
         || !m_outputs.contains(outputObject)) {
         return;
     }
@@ -1881,7 +1881,8 @@ void OutputManager::restoreExtensionOutput(Output *outputObject)
         return;
     }
 
-    if (auto *layout = m_rootContainer->outputLayout()) {
+    if (auto *layout = m_rootContainer->outputLayout();
+        layout && layout->outputs().contains(output)) {
         const QPoint position = saved
             ? QPoint(static_cast<int>(config->x()), static_cast<int>(config->y()))
             : (m_session ? m_session->outputManager()->defaultPosition(outputObject).toPoint() : QPoint());

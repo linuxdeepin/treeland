@@ -333,7 +333,8 @@ private Q_SLOTS:
                                            window->renderer());
                 }
             }
-            if (!output->isEnabled() || !server->getOutput(output))
+            Output *outputObj = server->getOutput(output);
+            if (!output->isEnabled() || !outputObj || !outputObj->isSource())
                 return;
             auto *layout = server->rootSurfaceContainer()->outputLayout();
             if (output->renderer() && layout && !layout->outputs().contains(output))
@@ -954,6 +955,66 @@ private Q_SLOTS:
         QCOMPARE(wDragging->ownsOutput(), primary);
 
         root->cancelMoveResize(wDragging);
+    }
+
+    void copyModeClampsWindowInsideSourceOutput()
+    {
+        auto *server = WaylandServer::instance();
+        auto *root = server->rootSurfaceContainer();
+        auto *outputManager = server->outputHardware();
+        QVERIFY(server && root && outputManager);
+
+        Output *primary = root->primaryOutput();
+        Output *secondary = addSecondaryOutput("TestMonitor", "SN-COPY-1", 1280, 720);
+        QVERIFY(primary && secondary && primary->output() && secondary->output());
+        const QRectF primaryGeo = primary->geometry();
+        const QRectF secGeo = secondary->geometry();
+        QVERIFY(!primaryGeo.isEmpty() && !secGeo.isEmpty());
+        QVERIFY(!primaryGeo.intersects(secGeo));
+        QVERIFY(root->outputLayout()->outputs().contains(primary->output()));
+        QVERIFY(root->outputLayout()->outputs().contains(secondary->output()));
+
+        const auto session = server->sessionManager()->globalSession();
+        QVERIFY(session && session->socket() && session->socket()->isValid());
+        HeadlessClientDriver client(session->socket()->fullServerName().toUtf8());
+        QVERIFY(client.start());
+
+        SurfaceWrapper *w = createMappedWindow(client, 260, 180);
+        QVERIFY(w);
+        w->setPositionAutomatic(false);
+        w->setOwnsOutput(primary);
+        w->setPosition(primaryGeo.topLeft() + QPointF(80, 80));
+        QTRY_COMPARE_WITH_TIMEOUT(w->geometry().topLeft(),
+                                  primaryGeo.topLeft() + QPointF(80, 80),
+                                  5s);
+
+        outputManager->applyMode(OutputManager::Mode::Copy);
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Copy, 5s);
+
+        Output *mirror = nullptr;
+        for (Output *out : std::as_const(root->outputs())) {
+            if (out && !out->isSource()) {
+                mirror = out;
+                break;
+            }
+        }
+        QVERIFY(mirror && mirror->output());
+        QVERIFY(root->outputLayout()->outputs().contains(primary->output()));
+        QVERIFY(!root->outputLayout()->outputs().contains(mirror->output()));
+
+        // Moving the window into the mirror's former extension coordinates must clamp
+        // back onto the active source output rather than staying off-screen.
+        const QPointF offscreenPos = secGeo.topLeft() + QPointF(100, 100);
+        QVERIFY(!primaryGeo.contains(offscreenPos));
+        w->setPosition(offscreenPos);
+        QVERIFY(!primaryGeo.intersects(w->geometry()));
+        root->ensureSurfaceNormalPositionValid(w);
+        QVERIFY(primaryGeo.intersects(w->geometry()));
+        QVERIFY(w->geometry().left() < primaryGeo.right());
+
+        outputManager->applyMode(OutputManager::Mode::Extension);
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+        QTRY_VERIFY_WITH_TIMEOUT(root->outputLayout()->outputs().size() == 2, 5s);
     }
 
 private:
