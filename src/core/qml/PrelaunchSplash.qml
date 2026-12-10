@@ -5,6 +5,7 @@ import QtQuick
 import QtQuick.Controls
 import Waylib.Server 1.0
 import Treeland
+import org.deepin.dtk 1.0 as D
 
 // Pre-launch splash QML item that can be shown before an application's main window appears.
 Item {
@@ -53,7 +54,8 @@ Item {
                     Text {
                         anchors.centerIn: parent
                         text: "App"
-                        font.pixelSize: 24
+                        font.family: D.DTK.fontManager.t3.family
+                        font.pixelSize: D.DTK.fontManager.t3.pixelSize
                         color: "white"
                         font.bold: true
                     }
@@ -64,7 +66,7 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: qsTr("Loading application...")
                 color: splash.isLightBackground ? Qt.rgba(0, 0, 0, 0.5) : Qt.rgba(1, 1, 1, 0.5)
-                font.pixelSize: 16 // TODO：use D.DTK.fontManager.t5
+                font: D.DTK.fontManager.t5
             }
         }
     }

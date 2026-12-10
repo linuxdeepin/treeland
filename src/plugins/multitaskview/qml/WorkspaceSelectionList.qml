@@ -109,7 +109,7 @@ Item {
                 anchors.fill: parent
                 horizontalAlignment: Qt.AlignHCenter
                 verticalAlignment: Qt.AlignVCenter
-                font.pixelSize: 30
+                font: D.DTK.fontManager.t2
                 visible: -vdrg.activeTranslation.y > (height / 2)
             }
 

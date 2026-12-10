@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import Treeland
 import LockScreen
+import org.deepin.dtk 1.0 as D
 
 Control {
     id: timedataWidget
@@ -25,8 +26,9 @@ Control {
     Text {
         id: timeText
         text: currentDate.toLocaleTimeString(currentLocale, "HH:mm")
+        font.family: D.DTK.fontManager.t1.family
         font.weight: Font.Light
-        font.pixelSize: 80
+        font.pixelSize: 2 * D.DTK.fontManager.t1.pixelSize
         color: palette.windowText
 
         anchors {
@@ -39,8 +41,7 @@ Control {
     Text {
         id: dateText
         text: currentDate.toLocaleDateString(currentLocale)
-        font.weight: Font.Normal
-        font.pixelSize: 20
+        font: D.DTK.fontManager.t4
         color: palette.windowText
 
         anchors {
