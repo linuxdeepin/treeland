@@ -412,8 +412,7 @@ Item {
                         contentItem: Text {
                             text: wrapper.shellSurface.title
                             elide: Qt.ElideRight
-                            font.family: root.multitaskview.desktop.config.font
-                            font.pointSize: root.multitaskview.desktop.config.fontSize / 10
+                            font: D.DTK.fontManager.t6
                         }
                         background: Item {
                             Rectangle {
@@ -485,7 +484,7 @@ Item {
                 opacity: multitaskview.taskviewVal
                 contentItem: Text {
                     text: qsTr("No windows")
-                    font.pixelSize: 20
+                    font: D.DTK.fontManager.t4
                     elide: Qt.ElideRight
                     anchors.fill: parent
                     horizontalAlignment: Qt.AlignHCenter

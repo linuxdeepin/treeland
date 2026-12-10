@@ -109,8 +109,8 @@ Control {
             text: surface.shellSurface.title
             elide: Text.ElideRight
             color: root.D.ColorSelector.textColor
-            font.family: root.surface.desktop?.config.font ?? Qt.application.font.family
-            font.pointSize: (root.surface.desktop?.config.fontSize ?? 100) / 10
+            font.family: D.DTK.fontManager.t6.family
+            font.pixelSize: D.DTK.fontManager.t6.pixelSize
             font.weight: Font.Medium
         }
 

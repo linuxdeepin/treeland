@@ -91,8 +91,7 @@ Item {
                             return title && title.length > 0 ? title : wrapper.appId
                         }
                         elide: Qt.ElideRight
-                        font.family: windowItem.surface.desktop.config.font
-                        font.pointSize: windowItem.surface.desktop.config.fontSize / 10
+                        font: D.DTK.fontManager.t6
                     }
                 }
 
