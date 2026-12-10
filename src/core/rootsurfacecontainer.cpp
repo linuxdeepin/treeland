@@ -151,10 +151,10 @@ void RootSurfaceContainer::addOutput(Output *output)
 void RootSurfaceContainer::addOutput(Output *output, bool addToLayout)
 {
     m_outputModel->addObject(output);
-    if (addToLayout) {
+    if (addToLayout && output->isSource()) {
         if (auto *native = output->output())
             m_outputLayout->autoAdd(native);
-        if (!m_primaryOutput && output->isSource())
+        if (!m_primaryOutput)
             setPrimaryOutput(output);
     }
 
@@ -239,12 +239,14 @@ void RootSurfaceContainer::removeOutput(Output *output)
     // The pointer only moves after startup when the output it sits on goes
     // away: dropping it from the layout snaps the pointer to the nearest edge of
     // the remaining outputs, which is why it has to be centered again.
+    auto *native = output->output();
+    const bool inLayout = native && m_outputLayout->outputs().contains(native);
     const QPointF cursorPosition = m_cursor->position();
-    const bool cursorWasOnOutput = output->geometry().contains(cursorPosition);
+    const bool cursorWasOnOutput = inLayout && output->geometry().contains(cursorPosition);
 
-    // A wrapper that is already invalidated has no native output left to drop
-    // from the layout.
-    if (auto *native = output->output())
+    // A wrapper that is already invalidated or intentionally off-layout
+    // (e.g. mirror or disabled output) has no layout entry to drop.
+    if (inLayout)
         m_outputLayout->remove(native);
     SurfaceContainer::removeOutput(output);
 
@@ -253,8 +255,14 @@ void RootSurfaceContainer::removeOutput(Output *output)
 
     auto *seat = WaylandServer::instance()->seat();
     Output *target = m_primaryOutput.data();
-    if (!target)
-        target = m_outputModel->objects().value(0);
+    if (!target) {
+        for (Output *candidate : std::as_const(m_outputModel->objects())) {
+            if (candidate && candidate->isSource()) {
+                target = candidate;
+                break;
+            }
+        }
+    }
     if (!seat || !target || target->geometry().isEmpty())
         return;
 
@@ -509,7 +517,8 @@ void RootSurfaceContainer::movePrimaryOutputAwayFrom(const Output *output)
         if (o == output->output()) {
             continue;
         }
-        if (auto *candidate = WaylandServer::instance()->getOutput(o)) {
+        if (auto *candidate = WaylandServer::instance()->getOutput(o);
+            candidate && candidate->isSource()) {
             setPrimaryOutput(candidate);
             return;
         }
@@ -570,6 +579,15 @@ void RootSurfaceContainer::placeCursorOnPrimaryOutput()
     m_cursorPlaced = true;
 }
 
+bool RootSurfaceContainer::isActiveLayoutOutput(const Output *output) const
+{
+    if (!output || !output->isSource() || !m_outputLayout)
+        return false;
+    auto *native = output->output();
+    return native && native->isEnabled()
+        && m_outputLayout->outputs().contains(native);
+}
+
 void RootSurfaceContainer::updateSurfaceOutputs(SurfaceWrapper *surface,
                                                 SurfaceWrapper::OutputsUpdateReason reason)
 {
@@ -584,11 +602,10 @@ void RootSurfaceContainer::updateSurfaceOutputs(SurfaceWrapper *surface,
 
     if (surface->type() != SurfaceWrapper::Type::Layer) {
         for (auto *output : m_outputModel->objects()) {
-            auto *native = output->output();
-            if (!native || !native->isEnabled())
+            if (!isActiveLayoutOutput(output))
                 continue;
 
-            outputs.append(native);
+            outputs.append(output->output());
             if (outputs.size() > 1)
                 break;
         }
@@ -611,11 +628,10 @@ void RootSurfaceContainer::updateSurfaceOutputs(SurfaceWrapper *surface,
     // A new window's initial position is (0,0) before placement, so geometry-based
     // intersection may not include ownsOutput. Add it to keep outputs consistent.
     auto *owns = surface->ownsOutput();
-    // output() is null once the wrapper was invalidated (its WOutput is gone),
-    // so reading it once is both the liveness check and the value we append.
-    WOutput *ownsOutput = owns ? owns->output() : nullptr;
-    if (surface->positionAutomatic() && ownsOutput && !outputs.contains(ownsOutput))
-        outputs.append(ownsOutput);
+    if (surface->positionAutomatic() && isActiveLayoutOutput(owns)) {
+        if (WOutput *ownsOutput = owns->output(); !outputs.contains(ownsOutput))
+            outputs.append(ownsOutput);
+    }
     surface->noteOutputsUpdate(reason,
                                enabledOutputs,
                                static_cast<int>(allOutputs.size()),
@@ -641,8 +657,11 @@ void RootSurfaceContainer::ensureSurfaceNormalPositionValid(SurfaceWrapper *surf
 
     QList<QRectF> outputRects;
     outputRects.reserve(outputs().size());
-    for (auto o : std::as_const(outputs()))
+    for (auto o : std::as_const(outputs())) {
+        if (!isActiveLayoutOutput(o))
+            continue;
         outputRects << o->validGeometryForSurface(surface);
+    }
 
     const auto recovered = Placement::recoverVisibility(normalGeo,
                                                         surface->titlebarGeometry(),
@@ -1108,7 +1127,7 @@ void RootSurfaceContainer::detectEdgeTilingForSeat(WSeat *seat)
                     break;
                 }
                 for (Output *o : outputs()) {
-                    if (o == out)
+                    if (o == out || !isActiveLayoutOutput(o))
                         continue;
                     if (o->geometry().contains(samplePt)) {
                         innerBorder = true;

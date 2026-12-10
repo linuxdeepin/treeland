@@ -16,6 +16,7 @@
 #include "treelandconfig.hpp"
 
 #include <wbackend.h>
+#include <wcursor.h>
 #include <woutput.h>
 #include <woutputlayout.h>
 #include <wscopedvalue.h>
@@ -201,19 +202,21 @@ private Q_SLOTS:
         QVERIFY(server);
         auto *outputManager = server->outputHardware();
         auto *root = server->rootSurfaceContainer();
-        QVERIFY(outputManager);
-        QVERIFY(root);
+        auto *layout = root ? root->outputLayout() : nullptr;
+        QVERIFY(layout);
 
         Output *out1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
         Output *out2 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid2));
-        QVERIFY(out1);
-        QVERIFY(out2);
+        QVERIFY(out1 && out1->output());
+        QVERIFY(out2 && out2->output());
 
         QCOMPARE(out1->getOutputId(), QStringLiteral("HEADLESS-1"));
         QCOMPARE(out2->getOutputId(), QStringLiteral("HEADLESS-2"));
         QVERIFY(out1->isSource());
         QVERIFY(!out2->isSource());
         QCOMPARE(out2->proxyOutput(), out1);
+        QVERIFY(layout->outputs().contains(out1->output()));
+        QVERIFY(!layout->outputs().contains(out2->output()));
         QCOMPARE(root->primaryOutput(), out1);
         QCOMPARE(outputManager->mode(), OutputManager::Mode::Copy);
 
@@ -268,6 +271,8 @@ private Q_SLOTS:
         QVERIFY(added);
         QVERIFY(!added->isSource());
         QCOMPARE(added->proxyOutput(), out1);
+        QVERIFY(root->outputLayout());
+        QVERIFY(!root->outputLayout()->outputs().contains(wout));
         QCOMPARE(rowsInsertedSpy.count(), 1);
         QCOMPARE(rowsRemovedSpy.count(), 0);
         QCOMPARE(outputManager->mode(), OutputManager::Mode::Copy);
@@ -367,7 +372,9 @@ private Q_SLOTS:
                 Output *currentOut2 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid2));
                 return promoted && promoted->isSource()
                     && currentOut2 && !currentOut2->isSource()
-                    && currentOut2->proxyOutput() == promoted;
+                    && currentOut2->proxyOutput() == promoted
+                    && layout->outputs().contains(promoted->output())
+                    && !layout->outputs().contains(currentOut2->output());
             }(),
             10s);
         QCOMPARE(outputManager->mode(), OutputManager::Mode::Copy);
@@ -412,6 +419,72 @@ private Q_SLOTS:
         QCOMPARE(wout->scale(), 1.5);
         QCOMPARE(wout->orientation(), WOutput::Transform::R90);
         QCOMPARE(added->geometry().topLeft(), QPointF(2000, 0));
+    }
+
+    void extensionToCopyModeRemovesMirrorFromLayoutAndClampsCursor()
+    {
+        auto *server = WaylandServer::instance();
+        auto *outputManager = server->outputHardware();
+        auto *root = server->rootSurfaceContainer();
+        auto *layout = root ? root->outputLayout() : nullptr;
+        auto *groupManager = find_server_interface<OutputGroupManagerInterfaceV1>(server);
+        QVERIFY(server && outputManager && root && layout && groupManager);
+
+        for (const auto &group : groupManager->effectiveGroups())
+            groupManager->dissolveGroup(group.name);
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+        server->globalConfig()->setSingleOutputId(QString());
+        QTRY_VERIFY_WITH_TIMEOUT(layout->outputs().size() == 2, 5s);
+
+        Output *out1 = root->primaryOutput();
+        Output *out2 = nullptr;
+        for (Output *candidate : std::as_const(outputManager->outputs())) {
+            if (candidate && candidate != out1) {
+                out2 = candidate;
+                break;
+            }
+        }
+        QVERIFY(out1 && out1->output() && out2 && out2->output());
+        QTRY_VERIFY_WITH_TIMEOUT(!out1->geometry().isEmpty() && !out2->geometry().isEmpty(), 5s);
+
+        const QRectF oldMirrorGeo = out2->geometry();
+        QVERIFY(!out1->geometry().contains(oldMirrorGeo.center()));
+        QCOMPARE(root->outputAt(oldMirrorGeo.center()), out2);
+
+        const QString out1Uuid = out1->uuid();
+        const QString out2Uuid = out2->uuid();
+        const QString groupName = groupManager->createGroup(out1Uuid, { out2Uuid });
+        QVERIFY(!groupName.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Copy, 5s);
+
+        Output *source = outputManager->findOutputByUuid(out1Uuid);
+        Output *mirror = outputManager->findOutputByUuid(out2Uuid);
+        QVERIFY(source && source->isSource() && source->output());
+        QVERIFY(mirror && !mirror->isSource() && mirror->output());
+
+        QVERIFY(layout->outputs().contains(source->output()));
+        QVERIFY(!layout->outputs().contains(mirror->output()));
+        QCOMPARE(root->outputAt(oldMirrorGeo.center()), nullptr);
+        QVERIFY(!wlr_output_layout_output_at(layout->handle(),
+                                             oldMirrorGeo.center().x(),
+                                             oldMirrorGeo.center().y()));
+
+        // Moving cursor past the source boundary must stay clamped inside source.
+        QVERIFY(root->cursor() && root->cursor()->handle());
+        const QPointF sourceCenter = source->geometry().center();
+        wlr_cursor_warp(root->cursor()->handle(), nullptr, sourceCenter.x(), sourceCenter.y());
+        wlr_cursor_move(root->cursor()->handle(),
+                        nullptr,
+                        source->geometry().width() + oldMirrorGeo.width() + 200.0,
+                        0.0);
+        QVERIFY(source->geometry().contains(root->cursor()->position()));
+
+        // Dissolving copy mode restores both outputs into m_outputLayout.
+        QVERIFY(groupManager->dissolveGroup(groupName));
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+        Output *restoredOut2 = outputManager->findOutputByUuid(out2Uuid);
+        QVERIFY(restoredOut2 && restoredOut2->isSource() && restoredOut2->output());
+        QTRY_VERIFY_WITH_TIMEOUT(layout->outputs().contains(restoredOut2->output()), 5s);
     }
 
 private:
