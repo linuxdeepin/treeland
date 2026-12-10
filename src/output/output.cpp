@@ -195,16 +195,6 @@ Output::~Output()
     // it, including the ones that only delete later or run at shutdown.
     invalidate();
 
-    // Mirror outputs reuse the source output's hardware layers. Detach them
-    // explicitly before destroying the viewport so that the output gets a new
-    // frame and stale hardware-plane contents (notably the cursor) are cleared.
-    if (m_type == Type::Mirror && m_outputViewport) {
-        for (auto *layer : std::as_const(m_hardwareLayersOfSourceOutput)) {
-            WaylandServer::instance()->window()->detach(layer, m_outputViewport);
-        }
-        m_hardwareLayersOfSourceOutput.clear();
-    }
-
     if (m_debugMenuBar) {
         delete m_debugMenuBar;
         m_debugMenuBar = nullptr;
@@ -652,6 +642,9 @@ void Output::enable()
 
 void Output::updateOutputHardwareLayers()
 {
+    if (m_invalidated || !m_proxy || !m_proxy->screenViewport() || !m_outputViewport)
+        return;
+
     WOutputViewport *viewportPrimary = m_proxy->screenViewport();
     std::pair<WOutputViewport *, QQuickItem *> copyOutput = getOutputItemProperty();
     const auto layers = viewportPrimary->hardwareLayers();
@@ -750,6 +743,21 @@ void Output::invalidate()
     const auto owned = surfaces(); // copy: setOwnsOutput() mutates this list
     for (auto *surface : owned)
         surface->setOwnsOutput(nullptr);
+
+    // Mirror outputs reuse the source output's hardware layers. Detach them
+    // before invalidating the viewport (while its OutputHelper is still
+    // attached) so the output schedules a frame and clears stale plane state.
+    if (m_type == Type::Mirror && m_outputViewport && !m_hardwareLayersOfSourceOutput.isEmpty()) {
+        if (auto *window = m_outputViewport->outputRenderWindow()) {
+            for (auto *layer : std::as_const(m_hardwareLayersOfSourceOutput)) {
+                window->detach(layer, m_outputViewport);
+            }
+        }
+        m_hardwareLayersOfSourceOutput.clear();
+    }
+
+    if (m_outputViewport)
+        m_outputViewport->invalidate();
 }
 
 WOutputItem *Output::outputItem() const

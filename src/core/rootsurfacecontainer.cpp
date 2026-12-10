@@ -490,11 +490,16 @@ Output *RootSurfaceContainer::primaryOutput() const
 
 void RootSurfaceContainer::setPrimaryOutput(Output *newPrimaryOutput, bool updateDconfig)
 {
-    if (m_primaryOutput != newPrimaryOutput) {
-        m_primaryOutput = newPrimaryOutput;
+    if (updateDconfig && newPrimaryOutput)
+        setPrimaryOutputConfig(newPrimaryOutput);
+
+    Output *effectivePrimary = newPrimaryOutput;
+    if (effectivePrimary && !effectivePrimary->isSource())
+        effectivePrimary = effectivePrimary->proxyOutput();
+
+    if (m_primaryOutput != effectivePrimary) {
+        m_primaryOutput = effectivePrimary;
         Q_EMIT primaryOutputChanged();
-        if (updateDconfig)
-            setPrimaryOutputConfig(newPrimaryOutput);
     }
 
     // The configured primary output is only resolved at the end of the initial

@@ -206,6 +206,7 @@ public:
     }
 
     inline void invalidate() {
+        WOutputHelper::invalidate();
         m_output = nullptr;
         cleanLayerCompositor();
         cleanCursorRender();

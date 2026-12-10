@@ -188,6 +188,7 @@ private:
     void markScreenAsPrimaryIntent(Output *output);
     void restoreScreenAsPrimary(Output *output);
     void switchPrimaryOutput(Output *from, Output *to, const QList<SurfaceWrapper *> &surfaces);
+    void onPrimaryOutputConfigChanged();
     RootSurfaceContainer *m_rootContainer = nullptr;
     TreelandConfig *const m_config;
     QPointer<Session> m_session;
@@ -216,6 +217,7 @@ private:
     // for that echo.
     QHash<QString, OutputGroupMemberInfo> m_groupMembership;
     QMap<QString, bool> m_primaryRestoreIntents;
+    QString m_mirrorDelegatedPrimaryId;
     QList<Output *> m_outputs;
     QList<WAYLIB_SERVER_NAMESPACE::WOutput *> m_initialOutputs;
     QMap<WAYLIB_SERVER_NAMESPACE::WOutput *, OutputConfig *> m_pendingOutputs;

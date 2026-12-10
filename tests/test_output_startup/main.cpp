@@ -176,6 +176,7 @@ private Q_SLOTS:
         }
 
         server->globalConfig()->setSingleOutputId(QString());
+        server->globalConfig()->setPrimaryOutputId(QString());
 
         if (groupManager && outputManager) {
             const auto groups = groupManager->effectiveGroups();
@@ -340,6 +341,7 @@ private Q_SLOTS:
             groupManager->dissolveGroup(group.name);
         QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
         server->globalConfig()->setSingleOutputId(QString());
+        server->globalConfig()->setPrimaryOutputId(QString());
 
         Output *out2 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid2));
         QVERIFY(out2 && out2->output());
@@ -434,6 +436,7 @@ private Q_SLOTS:
             groupManager->dissolveGroup(group.name);
         QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
         server->globalConfig()->setSingleOutputId(QString());
+        server->globalConfig()->setPrimaryOutputId(QString());
         QTRY_VERIFY_WITH_TIMEOUT(layout->outputs().size() == 2, 5s);
 
         Output *out1 = root->primaryOutput();
@@ -485,6 +488,286 @@ private Q_SLOTS:
         Output *restoredOut2 = outputManager->findOutputByUuid(out2Uuid);
         QVERIFY(restoredOut2 && restoredOut2->isSource() && restoredOut2->output());
         QTRY_VERIFY_WITH_TIMEOUT(layout->outputs().contains(restoredOut2->output()), 5s);
+    }
+
+    void mirrorPrimaryDelegatesToGroupSourceAndRestoresOnLeave()
+    {
+        auto *server = WaylandServer::instance();
+        auto *outputManager = server->outputHardware();
+        auto *root = server->rootSurfaceContainer();
+        auto *layout = root ? root->outputLayout() : nullptr;
+        auto *configManager = DConfigManager::instance();
+        auto *groupManager = find_server_interface<OutputGroupManagerInterfaceV1>(server);
+        QVERIFY(server && outputManager && root && layout && configManager && groupManager);
+
+        for (const auto &group : groupManager->effectiveGroups())
+            groupManager->dissolveGroup(group.name);
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+        server->globalConfig()->setSingleOutputId(QString());
+        QTRY_VERIFY_WITH_TIMEOUT(layout->outputs().size() == 2, 5s);
+
+        const QString out3Id = QStringLiteral("StartupPrimarySN-P3");
+        auto *cfg3 = configManager->outputConfig(out3Id);
+        QVERIFY(waitForConfigReady(cfg3));
+        const QString out3Uuid = QStringLiteral("00000000-0000-0000-0000-000000000099");
+        cfg3->setUuid(out3Uuid);
+        WOutput *wout3 = addHeadlessOutputWithIdentity("StartupPrimary", "SN-P3");
+        QVERIFY(wout3);
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->outputs().size(), 3, 10s);
+
+        Output *out1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+        Output *out2 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid2));
+        Output *out3 = outputManager->findOutputByUuid(out3Uuid);
+        QVERIFY(out1 && out2 && out3);
+        QVERIFY(out1->output() && out2->output() && out3->output());
+        QTRY_VERIFY_WITH_TIMEOUT(out1->output()->isEnabled()
+                                     && out2->output()->isEnabled()
+                                     && out3->output()->isEnabled(),
+                                 5s);
+
+        const QString out1Id = out1->getOutputId();
+        const QString out3IdActual = out3->getOutputId();
+        QCOMPARE(out3IdActual, out3Id);
+
+        // 0. When primaryOutputId is empty (fresh session default primary),
+        // temporary delegation and restoration still work without writing config.
+        server->globalConfig()->setPrimaryOutputId(QString());
+        QTRY_VERIFY_WITH_TIMEOUT(server->globalConfig()->primaryOutputId().isEmpty(), 5s);
+        root->setPrimaryOutput(out1, false);
+        QCOMPARE(root->primaryOutput(), out1);
+
+        const QString group0 = groupManager->createGroup(out3Uuid, { QString::fromLatin1(kUuid1) });
+        QVERIFY(!group0.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Copy, 5s);
+        Output *source3 = outputManager->findOutputByUuid(out3Uuid);
+        Output *mirror1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+        QVERIFY(source3 && source3->isSource());
+        QVERIFY(mirror1 && !mirror1->isSource());
+        QCOMPARE(root->primaryOutput(), source3);
+        QVERIFY(server->globalConfig()->primaryOutputId().isEmpty());
+
+        QVERIFY(groupManager->dissolveGroup(group0));
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+        Output *restored1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+        QVERIFY(restored1 && restored1->isSource());
+        QCOMPARE(root->primaryOutput(), restored1);
+        QVERIFY(server->globalConfig()->primaryOutputId().isEmpty());
+
+        // 1. Out1 is persisted primary; out2 sits as an unrelated extension display
+        // ahead of out3. Making out1 a mirror of out3 must temporarily delegate
+        // primary to out3 (the group's source), never out2, without mutating config.
+        root->setPrimaryOutput(restored1, true);
+        QTRY_COMPARE_WITH_TIMEOUT(server->globalConfig()->primaryOutputId(), out1Id, 5s);
+        QCOMPARE(root->primaryOutput(), restored1);
+
+        const QString groupA = groupManager->createGroup(out3Uuid, { QString::fromLatin1(kUuid1) });
+        QVERIFY(!groupA.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Copy, 5s);
+
+        source3 = outputManager->findOutputByUuid(out3Uuid);
+        mirror1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+        QVERIFY(source3 && source3->isSource());
+        QVERIFY(mirror1 && !mirror1->isSource());
+        QCOMPARE(root->primaryOutput(), source3);
+        QCOMPARE(server->globalConfig()->primaryOutputId(), out1Id);
+
+        // Dissolving group restores out1 as primary.
+        QVERIFY(groupManager->dissolveGroup(groupA));
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+        restored1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+        QVERIFY(restored1 && restored1->isSource());
+        QCOMPARE(root->primaryOutput(), restored1);
+        QCOMPARE(server->globalConfig()->primaryOutputId(), out1Id);
+
+        // 2. Removing only out1 from an active 3-screen copy group {source: out3,
+        // mirrors: [out1, out2]} restores out1 as primary while out2 stays mirrored.
+        const QString groupB = groupManager->createGroup(
+            out3Uuid,
+            { QString::fromLatin1(kUuid1), QString::fromLatin1(kUuid2) });
+        QVERIFY(!groupB.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Copy, 5s);
+        source3 = outputManager->findOutputByUuid(out3Uuid);
+        QCOMPARE(root->primaryOutput(), source3);
+        QCOMPARE(server->globalConfig()->primaryOutputId(), out1Id);
+
+        outputManager->writeOutputGroupMembership(QString::fromLatin1(kUuid1), QString(), 0, 0);
+        groupManager->notifyOutputAvailabilityChanged();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&]() {
+                Output *curr1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+                Output *curr2 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid2));
+                return curr1 && curr1->isSource() && curr2 && !curr2->isSource();
+            }(),
+            5s);
+        QCOMPARE(outputManager->mode(), OutputManager::Mode::Copy);
+        restored1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+        QCOMPARE(root->primaryOutput(), restored1);
+        QCOMPARE(server->globalConfig()->primaryOutputId(), out1Id);
+
+        QVERIFY(groupManager->dissolveGroup(groupB));
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+
+        // 3. Explicit primary change to source3 during copy mode persists and
+        // stays on out3 after dissolving.
+        const QString groupC = groupManager->createGroup(out3Uuid, { QString::fromLatin1(kUuid1) });
+        QVERIFY(!groupC.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Copy, 5s);
+        source3 = outputManager->findOutputByUuid(out3Uuid);
+        QCOMPARE(root->primaryOutput(), source3);
+
+        root->setPrimaryOutput(source3, true);
+        QTRY_COMPARE_WITH_TIMEOUT(server->globalConfig()->primaryOutputId(), out3Id, 5s);
+
+        QVERIFY(groupManager->dissolveGroup(groupC));
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+        QCOMPARE(root->primaryOutput(), source3);
+        QCOMPARE(server->globalConfig()->primaryOutputId(), out3Id);
+    }
+
+    void mirrorPrimaryFollowsSourceChanges()
+    {
+        auto *server = WaylandServer::instance();
+        auto *outputManager = server->outputHardware();
+        auto *root = server->rootSurfaceContainer();
+        auto *layout = root ? root->outputLayout() : nullptr;
+        auto *configManager = DConfigManager::instance();
+        auto *groupManager = find_server_interface<OutputGroupManagerInterfaceV1>(server);
+        QVERIFY(server && outputManager && root && layout && configManager && groupManager);
+
+        for (const auto &group : groupManager->effectiveGroups())
+            groupManager->dissolveGroup(group.name);
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+        server->globalConfig()->setSingleOutputId(QString());
+        QTRY_VERIFY_WITH_TIMEOUT(layout->outputs().size() == 2, 5s);
+
+        const QString out3Id = QStringLiteral("StartupFollowSN-P3");
+        const QString out4Id = QStringLiteral("StartupFollowSN-P4");
+        auto *cfg3 = configManager->outputConfig(out3Id);
+        auto *cfg4 = configManager->outputConfig(out4Id);
+        QVERIFY(waitForConfigReady(cfg3) && waitForConfigReady(cfg4));
+        const QString out3Uuid = QStringLiteral("00000000-0000-0000-0000-000000000103");
+        const QString out4Uuid = QStringLiteral("00000000-0000-0000-0000-000000000104");
+        cfg3->setUuid(out3Uuid);
+        cfg4->setUuid(out4Uuid);
+
+        WOutput *wout3 = addHeadlessOutputWithIdentity("StartupFollow", "SN-P3");
+        WOutput *wout4 = addHeadlessOutputWithIdentity("StartupFollow", "SN-P4");
+        QVERIFY(wout3 && wout4);
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->outputs().size(), 4, 10s);
+
+        Output *out1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+        Output *out2 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid2));
+        Output *out3 = outputManager->findOutputByUuid(out3Uuid);
+        Output *out4 = outputManager->findOutputByUuid(out4Uuid);
+        QVERIFY(out1 && out2 && out3 && out4);
+        QTRY_VERIFY_WITH_TIMEOUT(out1->output() && out1->output()->isEnabled()
+                                     && out2->output() && out2->output()->isEnabled()
+                                     && out3->output() && out3->output()->isEnabled()
+                                     && out4->output() && out4->output()->isEnabled(),
+                                 5s);
+        const QString out1Id = out1->getOutputId();
+
+        // Persist out1 as primary; keep out2 outside the copy group so any
+        // wrong fallback to an unrelated extension display is caught.
+        root->setPrimaryOutput(out1, true);
+        QTRY_COMPARE_WITH_TIMEOUT(server->globalConfig()->primaryOutputId(), out1Id, 5s);
+        QCOMPARE(root->primaryOutput(), out1);
+
+        const QString groupName = groupManager->createGroup(
+            out3Uuid,
+            { QString::fromLatin1(kUuid1), out4Uuid });
+        QVERIFY(!groupName.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Copy, 5s);
+        QCOMPARE(root->primaryOutput(), outputManager->findOutputByUuid(out3Uuid));
+        QCOMPARE(server->globalConfig()->primaryOutputId(), out1Id);
+
+        // A. set_source from out3 to out4: runtime primary follows out4.
+        const qlonglong newerSourceTime = QDateTime::currentMSecsSinceEpoch() + 10000;
+        outputManager->writeOutputGroupMembership(
+            out4Uuid, groupName, newerSourceTime, newerSourceTime);
+        groupManager->notifyOutputAvailabilityChanged();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&]() {
+                Output *c1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+                Output *c3 = outputManager->findOutputByUuid(out3Uuid);
+                Output *c4 = outputManager->findOutputByUuid(out4Uuid);
+                return c4 && c4->isSource()
+                    && c1 && !c1->isSource() && c1->proxyOutput() == c4
+                    && c3 && !c3->isSource() && c3->proxyOutput() == c4;
+            }(),
+            5s);
+        QCOMPARE(root->primaryOutput(), outputManager->findOutputByUuid(out4Uuid));
+        QCOMPARE(server->globalConfig()->primaryOutputId(), out1Id);
+
+        // B. Disable current source (out4): runtime primary moves to promoted
+        // source out3 (never unrelated out2), keeping config on out1Id.
+        out4 = outputManager->findOutputByUuid(out4Uuid);
+        QVERIFY(out4 && out4->output());
+        {
+            WOutputStateGuard state;
+            wlr_output_state_set_enabled(state.get(), false);
+            QVERIFY(wlr_output_commit_state(out4->output()->handle(), state.get()));
+        }
+        groupManager->notifyOutputAvailabilityChanged();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&]() {
+                Output *c1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+                Output *c3 = outputManager->findOutputByUuid(out3Uuid);
+                return c3 && c3->isSource()
+                    && c1 && !c1->isSource() && c1->proxyOutput() == c3;
+            }(),
+            5s);
+        QCOMPARE(root->primaryOutput(), outputManager->findOutputByUuid(out3Uuid));
+        QCOMPARE(server->globalConfig()->primaryOutputId(), out1Id);
+
+        // C. Re-enable out4: out4 reclaims source (newer lastSetSourceTime) and
+        // runtime primary follows back to out4.
+        out4 = outputManager->findOutputByUuid(out4Uuid);
+        QVERIFY(out4 && out4->output());
+        out4->enable();
+        QTRY_VERIFY_WITH_TIMEOUT(out4->output()->isEnabled(), 5s);
+        groupManager->notifyOutputAvailabilityChanged();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&]() {
+                Output *c1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+                Output *c3 = outputManager->findOutputByUuid(out3Uuid);
+                Output *c4 = outputManager->findOutputByUuid(out4Uuid);
+                return c4 && c4->isSource()
+                    && c1 && !c1->isSource() && c1->proxyOutput() == c4
+                    && c3 && !c3->isSource() && c3->proxyOutput() == c4;
+            }(),
+            5s);
+        QCOMPARE(root->primaryOutput(), outputManager->findOutputByUuid(out4Uuid));
+        QCOMPARE(server->globalConfig()->primaryOutputId(), out1Id);
+
+        // D. Unplug out4: runtime primary moves to remaining group source out3
+        // instead of falling back to unrelated extension output out2.
+        m_extraWOutputs.removeOne(wout4);
+        wlr_output_destroy(wout4->handle());
+        wout4 = nullptr;
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->outputs().size(), 3, 10s);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&]() {
+                Output *c1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+                Output *c3 = outputManager->findOutputByUuid(out3Uuid);
+                return c3 && c3->isSource()
+                    && c1 && !c1->isSource() && c1->proxyOutput() == c3;
+            }(),
+            5s);
+        QCOMPARE(root->primaryOutput(), outputManager->findOutputByUuid(out3Uuid));
+        QCOMPARE(server->globalConfig()->primaryOutputId(), out1Id);
+
+        // E. Unplug out3 (only out1 left in group): out1 becomes normal source
+        // and immediately reclaims primary instead of leaving it on out2.
+        m_extraWOutputs.removeOne(wout3);
+        wlr_output_destroy(wout3->handle());
+        wout3 = nullptr;
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->outputs().size(), 2, 10s);
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+        Output *restored1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+        QVERIFY(restored1 && restored1->isSource());
+        QCOMPARE(root->primaryOutput(), restored1);
+        QCOMPARE(server->globalConfig()->primaryOutputId(), out1Id);
     }
 
 private:

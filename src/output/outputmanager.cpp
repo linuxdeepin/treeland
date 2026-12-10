@@ -214,6 +214,8 @@ OutputManager::OutputManager(RootSurfaceContainer *rootContainer,
             this, &OutputManager::finishInitialOutputScanIfReady);
     connect(m_rootContainer, &RootSurfaceContainer::primaryOutputChanged,
             this, &OutputManager::configurationChanged);
+    connect(m_config, &TreelandConfig::primaryOutputIdChanged,
+            this, &OutputManager::onPrimaryOutputConfigChanged);
     connect(this, &OutputManager::modeChanged, this, &OutputManager::configurationChanged);
 
     m_placementTracker = std::make_unique<PlacementTracker>(m_rootContainer, this, this);
@@ -266,6 +268,14 @@ OutputManager::~OutputManager()
     // m_pendingOutputConfig so an in-flight PlacementInhibitor does not run
     // restore() during shutdown.
     m_placementTracker.reset();
+}
+
+void OutputManager::onPrimaryOutputConfigChanged()
+{
+    if (!m_mirrorDelegatedPrimaryId.isEmpty()
+        && m_config->primaryOutputId() != m_mirrorDelegatedPrimaryId) {
+        m_mirrorDelegatedPrimaryId.clear();
+    }
 }
 
 void OutputManager::setBackend(WBackend *backend)
@@ -564,6 +574,14 @@ void OutputManager::processOutputAdded(WOutput *output)
             Output *source = findOutputByUuid(group.sourceUuid);
             if (source && source->isSource()) {
                 createAndRegisterMirrorOutput(output, source);
+                if (configurationReady(m_config)
+                    && m_config->primaryOutputId() == outputId
+                    && !currentPrimaryMatchesId(m_rootContainer, outputId)) {
+                    if (m_mirrorDelegatedPrimaryId.isEmpty()) {
+                        m_mirrorDelegatedPrimaryId = outputId;
+                    }
+                    m_rootContainer->setPrimaryOutput(source, /*updateDconfig=*/false);
+                }
                 updateModeFromGroups(resolvedGroups);
                 m_outputGroupManager->syncEffectiveState();
                 Q_EMIT outputsChanged();
@@ -790,6 +808,12 @@ void OutputManager::finishInitialOutputScanIfReady()
         if (configured && configured->isSource() && configured->output()
             && configured->output()->isEnabled()) {
             primaryOutput = configured;
+        } else if (configured && !configured->isSource()) {
+            Output *proxy = configured->proxyOutput();
+            if (proxy && proxy->isSource() && proxy->output() && proxy->output()->isEnabled()) {
+                primaryOutput = proxy;
+                m_mirrorDelegatedPrimaryId = configured->getOutputId();
+            }
         }
         if (!primaryOutput) {
             for (const auto &sourceUuid : std::as_const(desiredSources)) {
@@ -891,6 +915,10 @@ void OutputManager::outputRemoved(WOutput *output)
     const auto o = m_outputs.takeAt(index);
 
     const auto &surfaces = workspaceSurfaces(o);
+    if (!m_mirrorDelegatedPrimaryId.isEmpty()
+        && o->getOutputId() == m_mirrorDelegatedPrimaryId) {
+        m_mirrorDelegatedPrimaryId.clear();
+    }
     // Capture before removeFromRootContainer(): removing the output moves the
     // primary away from it, and onScreenRemoved() must still know whether the
     // output it is told about was the primary one.
@@ -1689,6 +1717,7 @@ void OutputManager::applyOutputGroups()
     // First turn every output that should not be a mirror into a normal output,
     // so that a mirror can never keep a proxy that is about to be recreated
     // and any promoted source becomes isSource() before entering m_outputLayout.
+    QList<QPointer<Output>> convertedFromMirror;
     for (int i = 0; i < m_outputs.size(); ++i) {
         Output *output = m_outputs.at(i);
         if (!output || !output->output()) {
@@ -1704,7 +1733,9 @@ void OutputManager::applyOutputGroups()
                 continue;
             }
 
-            convertMirrorToNormal(i);
+            if (Output *normal = convertMirrorToNormal(i)) {
+                convertedFromMirror.append(normal);
+            }
         }
     }
 
@@ -1746,6 +1777,14 @@ void OutputManager::applyOutputGroups()
         }
 
         auto *woutput = output->output();
+        if (m_rootContainer->primaryOutput() == output) {
+            if (m_mirrorDelegatedPrimaryId.isEmpty()) {
+                m_mirrorDelegatedPrimaryId = output->getOutputId();
+            }
+            // Temporarily delegate primary to this group's source without changing
+            // primaryOutputId, before removeOutput() falls back to an unrelated screen.
+            m_rootContainer->setPrimaryOutput(source, /*updateDconfig=*/false);
+        }
         m_outputs.removeAt(i);
         removeFromRootContainer(output);
         Output *replacement = createCopyOutput(woutput, source);
@@ -1763,6 +1802,7 @@ void OutputManager::applyOutputGroups()
         // setOwnsOutput() removes each surface from the wrapper's own list.
         const auto owned = output->surfaces();
         m_rootContainer->moveSurfacesToOutput(owned, source, output);
+        output->invalidate();
         output->deleteLater();
     }
 
@@ -1785,6 +1825,33 @@ void OutputManager::applyOutputGroups()
             m_rootContainer->setPrimaryOutput(fallback);
             if (!surfaces.isEmpty()) {
                 moveSurfaces(surfaces, fallback, primary);
+            }
+        }
+    }
+
+    const QString configuredPrimaryId =
+        configurationReady(m_config) ? m_config->primaryOutputId() : QString();
+    const QString desiredPrimaryId = !m_mirrorDelegatedPrimaryId.isEmpty()
+        ? m_mirrorDelegatedPrimaryId
+        : configuredPrimaryId;
+    if (!desiredPrimaryId.isEmpty()) {
+        Output *desiredPrimary = findOutputById(desiredPrimaryId);
+        if (desiredPrimary && desiredPrimary->output() && desiredPrimary->output()->isEnabled()) {
+            if (!desiredPrimary->isSource()) {
+                Output *groupSource = desiredPrimary->proxyOutput();
+                if (groupSource && groupSource->isSource() && groupSource->output()
+                    && groupSource->output()->isEnabled()) {
+                    if (m_mirrorDelegatedPrimaryId.isEmpty()) {
+                        m_mirrorDelegatedPrimaryId = desiredPrimaryId;
+                    }
+                    m_rootContainer->setPrimaryOutput(groupSource, /*updateDconfig=*/false);
+                }
+            } else if (m_mirrorDelegatedPrimaryId == desiredPrimaryId
+                       || convertedFromMirror.contains(QPointer<Output>(desiredPrimary))) {
+                m_rootContainer->setPrimaryOutput(desiredPrimary, /*updateDconfig=*/false);
+                if (m_mirrorDelegatedPrimaryId == desiredPrimaryId) {
+                    m_mirrorDelegatedPrimaryId.clear();
+                }
             }
         }
     }
@@ -2589,7 +2656,9 @@ void OutputManager::onScreenDisabled(Output *output,
 
     const bool isCurrentPrimary = (m_rootContainer->primaryOutput() == output);
 
-    if (isCurrentPrimary) {
+    if (isCurrentPrimary
+        && (m_mirrorDelegatedPrimaryId.isEmpty()
+            || m_mirrorDelegatedPrimaryId == output->getOutputId())) {
         markScreenAsPrimaryIntent(output);
     }
 
