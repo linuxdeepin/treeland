@@ -3,6 +3,8 @@
 
 #include "debughelpers.h"
 
+#include "imagecapturegrab.h"
+#include "terminationsignals.h"
 #include "treelanddebugsocket.h"
 
 #include <QDir>
@@ -20,6 +22,9 @@
 #include <QLocalSocket>
 #include <QLoggingCategory>
 #include <QStringList>
+#include <QProcess>
+#include <QPromise>
+#include <QTimer>
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -29,7 +34,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <csignal>
 #include <cstring>
+#include <stdexcept>
 
 // Unit tests for the pure-logic helpers shared by the treeland-debug tool
 // (stateName, buttonCode, keyCode, saveCapture, pointToJson, rectToJson)
@@ -123,6 +130,12 @@ private Q_SLOTS:
     void testParseShell();
     void testParseNoAuth();
 
+    // --- parseCommand: authentication ---
+    void testParseLogin();
+    void testParseUnlock();
+    void testParseLoginRequiresPasswordStdin();
+    void testParseUnlockRejectsPasswordArgument();
+
     // --- parseCommand: window control ---
     void testParseActivateMissingTarget();
     void testParseActivate();
@@ -180,6 +193,18 @@ private Q_SLOTS:
     void testParseScreenshotWindowTooFewArgs();
     void testParseScreenshotWindow();
     void testParseScreenshotWindowWithFile();
+    // --- parseCommand: damage diagnostics ---
+    void testParseDamageMissingSubcommand();
+    void testParseDamageHighlight();
+    void testParseDamageHighlightInvalid();
+    void testParseDamageHighlightColor();
+    void testParseDamageHighlightOutlineColor();
+    void testParseDamageHighlightFade();
+    void testParseDamageTracking();
+    void testParseDamageTrackingInvalid();
+    void testParseDamageRecord();
+    void testParseDamageRecordRequiresOutputAndDirectory();
+    void testParseDamageStop();
 
     // --- parseCommand: live commands (top/events/watch) ---
     void testParseTopDefault();
@@ -228,6 +253,8 @@ private Q_SLOTS:
     void testParseListenInvalidPortHigh();
     void testParseListenUnknownArg();
     void testParseListenPortNoValue();
+    void captureFailureReportsNoImage();
+    void terminationSignalQuitsEventLoop();
 
 private:
     // Only used when the machine's XDG_RUNTIME_DIR is not writable: the socket
@@ -1724,6 +1751,38 @@ void TreelandDebugTest::testParseNoAuth()
     QVERIFY(r.error.isEmpty());
 }
 
+void TreelandDebugTest::testParseLogin()
+{
+    const auto r = parseCommand(QStringLiteral("login"),
+                                { QStringLiteral("alice"), QStringLiteral("--password-stdin") });
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::Login);
+    QCOMPARE(r.target, QStringLiteral("alice"));
+}
+
+void TreelandDebugTest::testParseUnlock()
+{
+    const auto r = parseCommand(QStringLiteral("unlock"), {});
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::Unlock);
+    QVERIFY(r.target.isEmpty());
+}
+
+void TreelandDebugTest::testParseLoginRequiresPasswordStdin()
+{
+    const auto r = parseCommand(QStringLiteral("login"), { QStringLiteral("alice") });
+    QVERIFY(!r.ok);
+    QVERIFY(r.error.contains(QStringLiteral("--password-stdin")));
+}
+
+void TreelandDebugTest::testParseUnlockRejectsPasswordArgument()
+{
+    const auto r = parseCommand(QStringLiteral("unlock"),
+                                { QStringLiteral("alice"), QStringLiteral("secret") });
+    QVERIFY(!r.ok);
+    QCOMPARE(r.error, QStringLiteral("unlock: takes no arguments"));
+}
+
 // ---------------------------------------------------------------------------
 // parseCommand: window control (activate/close/minimize/maximize/fullscreen)
 // ---------------------------------------------------------------------------
@@ -2150,6 +2209,128 @@ void TreelandDebugTest::testParseScreenshotWindowWithFile()
     QCOMPARE(r.command, DebugCommand::ScreenshotWindow);
     QCOMPARE(r.target, QStringLiteral("42"));
     QCOMPARE(r.filePath, QStringLiteral("/tmp/win.png"));
+}
+
+// ---------------------------------------------------------------------------
+// parseCommand: damage diagnostics
+// ---------------------------------------------------------------------------
+
+void TreelandDebugTest::testParseDamageMissingSubcommand()
+{
+    const auto r = parseCommand(QStringLiteral("damage"), {});
+    QVERIFY(!r.ok);
+}
+
+void TreelandDebugTest::testParseDamageHighlight()
+{
+    const auto r = parseCommand(QStringLiteral("damage"),
+                                {QStringLiteral("highlight"), QStringLiteral("on")});
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::DamageHighlight);
+    QCOMPARE(r.action, QStringLiteral("on"));
+}
+
+void TreelandDebugTest::testParseDamageHighlightInvalid()
+{
+    const auto r = parseCommand(QStringLiteral("damage"),
+                                {QStringLiteral("highlight"), QStringLiteral("sometimes")});
+    QVERIFY(!r.ok);
+}
+
+void TreelandDebugTest::testParseDamageHighlightColor()
+{
+    const auto r = parseCommand(QStringLiteral("damage"),
+                                {QStringLiteral("highlight"), QStringLiteral("color"),
+                                 QStringLiteral("#8000ff00")});
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::DamageHighlightColor);
+    QCOMPARE(r.color, QColor(0, 255, 0, 128));
+
+    const auto named = parseCommand(QStringLiteral("damage"),
+                                    {QStringLiteral("highlight"), QStringLiteral("color"),
+                                     QStringLiteral("red")});
+    QVERIFY(named.ok);
+    QCOMPARE(named.color, QColor(Qt::red));
+
+    const auto bad = parseCommand(QStringLiteral("damage"),
+                                  {QStringLiteral("highlight"), QStringLiteral("color"),
+                                   QStringLiteral("notacolor")});
+    QVERIFY(!bad.ok);
+    QVERIFY(bad.error.contains(QStringLiteral("invalid color")));
+}
+
+void TreelandDebugTest::testParseDamageHighlightOutlineColor()
+{
+    const auto r = parseCommand(QStringLiteral("damage"),
+                                {QStringLiteral("highlight"),
+                                 QStringLiteral("outline-color"), QStringLiteral("#ff00ffff")});
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::DamageHighlightOutlineColor);
+    QCOMPARE(r.color, QColor(0, 255, 255, 255));
+
+    const auto bad = parseCommand(QStringLiteral("damage"),
+                                  {QStringLiteral("highlight"),
+                                   QStringLiteral("outline-color"), QStringLiteral("#gg")});
+    QVERIFY(!bad.ok);
+}
+
+void TreelandDebugTest::testParseDamageHighlightFade()
+{
+    const auto r = parseCommand(QStringLiteral("damage"),
+                                {QStringLiteral("highlight"), QStringLiteral("fade"),
+                                 QStringLiteral("250")});
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::DamageHighlightFadeMs);
+    QCOMPARE(r.fadeMs, 250);
+
+    for (const QString &value : {QStringLiteral("0"), QStringLiteral("-10"),
+                                 QStringLiteral("abc")}) {
+        const auto bad = parseCommand(QStringLiteral("damage"),
+                                      {QStringLiteral("highlight"), QStringLiteral("fade"),
+                                       value});
+        QVERIFY(!bad.ok);
+    }
+}
+
+void TreelandDebugTest::testParseDamageTracking()
+{
+    const auto r = parseCommand(QStringLiteral("damage"),
+                                {QStringLiteral("tracking"), QStringLiteral("off")});
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::DamageTracking);
+    QCOMPARE(r.action, QStringLiteral("off"));
+}
+
+void TreelandDebugTest::testParseDamageTrackingInvalid()
+{
+    const auto r = parseCommand(QStringLiteral("damage"),
+                                {QStringLiteral("tracking"), QStringLiteral("maybe")});
+    QVERIFY(!r.ok);
+    QVERIFY(r.error.contains(QStringLiteral("usage")));
+}
+
+void TreelandDebugTest::testParseDamageRecord()
+{
+    const auto r = parseCommand(QStringLiteral("damage"),
+                                {QStringLiteral("record"), QStringLiteral("DP-1"),
+                                 QStringLiteral("/tmp/damage")});
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::DamageRecord);
+    QCOMPARE(r.outputName, QStringLiteral("DP-1"));
+    QCOMPARE(r.filePath, QStringLiteral("/tmp/damage"));
+}
+
+void TreelandDebugTest::testParseDamageRecordRequiresOutputAndDirectory()
+{
+    QVERIFY(!parseCommand(QStringLiteral("damage"),
+                          {QStringLiteral("record"), QStringLiteral("DP-1")}).ok);
+}
+
+void TreelandDebugTest::testParseDamageStop()
+{
+    const auto r = parseCommand(QStringLiteral("damage"), {QStringLiteral("stop")});
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::DamageStop);
 }
 
 // ---------------------------------------------------------------------------
@@ -2580,5 +2761,59 @@ void TreelandDebugTest::testLogRulesAcceptedByQt()
     QLoggingCategory::setFilterRules(QString());
 }
 
-QTEST_MAIN(TreelandDebugTest)
+void TreelandDebugTest::captureFailureReportsNoImage()
+{
+    // A grab can end without a result (the output's texture is not ready yet,
+    // the surface went away mid-capture). QFutureWatcher::result() throws on
+    // that, and letting it escape the finished slot terminated the compositor.
+    QPromise<QImage> promise;
+    promise.start();
+    promise.finish();
+
+    QFutureWatcher<QImage> watcher;
+    watcher.setFuture(promise.future());
+    watcher.waitForFinished();
+    QVERIFY(watcher.future().resultCount() < 1);
+    QVERIFY(takeGrabImage(&watcher).isNull());
+}
+
+void TreelandDebugTest::terminationSignalQuitsEventLoop()
+{
+    // Self-exec: the child installs the guard, raises SIGTERM and must leave
+    // its event loop. The regression was a blocking self-pipe whose drain loop
+    // blocked in read() after the first byte, so quit() never ran.
+    QProcess child;
+    child.start(QCoreApplication::applicationFilePath(),
+                {QStringLiteral("--termination-signal-check")});
+    QVERIFY(child.waitForStarted(5000));
+    if (!child.waitForFinished(4000)) {
+        child.kill();
+        child.waitForFinished(1000);
+        QFAIL("termination signal blocked the event loop (self-pipe drain)");
+    }
+    QCOMPARE(child.exitStatus(), QProcess::NormalExit);
+    QCOMPARE(child.exitCode(), 0);
+}
+
+static int runTerminationSignalCheck()
+{
+    SigIntInterrupt guard;
+    if (!guard.install())
+        return 2;
+    QTimer::singleShot(0, [] { ::raise(SIGTERM); });
+    // Watchdog: never reached if the drain loop blocks, which is how the
+    // parent notices. Keep it well below the parent's wait.
+    QTimer::singleShot(1500, [] { QCoreApplication::exit(3); });
+    return QCoreApplication::exec() == 0 ? 0 : 4;
+}
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    if (argc > 1 && QByteArray(argv[1]) == "--termination-signal-check")
+        return runTerminationSignalCheck();
+    TreelandDebugTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
 #include "main.moc"

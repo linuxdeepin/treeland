@@ -33,6 +33,8 @@ complete -c treeland-debug -n '__fish_use_subcommand' -a screenshot -d 'Capture 
 complete -c treeland-debug -n '__fish_use_subcommand' -a top -d 'Live window table'
 complete -c treeland-debug -n '__fish_use_subcommand' -a events -d 'Live input event stream'
 complete -c treeland-debug -n '__fish_use_subcommand' -a watch -d 'Watch one window'
+complete -c treeland-debug -n '__fish_use_subcommand' -a login -d 'Submit credentials to DDM from stdin'
+complete -c treeland-debug -n '__fish_use_subcommand' -a unlock -d 'Clear Treeland lock state without authentication'
 complete -c treeland-debug -n '__fish_use_subcommand' -a no-auth -d 'Open the debug socket to every user for 30 minutes'
 complete -c treeland-debug -n '__fish_use_subcommand' -a listen -d 'Expose the CLI over HTTP and WebSocket'
 complete -c treeland-debug -n '__fish_use_subcommand' -a debug -d 'Read or write the remoteDebug switch'

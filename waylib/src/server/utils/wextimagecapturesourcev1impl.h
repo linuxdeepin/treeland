@@ -5,6 +5,7 @@
 
 #include <wlr_fwd.h>
 #include <wglobal.h>
+#include <wpixmanregion.h>
 #include <wpointer.h>
 #include <wresourcedestroylistener.h>
 #include <wscoplistener.h>
@@ -15,6 +16,7 @@
 #include <QSize>
 
 #include <list>
+#include <memory>
 #include <optional>
 
 QT_BEGIN_NAMESPACE
@@ -24,6 +26,7 @@ QT_END_NAMESPACE
 WAYLIB_SERVER_BEGIN_NAMESPACE
 
 class WBufferRenderer;
+class WSGViewport;
 class WOutput;
 class WOutputRenderWindow;
 
@@ -49,9 +52,12 @@ private:
     void schedule_frame(bool schedule_frame);
     void copy_frame(wlr_ext_image_copy_capture_frame_v1 *dst_frame,
                     wlr_ext_image_capture_source_v1_frame_event *frame_event);
-    void renderShm(wlr_ext_image_copy_capture_frame_v1 *frame, wlr_buffer *buffer);
-    bool beginRender(wlr_ext_image_copy_capture_frame_v1 *frame, wlr_buffer *buffer);
-    void finishRender(wlr_ext_image_copy_capture_frame_v1 *frame, wlr_buffer *buffer);
+    void renderShm(wlr_ext_image_copy_capture_frame_v1 *frame, wlr_buffer *buffer,
+                   const WDamageRegion &bufferAgeDamage);
+    bool beginRender(wlr_ext_image_copy_capture_frame_v1 *frame, wlr_buffer *buffer,
+                     const WDamageRegion &bufferAgeDamage);
+    void finishRender(wlr_ext_image_copy_capture_frame_v1 *frame,
+                      const WDamageRegion &bufferAgeDamage);
     wlr_ext_image_capture_source_v1_cursor *get_pointer_cursor(wlr_seat *seat);
     static void start(struct wlr_ext_image_capture_source_v1 *source, bool with_cursors);
     static void stop(struct wlr_ext_image_capture_source_v1 *source);
@@ -96,6 +102,12 @@ private:
     QMetaObject::Connection m_frameConnection;
 
     QPointer<WBufferRenderer> m_renderer;
+    // The capture renderer's damage/mapping state. An offscreen target has no
+    // output behind it, so the source owns it (the renderer only borrows it).
+    std::shared_ptr<WSGViewport> m_captureViewport;
+    // The client buffer while beginRender()…endRender() runs; finishRender()
+    // moves it into the pending frame.
+    WBufferUnlockPtr m_lockedCaptureBuffer;
     std::list<PendingFrame> m_pendingFrames;
 };
 

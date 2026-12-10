@@ -13,12 +13,26 @@
 #include "platformplugin/types.h"
 #include "private/wprivateaccessor_p.h"
 #include "wsgbatchrenderer_p.h"
+#include "wbufferdumper.h"
 
 #include <wlr_all.h>
 
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QRunnable>
 #include <QSGImageNode>
+#include <QQmlContext>
+#include <QRegularExpression>
+#include <QSGTransformNode>
+#include <QtQml/qqml.h>
+
 #include <private/qquickitem_p.h>
 #include <private/qsgplaintexture_p.h>
 #include <private/qrhi_p.h>
@@ -30,6 +44,7 @@
 #include <qobjectdefs.h>
 
 #include <algorithm>
+#include <memory>
 
 // QSGRenderer: access protected methods preprocess()/render() and private
 // bit-field members m_changed_emitted/m_is_rendering.
@@ -69,10 +84,11 @@ static_assert(sizeof(QSGRenderer) == 432,
     "QSGRenderer size changed — review qsgrenderer_p.h and update the bit-field accessor");
 #endif
 
-static inline WSGBatchRenderer::ShaderManager *rendererShaderManager(WSGBatchRenderer::Renderer *r) {
+static inline WAYLIB_SERVER_NAMESPACE::WSGBatchRenderer::ShaderManager *
+rendererShaderManager(WAYLIB_SERVER_NAMESPACE::WSGBatchRenderer::Renderer *r) {
     return r ? r->shaderManager() : nullptr;
 }
-static inline bool rendererUseDepthBuffer(const WSGBatchRenderer::Renderer *r) {
+static inline bool rendererUseDepthBuffer(const WAYLIB_SERVER_NAMESPACE::WSGBatchRenderer::Renderer *r) {
     return r && r->usesDepthBuffer();
 }
 static inline void rendererPreprocess(QSGRenderer *r) {
@@ -239,7 +255,12 @@ public:
             }
         }
 
+        // release() only bumps a counter and the entry stays in dataList, so
+        // released == 0 means another node still uses it: reusing it here
+        // would hand the same texture to two nodes.
         for (auto data : std::as_const(dataList)) {
+            if (data->released == 0)
+                continue;
             if (get()->check(data->data, std::forward<DataKeys>(keys)...)) {
                 data->released = 0;
                 return data;
@@ -465,9 +486,8 @@ public:
         bool ok = false;
 
         do {
-            if (forceDepthTest && Q_LIKELY(isBatchRenderer)) {
-                auto batchRenderer = static_cast<WSGBatchRenderer::Renderer*>(renderer);
-                if (auto sm = rendererShaderManager(batchRenderer)) {
+            if (forceDepthTest && Q_LIKELY(m_batchRenderer)) {
+                if (auto sm = rendererShaderManager(m_batchRenderer)) {
                     if (Q_LIKELY(!sm->pipelineCache.isEmpty())) {
                         QVector<std::pair<QRhiGraphicsPipeline*, bool>> tmp;
                         tmp.reserve(sm->pipelineCache.size());
@@ -530,7 +550,11 @@ private:
         // renderer is using depth test, and the other QSGRenderer is not finished render.
         // For an example: RhiNode to render its content nodes on an exists renderTarget.
         renderer = context->createRenderer(QSGRendererInterface::RenderMode2DNoDepthBuffer);
-        isBatchRenderer = dynamic_cast<WSGBatchRenderer::Renderer*>(renderer);
+        m_batchRenderer = dynamic_cast<WSGBatchRenderer::Renderer*>(renderer);
+        // This renderer only draws a small content/rotate tree into a known
+        // target. Compositor damage belongs on the output pass.
+        if (m_batchRenderer)
+            m_batchRenderer->setDamageMode(WSGBatchRenderer::Renderer::DamageMode::Off);
     }
 
     ~RhiManager() override {
@@ -573,8 +597,7 @@ private:
 
     QSGRenderContext *context;
     QSGRenderer *renderer;
-    bool isBatchRenderer = false;
-
+    WSGBatchRenderer::Renderer *m_batchRenderer = nullptr;
     QScopedPointer<Rhi> m_rhi;
 };
 
@@ -643,29 +666,60 @@ public:
         destroy();
     }
 
+    wlr_buffer *debugBuffer() const override {
+        auto t = texture.lock();
+        return (t && t->data) ? t->data->buffer : nullptr;
+    }
+
+    void updateCopyInfo(const QPoint &sourcePos, const QRect &copyRect,
+                        const QSize &targetSize, const QSize &textureSize)
+    {
+        m_copyInfo.sourcePos = sourcePos;
+        m_copyInfo.copyRect = copyRect;
+        m_copyInfo.targetSize = targetSize;
+        m_copyInfo.textureSize = textureSize;
+        m_copyInfo.scenePos = m_item ? m_item->mapToScene(QPointF(0, 0)) : QPointF();
+        m_copyInfo.itemSize = m_rect.size();
+        m_copyInfo.devicePixelRatio = effectiveDevicePixelRatio();
+        m_copyInfo.expansion = m_damageExpansion;
+        m_copyInfo.hasContent = contentNode != nullptr;
+        m_copyInfo.valid = true;
+        // The blur samples the item rect grown by the expansion, in target
+        // pixels: this is the region a backdrop change has to repaint whole.
+        const QRectF sampleLocal = m_rect.marginsAdded(m_damageExpansion);
+        const QPointF sampleTopLeft = renderMatrix.map(sampleLocal.topLeft()) * devicePixelRatio;
+        const QPointF sampleBottomRight = renderMatrix.map(sampleLocal.bottomRight()) * devicePixelRatio;
+        m_copyInfo.sampleRect = QRect(sampleTopLeft.toPoint(), sampleBottomRight.toPoint());
+        m_copyInfo.scissors = { };
+        if (auto *bufferRenderer = maybeBufferRenderer()) {
+            if (auto *batch = bufferRenderer->batchRenderer())
+                m_copyInfo.scissors = batch->damageScissors();
+        }
+    }
+
     StateFlags changedStates() const override {
         if (Q_UNLIKELY(renderData && !contentNode))
             return (RenderTargetState | ViewportState);
 
+        // The content pass sets its own viewport; report it so the enclosing
+        // renderer re-applies its state instead of assuming it is unchanged.
+        if (contentNode)
+            return ViewportState;
+
         return {0};
     }
 
-    // ###: Should disable DepthAwareRendering here, because
-    // if enable depth test, Qt will render the opaque nodes first,
-    // maybe an opaque node's z-order is higher than the render node,
-    // will get the wrong texture when copy texture in RhiNode::render.
-    // But the opaque node will be cover the wrong area to the
-    // RhiNode::renderTarget after RhiNode::render, but if you using
-    // MultiEffect's blur effect for the copied texture, the blur result
-    // will contains the opaque node's contains. Fortunately, this kind
-    // of problem is not very obvious.
-    //
-    // We should fix this bug in Qt in the future.
+    // This node samples the framebuffer behind it, so it must be drawn in
+    // strict painter's order. DepthAwareRendering lets the batch renderer take
+    // its optimized path, which draws opaque siblings that are in front of
+    // this node first; the copy would then contain content that is above the
+    // blitter and the blur would show it. The flag is only a hint, dropping it
+    // costs the optimized path and nothing else.
     RenderingFlags flags() const override {
         if (Q_UNLIKELY(!contentNode))
-            return BoundedRectRendering | DepthAwareRendering;
+            return BoundedRectRendering;
 
-        return DepthAwareRendering;
+        return { };
     }
 
     void releaseResources() override {
@@ -685,9 +739,9 @@ public:
 
     inline WBufferRenderer *maybeBufferRenderer() const {
         const auto currentRenderer = renderWindow()->currentRenderer();
-        if (!currentRenderer || !currentRenderer->currentRenderer())
+        if (!currentRenderer || !currentRenderer->renderer())
             return nullptr;
-        return renderTarget() == currentRenderer->currentRenderer()->renderTarget().rt
+        return renderTarget() == currentRenderer->renderer()->renderTarget().rt
                    ? currentRenderer
                    : nullptr;
     }
@@ -776,18 +830,31 @@ public:
         {
             auto format = attribs.format;
             auto modifier = attribs.modifier;
-            texture = manager->resolve(texture, ct->format(), std::move(format), std::move(modifier), pixelSize);
+            texture = manager->resolve(texture, ct->format(), std::move(format),
+                                       std::move(modifier), pixelSize);
         }
         if (Q_UNLIKELY(texture.expired())) {
             reset();
             return;
         }
-        auto texture = this->texture.lock();
-        Q_ASSERT(texture->data);
+        auto tex = texture.lock();
+        Q_ASSERT(tex->data);
+
+        if (sgTexture()->rhiTexture() != tex->data->rhiTexture) {
+            sgTexture()->setTexture(tex->data->rhiTexture);
+            doNotifyTextureChanged();
+        }
 
         if (renderData) {
-            if (!renderData->rt || sgTexture()->rhiTexture() != texture->data->rhiTexture) {
-                QRhiTextureRenderTargetDescription rtDesc(texture->data->rhiTexture);
+            QRhiTexture *need = tex->data->rhiTexture;
+            QRhiTexture *have = nullptr;
+            if (renderData->rt) {
+                const auto desc = renderData->rt->description();
+                if (desc.colorAttachmentCount() > 0)
+                    have = desc.colorAttachmentAt(0)->texture();
+            }
+            if (!renderData->rt || have != need) {
+                QRhiTextureRenderTargetDescription rtDesc(need);
                 const auto flags = QRhiTextureRenderTarget::PreserveColorContents
                     | QRhiTextureRenderTarget::PreserveDepthStencilContents;
                 auto newRT = rhi->rhi()->newTextureRenderTarget(rtDesc, flags);
@@ -810,32 +877,50 @@ public:
     }
 
     void render([[maybe_unused]] const RenderState *state) override {
-        auto texture = this->texture.lock();
-        if (Q_UNLIKELY(!texture))
+        auto tex = texture.lock();
+        if (Q_UNLIKELY(!tex))
             return;
-        auto rhiTexture = texture->data->rhiTexture;
+        auto rhiTexture = tex->data->rhiTexture;
 
         auto ct = currentRenderTexture();
         Q_ASSERT(ct);
 
+        // Every draw copies the compositor pixels under this blitter. The
+        // damage pass repaints the blur's whole sample region first, so the
+        // source is already the backdrop and nothing has to survive across
+        // frames.
+        qCDebug(lcWlRenderBuffer) << "extra-QRhi"
+                                  << (renderData ? "rotate-blit" : "copyTexture")
+                                  << rhiTexture->pixelSize()
+                                  << "blitter" << debugLabel()
+                                  << "rect" << m_rect;
         if (renderData) {
             renderData->texture.setTexture(ct);
             renderData->texture.setTextureSize(ct->pixelSize());
 
             const QPointF sourcePos = renderMatrix.map(m_rect.topLeft());
+            updateCopyInfo(sourcePos.toPoint(), {}, ct->pixelSize(), rhiTexture->pixelSize());
             renderData->imageNode->setRect(QRectF(-(devicePixelRatio - 1) * sourcePos, ct->pixelSize()));
 
             rhi->sync(rhiTexture->pixelSize(), &renderData->rootNode, renderMatrix.inverted(), {}, nullptr,
                       {rhiTexture->pixelSize().width() / float(m_rect.width() * devicePixelRatio),
                        rhiTexture->pixelSize().height() / float(m_rect.height() * devicePixelRatio)});
-            rhi->render(renderData->rt.get());
+            if (!rhi->render(renderData->rt.get())) {
+                qCDebug(lcWlRenderBuffer) << "extra-QRhi rotate-blit failed"
+                                          << rhiTexture->pixelSize();
+                return;
+            }
         } else {
             const QPoint sourcePos = (renderMatrix.map(m_rect.topLeft()) * devicePixelRatio).toPoint();
             const QRect sourceTextureRect(sourcePos, rhiTexture->pixelSize());
             const QRect renderTargetRect(QPoint(0, 0), ct->pixelSize());
             const QRect copySourceRect = sourceTextureRect.intersected(renderTargetRect);
-            if (copySourceRect.isEmpty())
+            if (copySourceRect.isEmpty()) {
+                qCDebug(lcWlRenderBuffer) << "extra-QRhi copy skipped, empty source"
+                                          << sourceTextureRect << "rt" << renderTargetRect;
                 return;
+            }
+            updateCopyInfo(sourcePos, copySourceRect, ct->pixelSize(), rhiTexture->pixelSize());
 
             auto rhi = this->rhi->rhi();
             auto rub = rhi->nextResourceUpdateBatch();
@@ -846,13 +931,20 @@ public:
             rub->copyTexture(rhiTexture, ct, desc);
 
             QRhiCommandBuffer *cb = nullptr;
-            if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
+            if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess) {
+                qCDebug(lcWlRenderBuffer) << "extra-QRhi beginOffscreenFrame failed"
+                                          << rhiTexture->pixelSize();
                 return;
+            }
             Q_ASSERT(cb);
 
             // TODO: needs vkCmdPipelineBarrier?
             cb->resourceUpdate(rub);
-            rhi->endOffscreenFrame();
+            if (rhi->endOffscreenFrame() != QRhi::FrameOpSuccess) {
+                qCDebug(lcWlRenderBuffer) << "extra-QRhi endOffscreenFrame failed"
+                                          << rhiTexture->pixelSize();
+                return;
+            }
         }
 
         if (sgTexture()->rhiTexture() != rhiTexture)
@@ -868,9 +960,8 @@ public:
             auto currentRenderer = maybeBufferRenderer();
             // If the source renderer enable depth test, we should enable depth test also,
             // to ensure the contentNode's z order on RenderMode2DNoDepthBuffer render mode.
-            const bool forceDepthTest = currentRenderer && currentRenderer->currentBatchRenderer()
-                                   && rendererUseDepthBuffer(currentRenderer->currentBatchRenderer());
-
+            const bool forceDepthTest = currentRenderer && currentRenderer->batchRenderer()
+                                   && rendererUseDepthBuffer(currentRenderer->batchRenderer());
             if (clipList() || inheritedOpacity() < 1.0) {
                 if (!node)
                     node.reset(new Node);
@@ -900,7 +991,7 @@ public:
                 overrideChildNodesTo(contentNode, childContainer);
 
                 rhi->sync(ct->pixelSize(), &node->rootNode, {}, *projectionMatrix(),
-                          currentRenderer ? currentRenderer->currentRenderer() : nullptr);
+                          currentRenderer ? currentRenderer->renderer() : nullptr);
                 qreal oldDPR;
                 QRhiCommandBuffer *oldCB;
                 if (rhi->preprocess(textureRT, oldDPR, oldCB)) {
@@ -918,12 +1009,11 @@ public:
 
                     rhi->render(oldDPR, oldCB, forceDepthTest);
                 }
-
                 restoreChildNodesTo(childContainer, contentNode);
             } else {
                 node.reset();
                 rhi->sync(ct->pixelSize(), contentNode, *this->matrix(), *projectionMatrix(),
-                          currentRenderer ? currentRenderer->currentRenderer() : nullptr);
+                          currentRenderer ? currentRenderer->renderer() : nullptr);
                 rhi->render(textureRT, forceDepthTest);
             }
 
@@ -989,7 +1079,7 @@ private:
 
         std::unique_ptr<QRhiTextureRenderTarget, QRhiTextureRenderTargetDeleter> rt;
         QSGRootNode rootNode;
-        QSGImageNode *imageNode;
+        QSGImageNode *imageNode = nullptr;
         QSGPlainTexture texture;
     };
 
@@ -1049,30 +1139,6 @@ WRenderBufferNode *WRenderBufferNode::createRhiNode(QQuickItem *item)
     return node;
 }
 
-class Q_DECL_HIDDEN QImageManager : public DataManager<QImageManager, QImage, QImage::Format, const QSize&>
-{
-    Q_OBJECT
-
-    friend class DataManager;
-
-    QImageManager(QQuickWindow *owner)
-        : DataManager<QImageManager, QImage, QImage::Format, const QSize&>(owner) {
-        Q_ASSERT(owner->findChildren<QImageManager*>(Qt::FindDirectChildrenOnly).size() == 1);
-    }
-
-    static bool check(QImage *image, QImage::Format format, const QSize &size) {
-        return image->format() == format && image->size() == size;
-    }
-
-    QImage *create(QImage::Format format, const QSize &size) {
-        return new QImage(size, format);
-    }
-
-    static void destroy(QImage *image) {
-        delete image;
-    }
-};
-
 class Q_DECL_HIDDEN SoftwareNode : public WRenderBufferNode {
 public:
     SoftwareNode(QQuickItem *item)
@@ -1093,7 +1159,7 @@ public:
 
     QImage toImage() const override
     {
-        return image.expired() ? QImage() : *image.lock()->data;
+        return image ? *image : QImage();
     }
 
     void render([[maybe_unused]] const RenderState *state) override {
@@ -1105,19 +1171,11 @@ public:
                                                                QSGRendererInterface::PainterResource));
         Q_ASSERT(p);
 
-        // const auto currentRenderer = window->currentRenderer();
-        // const auto sgRenderer = currentRenderer ? currentRenderer->currentRenderer() : nullptr;
-        const auto matrix = /*(sgRenderer && sgRenderer->renderTarget().paintDevice == p->device())
-            ? currentRenderer->currentWorldTransform() * (*this->matrix()) :*/ *this->matrix();
-        const auto oldManager = manager;
-        manager = QImageManager::resolveByOwner(manager, window);
-
-        if (oldManager != manager) {
-            texture()->setTexture(nullptr);
-            if (oldManager)
-                oldManager->release(image);
-            image.reset();
-        }
+        // QSGRenderNode::matrix() is the live item-to-root transform for
+        // this render().
+        if (const QMatrix4x4 *nodeMatrix = matrix())
+            m_sceneMatrix = *nodeMatrix;
+        const auto matrix = m_sceneMatrix;
 
         const bool hasRotation = matrix.flags().testAnyFlags(QMatrix4x4::Rotation2D | QMatrix4x4::Rotation);
         QSizeF size;
@@ -1152,14 +1210,13 @@ public:
             return;
         }
 
-        if (Q_UNLIKELY(sourceImage.isNull())) {
-            image = manager->resolve(image, QImage::Format_RGB30, pixelSize);
-        } else {
-            image = manager->resolve(image, sourceImage.format(), pixelSize);
-        }
+        const QImage::Format format = sourceImage.isNull()
+            ? QImage::Format_RGB30
+            : sourceImage.format();
+        if (!image || image->size() != pixelSize || image->format() != format)
+            image = std::make_unique<QImage>(pixelSize, format);
 
-        auto image = this->image.lock();
-        painter.begin(image->data);
+        painter.begin(image.get());
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
         painter.setCompositionMode(QPainter::CompositionMode_Source);
         auto transform = matrix.toTransform().inverted();
@@ -1177,7 +1234,7 @@ public:
 
         painter.end();
 
-        texture()->setImage(*image->data);
+        texture()->setImage(*image);
         // Ensuse always render on software renderer
         texture()->setHasAlphaChannel(true);
         doNotifyTextureChanged();
@@ -1192,19 +1249,15 @@ private:
         if (!texture()->image().isNull() && notifyTexture)
             doNotifyTextureChanged();
         texture()->setTexture(nullptr);
-        if (manager)
-            manager->release(image);
         image.reset();
     }
 
     void destroy() {
         reset(false);
-        manager = nullptr;
     }
 
     friend class WRenderBufferNode;
-    DataManagerPointer<QImageManager> manager;
-    std::weak_ptr<QImageManager::Data> image;
+    std::unique_ptr<QImage> image;
     QPainter painter;
 };
 
@@ -1230,6 +1283,21 @@ void WRenderBufferNode::resize(const QSizeF &size)
         return;
     m_size = size;
     m_rect = QRectF(QPointF(0, 0), m_size);
+}
+
+void WRenderBufferNode::setDamageExpansion(const QMargins &margins)
+{
+    const QMargins clamped(qMax(0, margins.left()), qMax(0, margins.top()),
+                           qMax(0, margins.right()), qMax(0, margins.bottom()));
+    if (m_damageExpansion == clamped)
+        return;
+    m_damageExpansion = clamped;
+    markDirty(DirtyGeometry);
+}
+
+void WRenderBufferNode::setDamageExpansion(int px)
+{
+    setDamageExpansion(QMargins(px, px, px, px));
 }
 
 void WRenderBufferNode::setContentItem(QQuickItem *item)
@@ -1260,18 +1328,171 @@ qreal WRenderBufferNode::effectiveDevicePixelRatio() const
     auto renderer = window->currentRenderer();
     if (!renderer)
         return window->effectiveDevicePixelRatio();
-    auto sgRenderer = renderer->currentRenderer();
+    auto sgRenderer = renderer->renderer();
     if (!sgRenderer || sgRenderer->renderTarget().rt != renderTarget())
         return window->effectiveDevicePixelRatio();
 
-    return renderer->currentDevicePixelRatio();
+    return renderer->devicePixelRatio();
+}
+
+QString WRenderBufferNode::debugLabel() const
+{
+    if (!m_item)
+        return QStringLiteral("(no item)");
+
+    static const QSet<QString> kGeneric{
+        QStringLiteral("blitter"),
+        QStringLiteral("root"),
+        QStringLiteral("content"),
+        QStringLiteral("contentLoader"),
+        QStringLiteral("background"),
+        QStringLiteral("parent"),
+    };
+
+    QStringList names;
+    for (QQuickItem *it = m_item; it; it = it->parentItem()) {
+        if (QQmlContext *ctx = qmlContext(it)) {
+            const QString id = ctx->nameForObject(it);
+            if (!id.isEmpty() && !kGeneric.contains(id) && !names.contains(id))
+                names.append(id);
+        }
+        const QString objName = it->objectName();
+        if (!objName.isEmpty() && !kGeneric.contains(objName) && !names.contains(objName))
+            names.append(objName);
+        if (names.size() >= 4)
+            break;
+    }
+
+    QString type = QString::fromUtf8(m_item->metaObject()->className());
+    const int qmlType = type.indexOf(QLatin1String("_QMLTYPE_"));
+    if (qmlType > 0)
+        type.truncate(qmlType);
+    const int qmlId = type.indexOf(QLatin1String("_QML_"));
+    if (qmlId > 0)
+        type.truncate(qmlId);
+
+    const QString size = QStringLiteral("%1x%2")
+                                 .arg(qRound(m_item->width()))
+                                 .arg(qRound(m_item->height()));
+    if (names.isEmpty())
+        return type + QLatin1Char(' ') + size;
+    return names.join(QLatin1Char('/')) + QLatin1Char(' ') + type + QLatin1Char(' ') + size;
+}
+
+void WRenderBufferNode::destroyWindowDataManagers(QQuickWindow *window)
+{
+    if (!window)
+        return;
+
+    // DataManagerBase has no Q_OBJECT. Copy the list: delete mutates children().
+    const QObjectList children = window->children();
+    for (QObject *child : children) {
+        if (dynamic_cast<DataManagerBase*>(child))
+            delete child;
+    }
+}
+
+static QMutex s_liveNodesMutex;
+static QList<WRenderBufferNode *> s_liveNodes;
+
+QList<WRenderBufferNode *> WRenderBufferNode::liveNodes()
+{
+    QMutexLocker locker(&s_liveNodesMutex);
+    return s_liveNodes;
+}
+
+static bool itemIsInside(QQuickItem *item, QQuickItem *root)
+{
+    for (auto *it = item; it; it = it->parentItem()) {
+        if (it == root)
+            return true;
+    }
+    return false;
+}
+
+static QJsonArray scissorsToJson(const QVector<QRect> &scissors)
+{
+    QJsonArray array;
+    for (const QRect &r : scissors)
+        array.append(QJsonArray{r.x(), r.y(), r.width(), r.height()});
+    return array;
+}
+
+int WRenderBufferNode::dumpTextures(QQuickWindow *window, const QString &dir,
+                                    QQuickItem *rootItem)
+{
+    auto *rw = qobject_cast<WOutputRenderWindow *>(window);
+    if (!rw || dir.isEmpty() || !QDir().mkpath(dir))
+        return 0;
+
+    // Render thread only: the nodes live on the scene-graph thread and their
+    // textures are backed by dmabuf buffers that need the renderer's context.
+    const auto nodes = liveNodes();
+    QFile json(QDir(dir).filePath(QStringLiteral("nodes.jsonl")));
+    if (!json.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        return 0;
+
+    int index = 0;
+    int dumped = 0;
+    for (auto *node : nodes) {
+        if (!node)
+            continue;
+        if (rootItem && !itemIsInside(node->debugItem(), rootItem))
+            continue;
+        const auto info = node->copyInfo();
+        const QString label = node->debugLabel();
+        QString file;
+        if (auto *buffer = node->debugBuffer()) {
+            QString name = label;
+            name.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_.-]+")),
+                         QStringLiteral("_"));
+            file = QStringLiteral("%1-%2.png").arg(index, 3, 10, QLatin1Char('0')).arg(name);
+            const auto result = WBufferDumper::dumpBufferToFile(buffer, rw->renderer(),
+                                                                QDir(dir).filePath(file));
+            if (result != WBufferDumper::DumpResult::Success)
+                file.clear();
+        }
+        const QJsonObject object {
+            {QStringLiteral("index"), index},
+            {QStringLiteral("label"), label},
+            {QStringLiteral("file"), file},
+            {QStringLiteral("rendered"), info.valid},
+            {QStringLiteral("hasEffectContent"), info.hasContent},
+            {QStringLiteral("scenePos"), QJsonArray{info.scenePos.x(), info.scenePos.y()}},
+            {QStringLiteral("itemSize"), QJsonArray{info.itemSize.width(), info.itemSize.height()}},
+            {QStringLiteral("devicePixelRatio"), info.devicePixelRatio},
+            {QStringLiteral("textureSize"), QJsonArray{info.textureSize.width(), info.textureSize.height()}},
+            {QStringLiteral("targetSize"), QJsonArray{info.targetSize.width(), info.targetSize.height()}},
+            {QStringLiteral("copyRect"), QJsonArray{info.copyRect.x(), info.copyRect.y(),
+                                                    info.copyRect.width(), info.copyRect.height()}},
+            {QStringLiteral("sourcePos"), QJsonArray{info.sourcePos.x(), info.sourcePos.y()}},
+            {QStringLiteral("damageExpansion"), QJsonArray{info.expansion.left(), info.expansion.top(),
+                                                           info.expansion.right(), info.expansion.bottom()}},
+            {QStringLiteral("sampleRect"), QJsonArray{info.sampleRect.x(), info.sampleRect.y(),
+                                                      info.sampleRect.width(), info.sampleRect.height()}},
+            {QStringLiteral("scissors"), scissorsToJson(info.scissors)},
+        };
+        json.write(QJsonDocument(object).toJson(QJsonDocument::Compact));
+        json.write("\n");
+        ++index;
+        if (!file.isEmpty())
+            ++dumped;
+    }
+    return dumped;
 }
 
 WRenderBufferNode::WRenderBufferNode(QQuickItem *item, QSGTexture *texture)
     : m_item(item)
     , m_texture(texture)
 {
+    QMutexLocker locker(&s_liveNodesMutex);
+    s_liveNodes.append(this);
+}
 
+WRenderBufferNode::~WRenderBufferNode()
+{
+    QMutexLocker locker(&s_liveNodesMutex);
+    s_liveNodes.removeOne(this);
 }
 
 WAYLIB_SERVER_END_NAMESPACE
