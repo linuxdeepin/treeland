@@ -88,6 +88,7 @@ public:
     bool framePending() const;
     bool willBeEnabled() const;
 
+    void invalidate();
     void resetState();
     void update();
     void scheduleFrame();

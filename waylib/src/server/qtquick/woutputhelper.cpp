@@ -43,9 +43,10 @@ public:
         // So, we don't need to listen to the damage signal."
         // (damage handled via wlr_output events.damage listener)
         QObject::connect(output, &WOutput::modeChanged, qq, [this] {
-            if (renderHelper)
+            if (renderHelper && this->output)
                 renderHelper->setSize(this->output->size());
         }, Qt::QueuedConnection); // reset buffer on later, because it's rendering
+        QObject::connect(output, &WOutput::beforeDestroy, qq, &WOutputHelper::invalidate);
     }
 
     ~WOutputHelperPrivate() {
@@ -69,6 +70,8 @@ public:
     wlr_buffer *acquireBuffer(wlr_swapchain **sc);
 
     inline void update() {
+        if (!output)
+            return;
         setContentIsDirty(true);
         wlr_output_schedule_frame(qwoutput());
     }
@@ -331,13 +334,22 @@ bool WOutputHelper::contentIsDirty() const
 bool WOutputHelper::needsFrame() const
 {
     W_DC(WOutputHelper);
-    return d->output->handle()->needs_frame;
+    return d->output ? d->output->handle()->needs_frame : false;
 }
 
 bool WOutputHelper::framePending() const
 {
     W_DC(WOutputHelper);
-    return d->output->handle()->frame_pending;
+    return d->output ? d->output->handle()->frame_pending : false;
+}
+
+void WOutputHelper::invalidate()
+{
+    W_D(WOutputHelper);
+    if (d->output) {
+        d->output->disconnect(this);
+        d->output = nullptr;
+    }
 }
 
 void WOutputHelper::resetState()
@@ -371,6 +383,8 @@ void WOutputHelper::update()
 void WOutputHelper::scheduleFrame()
 {
     W_D(WOutputHelper);
+    if (!d->output)
+        return;
     wlr_output_schedule_frame(d->qwoutput());
 }
 
@@ -387,7 +401,7 @@ bool WOutputHelper::willBeEnabled() const
     if (d->state.committed & WLR_OUTPUT_STATE_ENABLED) {
         return d->state.enabled;
     }
-    return d->output->isEnabled();
+    return d->output ? d->output->isEnabled() : false;
 }
 
 WAYLIB_SERVER_END_NAMESPACE

@@ -44,6 +44,7 @@ void WOutputViewportPrivate::initForOutput()
     QObject::connect(output, &WOutput::modeChanged, q, [this] {
         updateImplicitSize();
     });
+    QObject::connect(output, &WOutput::beforeDestroy, q, &WOutputViewport::invalidate);
 
     updateImplicitSize();
 }
@@ -114,13 +115,18 @@ WOutputViewport::~WOutputViewport()
 void WOutputViewport::invalidate()
 {
     W_D(WOutputViewport);
-    if (d->componentComplete && d->output && d->window) {
+    if (d->attached && d->output && d->window) {
         // detach() can synchronously notify layer changes after removing this
         // viewport from the render window. Mark it detached first so slots
         // querying layers during that notification don't look it up again.
         d->attached = false;
         d->outputWindow()->detach(this);
+    }
+    if (d->output) {
+        d->output->disconnect(this);
         d->output = nullptr;
+        if (d->bufferRenderer)
+            d->bufferRenderer->setOutput(nullptr);
     }
 }
 
