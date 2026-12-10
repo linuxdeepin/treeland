@@ -11,8 +11,7 @@ Popup {
     id: users
 
     property var count: UserModel.count
-    property var userItemHeight: 44
-    property var maxListHeight: userItemHeight * 5
+    readonly property real maxListHeight: (listv.currentItem?.implicitHeight ?? 44) * 5
     property var lastCheckedIndex: -1
 
     signal otherUserRequested()
@@ -71,8 +70,8 @@ Popup {
 
         delegate: CheckDelegate {
             id: singleUser
-            height: 44
-            width: 220
+            height: implicitHeight
+            width: ListView.view ? ListView.view.width : 220
             padding: 4
             focus: true
 
@@ -176,15 +175,18 @@ Popup {
 
                 Column {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 36
                     Layout.alignment: Qt.AlignVCenter
                     Text {
                         id: displayUserName
+                        width: parent.width
+                        elide: Text.ElideRight
                         text: model.realName.length === 0 ? model.name : model.realName
                         color: singleUser.ListView.isCurrentItem ? "white" : "black"
                         font: D.DTK.fontManager.t8
                     }
                     Text {
+                        width: parent.width
+                        elide: Text.ElideRight
                         text: model.identity
                         color: singleUser.ListView.isCurrentItem ? Qt.rgba(1, 1, 1,0.7)
                                                                  : Qt.rgba(0, 0, 0, 0.6)
@@ -217,8 +219,8 @@ Popup {
 
         footer: CheckDelegate {
             id: otherUserItem
-            height: WaylandServer.globalConfig.showOtherUserOption ? 44 : 0
-            width: 220
+            height: visible ? implicitHeight : 0
+            width: ListView.view ? ListView.view.width : 220
             padding: 4
             focus: true
             indicator: null
@@ -240,9 +242,10 @@ Popup {
 
                 Column {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 36
                     Layout.alignment: Qt.AlignVCenter
                     Text {
+                        width: parent.width
+                        elide: Text.ElideRight
                         text: qsTr("Other…")
                         color: otherUserItem.ListView.isCurrentItem ? "white" : "black"
                         font: D.DTK.fontManager.t8

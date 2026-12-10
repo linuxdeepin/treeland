@@ -115,6 +115,7 @@ FocusScope {
     QuickAction {
         id: quickAction
         visible: !root.powerVisible
+        width: Math.max(400, implicitWidth)
         anchors {
             verticalCenter : parent.verticalCenter
             right: leftComp.right

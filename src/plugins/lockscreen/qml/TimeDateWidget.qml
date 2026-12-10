@@ -9,6 +9,10 @@ import org.deepin.dtk 1.0 as D
 Control {
     id: timedataWidget
 
+    leftPadding: 20
+    implicitWidth: Math.ceil(leftPadding + Math.max(timeText.implicitWidth, dateText.implicitWidth))
+    implicitHeight: Math.ceil(timeText.implicitHeight + dateText.implicitHeight)
+
     property date currentDate: new Date()
     property var currentLocale: Qt.locale()
 
@@ -33,7 +37,7 @@ Control {
 
         anchors {
             left: parent.left
-            leftMargin: 20
+            leftMargin: timedataWidget.leftPadding
             top: parent.top
         }
     }
@@ -45,8 +49,7 @@ Control {
         color: palette.windowText
 
         anchors {
-            left: parent.left
-            leftMargin: 20
+            left: timeText.left
             top: timeText.bottom
         }
     }

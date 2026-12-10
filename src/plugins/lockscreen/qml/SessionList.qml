@@ -42,6 +42,7 @@ Popup {
         }
 
         delegate: Item {
+            id: sessionDelegate
             required property string name
             required property int index
             width: parent.width
@@ -85,8 +86,9 @@ Popup {
                     }
                 }
                 Text {
-                    text: name
+                    text: sessionDelegate.name
                     Layout.fillWidth: true
+                    elide: Text.ElideRight
                 }
                 Image {
                     // logined

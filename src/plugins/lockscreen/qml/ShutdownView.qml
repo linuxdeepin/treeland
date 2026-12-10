@@ -50,7 +50,7 @@ FocusScope {
     PowerList {
         id: powerList
         width: parent.width
-        height: 140
+        height: implicitHeight
         anchors {
             top: parent.top
             topMargin: parent.height / 5 * 2

@@ -15,8 +15,5 @@ Column {
             let user = UserModel.get(UserModel.currentUserName)
             return user.locale
         }
-        width: 400
-        height: 157
     }
 }
-
