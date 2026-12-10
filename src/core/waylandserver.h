@@ -31,6 +31,7 @@
 #include <QList>
 #include <QMap>
 #include <QEvent>
+#include <QFont>
 
 #include <memory>
 #include <optional>
@@ -409,6 +410,9 @@ private:
     void applyCurrentUserConfig(const QString &userName,
                                 TreelandUserConfig *config,
                                 SeatUserDConfig *seatConfig);
+    void updateApplicationFontConfig();
+    void setApplicationFontConfig(TreelandUserConfig *config);
+    void syncApplicationFont();
     SurfaceWrapper *keyboardFocusSurface() const;
     void setActivatedSurface(SurfaceWrapper *newActivateSurface,
                              WSeat *seat = nullptr,
@@ -441,6 +445,8 @@ private:
     void onEffectConfigDestroyed(QObject *obj);
     QHash<const TreelandUserConfig *, EffectMask> m_effectMasks;
     TreelandUserConfig *m_config = nullptr;
+    const QFont m_defaultApplicationFont;
+    TreelandUserConfig *m_applicationFontConfig = nullptr;
     TreelandConfig *m_globalConfig = nullptr;
     Treeland::Treeland *m_treeland = nullptr;
     FpsDisplayManager *m_fpsManager = nullptr;

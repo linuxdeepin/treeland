@@ -95,6 +95,7 @@
 
 #include <DGuiApplicationHelper>
 
+#include <QGuiApplication>
 #include <QLoggingCategory>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -111,6 +112,7 @@ WaylandServer *WaylandServer::m_instance = nullptr;
 WaylandServer::WaylandServer(QObject *parent)
     : QObject(parent)
     , WObject()
+    , m_defaultApplicationFont(QGuiApplication::font())
     , m_sessionManager(new SessionManager(this))
     , m_renderWindow(new WOutputRenderWindow(this))
     , m_server(new WServer(this))
@@ -540,11 +542,79 @@ void WaylandServer::initializeWallpaper()
 void WaylandServer::applyActiveSessionConfig()
 {
     auto *session = activeSession();
+    updateApplicationFontConfig();
     if (!session || !configurationReady(session->config()))
         return;
     auto *seatConfig = DConfigManager::instance()->userSeatConfig(session->uid(), seat()->name());
     applyCurrentUserConfig(session->username(), session->config(),
                            configurationReady(seatConfig) ? seatConfig : nullptr);
+}
+
+void WaylandServer::updateApplicationFontConfig()
+{
+#ifndef DISABLE_DDM
+    if (m_userModel) {
+        if (const auto user = m_userModel->currentUser()) {
+            setApplicationFontConfig(
+                DConfigManager::instance()->userConfig(static_cast<uint>(user->UID())));
+            return;
+        }
+    }
+#endif
+
+    auto *session = activeSession();
+    setApplicationFontConfig(session && session != m_sessionManager->globalSession().get()
+                                 ? session->config() : nullptr);
+}
+
+void WaylandServer::setApplicationFontConfig(TreelandUserConfig *config)
+{
+    if (config == m_applicationFontConfig)
+        return;
+
+    if (m_applicationFontConfig) {
+        disconnect(m_applicationFontConfig, &TreelandUserConfig::fontChanged,
+                   this, &WaylandServer::syncApplicationFont);
+        disconnect(m_applicationFontConfig, &TreelandUserConfig::fontSizeChanged,
+                   this, &WaylandServer::syncApplicationFont);
+        disconnect(m_applicationFontConfig, &TreelandUserConfig::configInitializeSucceed,
+                   this, &WaylandServer::syncApplicationFont);
+        disconnect(m_applicationFontConfig, &TreelandUserConfig::configInitializeFailed,
+                   this, &WaylandServer::syncApplicationFont);
+    }
+
+    m_applicationFontConfig = config;
+    if (config) {
+        connect(config, &TreelandUserConfig::fontChanged,
+                this, &WaylandServer::syncApplicationFont);
+        connect(config, &TreelandUserConfig::fontSizeChanged,
+                this, &WaylandServer::syncApplicationFont);
+        connect(config, &TreelandUserConfig::configInitializeSucceed,
+                this, &WaylandServer::syncApplicationFont);
+        connect(config, &TreelandUserConfig::configInitializeFailed,
+                this, &WaylandServer::syncApplicationFont);
+    }
+    syncApplicationFont();
+}
+
+void WaylandServer::syncApplicationFont()
+{
+    // Keep the font of the previous config until the selected user's stored
+    // values are loaded, so switching users does not flash the default font.
+    if (m_applicationFontConfig && !configurationReady(m_applicationFontConfig))
+        return;
+
+    QFont font = m_defaultApplicationFont;
+    if (m_applicationFontConfig && m_applicationFontConfig->isInitializeSucceeded()) {
+        const auto family = m_applicationFontConfig->font();
+        if (!family.isEmpty())
+            font.setFamily(family);
+
+        const auto size = m_applicationFontConfig->fontSize();
+        if (size > 0)
+            font.setPointSizeF(size / 10.0);
+    }
+    QGuiApplication::setFont(font);
 }
 
 void WaylandServer::applyCurrentUserConfig(const QString &userName,
@@ -734,6 +804,10 @@ void WaylandServer::init(Treeland::Treeland *treeland, uint initialUid)
     m_lockScreenManager->setGreeterProxy(m_greeterProxy);
     m_userModel = engine->singletonInstance<UserModel *>("Treeland", "UserModel");
     m_sessionModel = engine->singletonInstance<SessionModel *>("Treeland", "SessionModel");
+    connect(m_userModel,
+            &UserModel::currentUserNameChanged,
+            this,
+            &WaylandServer::updateApplicationFontConfig);
     // The lockscreen shows one user at a time; switching the shown user changes
     // whether it is a locked session or the login screen.
     connect(m_userModel,
