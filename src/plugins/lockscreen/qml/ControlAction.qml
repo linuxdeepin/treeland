@@ -130,7 +130,7 @@ RowLayout {
             PowerList {
                 id: innerPowerList
                 width: rootItem.width
-                height: 140
+                height: implicitHeight
                 x: 0
                 y: rootItem.height / 5 * 2
             }
