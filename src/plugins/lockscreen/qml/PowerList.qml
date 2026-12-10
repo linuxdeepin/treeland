@@ -96,6 +96,13 @@ FocusScope {
         id: layout
         spacing: 100
         anchors.centerIn: parent
+
+        // The row is laid out in logical pixels, so a scaled output gives it
+        // less room than the design size needs: 200% on a 1920-wide screen
+        // leaves 960 logical pixels for a row of 1100. Scale the row down as a
+        // whole when it does not fit, and keep the design size when it does.
+        readonly property real sideMargin: 24
+        scale: Math.min(1, (root.width - 2 * sideMargin) / implicitWidth)
         Repeater {
             model: ObjectModel {
                 id: objModel
