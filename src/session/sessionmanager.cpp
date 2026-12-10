@@ -256,13 +256,16 @@ void SessionManager::removeSession(std::shared_ptr<Session> session)
 
     session->beginShutdown();
     if (m_activeSession.lock() == session) {
+        auto *server = WaylandServer::instance();
         const auto fallback = globalSession();
-        if (fallback && fallback != session)
+        if (fallback && fallback != session) {
             updateActiveUserSession(fallback->username(), fallback->id());
-        else
+        } else {
             m_activeSession.reset();
+            server->setApplicationFontConfig(nullptr);
+        }
         session->workspace()->clearActivedSurface();
-        WaylandServer::instance()->activateSurface(nullptr);
+        server->activateSurface(nullptr);
     }
 
     // Keep the Session registered throughout resource destruction so callbacks
