@@ -218,6 +218,12 @@ public:
      */
     void syncHasActiveSession();
 
+    /**
+     * @brief Activate the desktop of the user running Treeland
+     * Without DDM no daemon message creates it, so do it from the user's logind session.
+     */
+    void activateRunningUserSession();
+
     void bindLockScreenManager(LockScreenManager *manager);
 
 public Q_SLOTS:
