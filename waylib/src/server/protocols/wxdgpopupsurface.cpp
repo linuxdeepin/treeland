@@ -199,6 +199,40 @@ QPointF WXdgPopupSurface::getPopupPosition() const
             static_cast<qreal>(wpopup->current.geometry.y - wpopup->base->geometry.y)};
 }
 
+QPointF WXdgPopupSurface::getToplevelAnchorPoint() const
+{
+    W_DC(WXdgPopupSurface);
+    auto *wpopup = d->handle();
+    Q_ASSERT(wpopup);
+
+    // Reuse wlroots's positioner evaluation with zero size so gravity is a
+    // no-op and anchorBox.{x,y} equals the canonical anchor + offset point.
+    wlr_xdg_positioner_rules anchorRules = wpopup->scheduled.rules;
+    anchorRules.size = { 0, 0 };
+    wlr_box anchorBox {};
+    wlr_xdg_positioner_rules_get_geometry(&anchorRules, &anchorBox);
+
+    // wlr_xdg_popup_get_toplevel_coords() asserts every popup in the ancestor
+    // chain has a non-null parent.
+    bool validChain = wpopup->parent != nullptr;
+    for (wlr_surface *cur = wpopup->parent; cur; ) {
+        auto *xdg = wlr_xdg_surface_try_from_wlr_surface(cur);
+        if (!xdg || xdg->role != WLR_XDG_SURFACE_ROLE_POPUP || !xdg->popup)
+            break;
+        if (!xdg->popup->parent) {
+            validChain = false;
+            break;
+        }
+        cur = xdg->popup->parent;
+    }
+
+    int toplevelX = anchorBox.x;
+    int toplevelY = anchorBox.y;
+    if (validChain)
+        wlr_xdg_popup_get_toplevel_coords(wpopup, anchorBox.x, anchorBox.y, &toplevelX, &toplevelY);
+    return QPointF(toplevelX, toplevelY);
+}
+
 void WXdgPopupSurface::unconstrainFromBox(const QRect &box)
 {
     W_D(WXdgPopupSurface);

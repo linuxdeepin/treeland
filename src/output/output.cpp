@@ -722,6 +722,8 @@ void Output::removeSurface(SurfaceWrapper *surface)
         desktop->outputs()->outputState(this)->removeSurface(surface);
     surface->disconnect(this);
 
+    if (auto *item = surface->surfaceItem())
+        item->disconnect(this);
     if (auto *shell = surface->shellSurface()) {
         shell->disconnect(this);
         if (auto *wSurface = shell->surface())
@@ -1203,15 +1205,22 @@ void Output::unconstrainPopupSurface(SurfaceWrapper *surface)
         return;
     }
 
-    const Output *targetOutput = (root->type() == SurfaceWrapper::Type::Layer && root->ownsOutput())
-        ? root->ownsOutput()
-        : this;
+    auto *rootContainer = WaylandServer::instance()->rootSurfaceContainer();
+    Output *targetOutput = rootContainer ? rootContainer->outputForPopup(surface) : nullptr;
+    if (!targetOutput)
+        targetOutput = this;
     if (targetOutput->geometry().isEmpty())
         return;
+
     // Convert the output rect into coordinates relative to the root surface.
     const QPointF rootOrigin = root->position() + root->mapFromSurface(QPointF(0, 0));
     const QRectF localOutput = targetOutput->geometry().translated(-rootOrigin);
     xdgPopup->unconstrainFromBox(localOutput.toRect());
+
+    // Keep ownsOutput in sync when a cross-output reposition moves the popup
+    // onto another output so wl_surface.enter / scale match its actual output.
+    if (targetOutput != this && surface->ownsOutput() == this)
+        surface->setOwnsOutput(targetOutput);
 }
 
 void Output::adjustToOutputBounds(QPointF &pos, const QRectF &normalGeo, const QRectF &outputRect) const
