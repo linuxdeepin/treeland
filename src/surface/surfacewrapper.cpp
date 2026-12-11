@@ -228,6 +228,9 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     setNoDecoration(false);
     updateHasActiveCapability(ActiveControlState::HasActivateCapability, true);
     updateHasActiveCapability(ActiveControlState::MappedOrSplash, true); // Splash is true
+    // The local splash provides focus until a mapped client surface takes over.
+    updateFocusControlState(FocusControlState::Mapped, true);
+    updateFocusControlState(FocusControlState::HasFocusCapability, m_prelaunchSplash != nullptr);
 }
 
 bool SurfaceWrapper::isEffectEnabled(EffectLevel::Feature feature) const
@@ -683,6 +686,10 @@ void SurfaceWrapper::convertToNormalSurface(WToplevelSurface *shellSurface, Type
         return;
     }
 
+    // Revoke local splash focus through the state update path before changing
+    // type. setup() restores it only after the real surface item is initialized.
+    updateFocusControlState(FocusControlState::Mapped, false);
+
     // Assign new shell surface (QPointer auto-detects destruction)
     m_shellSurface = shellSurface;
     m_type = type;
@@ -734,16 +741,17 @@ void SurfaceWrapper::updateActiveState()
 
 void SurfaceWrapper::setFocus(bool focus, Qt::FocusReason reason)
 {
-    // No surfaceItem in prelaunch mode -> early return
-    if (!m_surfaceItem) {
+    // Prelaunch splashes use a local QML item until the client surface exists.
+    QQuickItem *focusItem = m_surfaceItem ? m_surfaceItem : m_prelaunchSplash.data();
+    if (!focusItem) {
         qCDebug(lcTlSurface) << "setFocus called but m_surfaceItem is null, appId:" << m_appId;
         return;
     }
 
     if (focus)
-        m_surfaceItem->forceActiveFocus(reason);
+        focusItem->forceActiveFocus(reason);
     else
-        m_surfaceItem->setFocus(false, reason);
+        focusItem->setFocus(false, reason);
 }
 
 void SurfaceWrapper::syncPrelaunchMappedState()
@@ -2760,6 +2768,8 @@ void SurfaceWrapper::minimize(bool onAnimation)
     m_minimized = true;
 
     if (!m_shellSurface) {
+        updateHasActiveCapability(ActiveControlState::UnMinimized, false);
+        updateFocusControlState(FocusControlState::UnMinimized, false);
         updateVisible();
         return;
     }
@@ -2803,6 +2813,8 @@ void SurfaceWrapper::restoreFromMinimized(bool onAnimation)
     m_minimized = false;
 
     if (!m_shellSurface) {
+        updateFocusControlState(FocusControlState::UnMinimized, true);
+        updateHasActiveCapability(ActiveControlState::UnMinimized, true);
         updateVisible();
     } else {
         if (modal() && m_parentSurface && m_parentSurface->isMinimized())

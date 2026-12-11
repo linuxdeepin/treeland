@@ -153,12 +153,12 @@ SurfaceWrapper *FocusController::keyboardFocusSurface() const
         return nullptr;
     }
 
-    auto surface = qobject_cast<WSurfaceItem *>(item->parent());
-    if (!surface) {
-        return nullptr;
-    }
+    if (auto *surface = qobject_cast<WSurfaceItem *>(item->parent()))
+        return qobject_cast<SurfaceWrapper *>(surface->parent());
 
-    return qobject_cast<SurfaceWrapper *>(surface->parent());
+    // A prelaunch splash is a direct child of its wrapper, without a WSurfaceItem.
+    auto *wrapper = qobject_cast<SurfaceWrapper *>(item->parent());
+    return wrapper && wrapper->prelaunchSplash() == item ? wrapper : nullptr;
 }
 
 SurfaceWrapper *FocusController::activatedSurface() const
