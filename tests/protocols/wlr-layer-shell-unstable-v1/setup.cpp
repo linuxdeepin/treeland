@@ -146,11 +146,10 @@ extern "C" void layer_shell_read_popup_state(void *data) {
     layer_shell_popup_state state {};
     auto *layer = g_parent_popup ? g_parent_popup->parentSurface() : nullptr;
     auto *output = layer ? layer->ownsOutput() : nullptr;
-    if (output && layer && g_parent_popup && g_child_popup) {
+    if (output && layer && g_parent_popup) {
         const QRectF outGeo = output->geometry();
         const QRectF layerGeo = layer->geometry();
         const QRectF parentGeo = g_parent_popup->normalGeometry();
-        const QRectF childGeo = g_child_popup->normalGeometry();
         state.ready = 1;
         state.output_x = qRound(outGeo.x());
         state.output_y = qRound(outGeo.y());
@@ -164,10 +163,14 @@ extern "C" void layer_shell_read_popup_state(void *data) {
         state.parent_y = qRound(parentGeo.y());
         state.parent_w = qRound(parentGeo.width());
         state.parent_h = qRound(parentGeo.height());
-        state.child_x = qRound(childGeo.x());
-        state.child_y = qRound(childGeo.y());
-        state.child_w = qRound(childGeo.width());
-        state.child_h = qRound(childGeo.height());
+        if (g_child_popup) {
+            const QRectF childGeo = g_child_popup->normalGeometry();
+            state.child_ready = 1;
+            state.child_x = qRound(childGeo.x());
+            state.child_y = qRound(childGeo.y());
+            state.child_w = qRound(childGeo.width());
+            state.child_h = qRound(childGeo.height());
+        }
     }
     *static_cast<layer_shell_popup_state *>(data) = state;
 }

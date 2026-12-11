@@ -360,24 +360,12 @@ void RootSurfaceContainer::addBySubContainer(SurfaceContainer *sub, SurfaceWrapp
         setupSurfaceRequestHandlers(surface);
 
         if (!surface->ownsOutput()) {
-            auto parentSurface = surface->parentSurface();
-            auto output = parentSurface ? parentSurface->ownsOutput() : cursorOutput();
-            if (!output)
-                output = primaryOutput();
-
-            if (auto xdgPopupSurface = qobject_cast<WXdgPopupSurface *>(surface->shellSurface())) {
-                if (parentSurface->type() != SurfaceWrapper::Type::Layer) {
-                    // If parentSurface is Layer surface, follow parentSurface->ownsOutput
-                    // getPopupPosition() is in the parent's surface coordinates;
-                    // map it through the parent wrapper (content offset + paddings).
-                    auto pos = parentSurface->position()
-                        + parentSurface->mapFromSurface(xdgPopupSurface->getPopupPosition());
-                    if (auto op = wlr_output_layout_output_at(m_outputLayout->handle(), pos.x(), pos.y()))
-                        output =
-                            WaylandServer::instance()->getOutput(WOutput::fromHandle(op));
-                }
+            Output *output = outputForPopup(surface);
+            if (!output) {
+                auto *parentSurface = surface->parentSurface();
+                output = parentSurface ? parentSurface->ownsOutput() : cursorOutput();
             }
-            surface->setOwnsOutput(output);
+            surface->setOwnsOutput(output ? output : primaryOutput());
         }
 
         connect(surface, &SurfaceWrapper::geometryChanged, this, [this, surface] {
@@ -481,6 +469,33 @@ Output *RootSurfaceContainer::outputAt(const QPointF &pos) const
         return nullptr;
 
     return WaylandServer::instance()->getOutput(WOutput::fromHandle(o));
+}
+
+Output *RootSurfaceContainer::outputForPopup(SurfaceWrapper *surface) const
+{
+    auto *xdgPopup = qobject_cast<WXdgPopupSurface *>(surface->shellSurface());
+    if (!xdgPopup)
+        return nullptr;
+
+    SurfaceWrapper *root = surface->parentSurface();
+    while (root && root->type() == SurfaceWrapper::Type::XdgPopup)
+        root = root->parentSurface();
+    if (!root)
+        return nullptr;
+
+    if (root->type() == SurfaceWrapper::Type::Layer)
+        return root->ownsOutput();
+
+    const QPointF globalAnchor =
+        root->position() + root->mapFromSurface(xdgPopup->getToplevelAnchorPoint());
+    if (auto *out = outputAt(globalAnchor))
+        return out;
+
+    double lx = 0.0;
+    double ly = 0.0;
+    wlr_output_layout_closest_point(m_outputLayout->handle(), nullptr,
+                                    globalAnchor.x(), globalAnchor.y(), &lx, &ly);
+    return outputAt(QPointF(lx, ly));
 }
 
 Output *RootSurfaceContainer::primaryOutput() const

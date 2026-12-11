@@ -9,8 +9,231 @@
 #include "treeland-workspace-owns-output.h"
 #include "xdg-toplevel-client.h"
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+struct popup_surface_events {
+    uint32_t serial;
+    unsigned int configure;
+};
+
+static void on_popup_xdg_configure(void *data, struct xdg_surface *surface, uint32_t serial)
+{
+    (void)surface;
+    struct popup_surface_events *ev = data;
+    ev->serial = serial;
+    ev->configure++;
+}
+
+static const struct xdg_surface_listener popup_xdg_cb = {
+    .configure = on_popup_xdg_configure,
+};
+
+struct popup_events {
+    int32_t x;
+    int32_t y;
+    unsigned int configure;
+    unsigned int repositioned;
+    uint32_t token;
+};
+
+static void on_popup_configure(void *data, struct xdg_popup *popup,
+                               int32_t x, int32_t y, int32_t width, int32_t height)
+{
+    (void)popup;
+    (void)width;
+    (void)height;
+    struct popup_events *ev = data;
+    ev->x = x;
+    ev->y = y;
+    ev->configure++;
+}
+
+static void on_popup_done(void *data, struct xdg_popup *popup)
+{
+    (void)data;
+    (void)popup;
+}
+
+static void on_popup_repositioned(void *data, struct xdg_popup *popup, uint32_t token)
+{
+    (void)popup;
+    struct popup_events *ev = data;
+    ev->repositioned++;
+    ev->token = token;
+}
+
+static const struct xdg_popup_listener popup_cb = {
+    .configure = on_popup_configure,
+    .popup_done = on_popup_done,
+    .repositioned = on_popup_repositioned,
+};
+
+static struct wl_buffer *create_popup_buffer(struct wl_shm *shm, int w, int h)
+{
+    char name[] = "/treeland-cross-popup-XXXXXX";
+    int fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+    if (fd < 0)
+        return NULL;
+    shm_unlink(name);
+    const int stride = w * 4;
+    const int size = stride * h;
+    if (ftruncate(fd, size) < 0) {
+        close(fd);
+        return NULL;
+    }
+    void *p = mmap(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED) {
+        close(fd);
+        return NULL;
+    }
+    memset(p, 0xff, (size_t)size);
+    struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
+    struct wl_buffer *buf = pool
+        ? wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_ARGB8888)
+        : NULL;
+    if (pool)
+        wl_shm_pool_destroy(pool);
+    munmap(p, (size_t)size);
+    close(fd);
+    return buf;
+}
+
+static struct xdg_positioner *make_popup_positioner(struct xdg_wm_base *wm_base,
+                                                    int anchor_x, int anchor_y,
+                                                    int offset_x, int offset_y)
+{
+    struct xdg_positioner *pos = xdg_wm_base_create_positioner(wm_base);
+    if (!pos)
+        return NULL;
+    xdg_positioner_set_size(pos, 200, 160);
+    xdg_positioner_set_anchor_rect(pos, anchor_x, anchor_y, 1, 1);
+    xdg_positioner_set_offset(pos, offset_x, offset_y);
+    xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+    xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+    xdg_positioner_set_constraint_adjustment(
+        pos,
+        XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X
+            | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X
+            | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y
+            | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+    return pos;
+}
+
+static int test_cross_output_popup(struct client_connection *conn,
+                                   struct xdg_toplevel_client *tc,
+                                   const struct workspace_owns_output_state *st)
+{
+    int failed = 1;
+    struct xdg_wm_base *wm_base = client_bind(conn, "xdg_wm_base", &xdg_wm_base_interface, 3);
+    struct wl_surface *surface = NULL;
+    struct xdg_surface *xdg = NULL;
+    struct xdg_popup *popup = NULL;
+    struct wl_buffer *buffer = NULL;
+    struct xdg_positioner *pos = NULL;
+    struct popup_surface_events xdg_ev = { 0 };
+    struct popup_events pop_ev = { 0 };
+    struct workspace_owns_output_popup_state ps = { 0 };
+
+    if (!wm_base) {
+        TEST_ERROR("workspace-owns-output: missing xdg_wm_base v3 for popup test\n");
+        goto cleanup;
+    }
+
+    /* Toplevel spans output 0 and output 1 while owning output 0. Open a popup
+     * on the output 1 side via set_offset(): it must stay on output 1 instead
+     * of being pulled back into output 0. */
+    pos = make_popup_positioner(wm_base, 0, 0, 550, 40);
+    surface = wl_compositor_create_surface(tc->compositor);
+    xdg = (pos && surface) ? xdg_wm_base_get_xdg_surface(wm_base, surface) : NULL;
+    popup = xdg ? xdg_surface_get_popup(xdg, tc->xdg_surface, pos) : NULL;
+    if (!popup)
+        goto cleanup;
+    xdg_surface_add_listener(xdg, &popup_xdg_cb, &xdg_ev);
+    xdg_popup_add_listener(popup, &popup_cb, &pop_ev);
+    wl_surface_commit(surface);
+    if (wl_display_roundtrip(conn->display) < 0 || !xdg_ev.configure || !pop_ev.configure)
+        goto cleanup;
+    if (pop_ev.x != 550) {
+        TEST_ERROR("workspace-owns-output: cross-output popup pulled back: cfg.x=%d (expected 550)\n",
+                   pop_ev.x);
+        goto cleanup;
+    }
+    xdg_surface_ack_configure(xdg, xdg_ev.serial);
+    buffer = create_popup_buffer(tc->shm, 200, 160);
+    if (!buffer)
+        goto cleanup;
+    wl_surface_attach(surface, buffer, 0, 0);
+    wl_surface_damage(surface, 0, 0, 200, 160);
+    wl_surface_commit(surface);
+    if (wl_display_roundtrip(conn->display) < 0)
+        goto cleanup;
+    if (!invoke_on_server_thread(workspace_owns_output_read_popup, &ps)
+        || !ps.valid || ps.owns != 1 || ps.x != st->geometry_x + 550) {
+        TEST_ERROR("workspace-owns-output: initial cross-output popup state mismatch: "
+                   "valid=%d owns=%d x=%d (expected owns=1 x=%d)\n",
+                   ps.valid, ps.owns, ps.x, st->geometry_x + 550);
+        goto cleanup;
+    }
+
+    /* Reposition the same popup onto the output 0 side and verify ownsOutput
+     * migrates to output 0, then reposition back to output 1. */
+    const int targets[2][4] = {
+        { 0, 0, 100, 0 },   /* offset 100 -> output 0 */
+        { 600, 40, 0, 1 },  /* anchor 600 -> output 1 */
+    };
+    for (int i = 0; i < 2; ++i) {
+        xdg_positioner_destroy(pos);
+        pos = make_popup_positioner(wm_base, targets[i][0], targets[i][1],
+                                    targets[i][2], i == 0 ? 40 : 0);
+        if (!pos)
+            goto cleanup;
+        const int expected_x = targets[i][0] + targets[i][2];
+        const int expected_owns = targets[i][3];
+        const uint32_t token = (uint32_t)(10 + i);
+        const unsigned int prev_cfg = pop_ev.configure;
+        xdg_popup_reposition(popup, pos, token);
+        if (wl_display_roundtrip(conn->display) < 0
+            || pop_ev.token != token || pop_ev.configure <= prev_cfg
+            || pop_ev.x != expected_x) {
+            TEST_ERROR("workspace-owns-output: reposition[%d] failed: token=%u cfg.x=%d (expected %d)\n",
+                       i, pop_ev.token, pop_ev.x, expected_x);
+            goto cleanup;
+        }
+        xdg_surface_ack_configure(xdg, xdg_ev.serial);
+        wl_surface_commit(surface);
+        if (wl_display_roundtrip(conn->display) < 0)
+            goto cleanup;
+        if (!invoke_on_server_thread(workspace_owns_output_read_popup, &ps)
+            || !ps.valid || ps.owns != expected_owns || ps.x != st->geometry_x + expected_x) {
+            TEST_ERROR("workspace-owns-output: reposition[%d] state mismatch: "
+                       "valid=%d owns=%d x=%d (expected owns=%d x=%d)\n",
+                       i, ps.valid, ps.owns, ps.x, expected_owns, st->geometry_x + expected_x);
+            goto cleanup;
+        }
+    }
+
+    failed = 0;
+
+cleanup:
+    if (pos)
+        xdg_positioner_destroy(pos);
+    if (popup)
+        xdg_popup_destroy(popup);
+    if (xdg)
+        xdg_surface_destroy(xdg);
+    if (buffer)
+        wl_buffer_destroy(buffer);
+    if (surface)
+        wl_surface_destroy(surface);
+    if (wm_base)
+        xdg_wm_base_destroy(wm_base);
+    (void)wl_display_roundtrip(conn->display);
+    return failed;
+}
 
 static int apply(struct workspace_owns_output_state *state)
 {
@@ -87,6 +310,11 @@ int protocol_test_run(const char *socket_name)
     st.x = first.x + first.width - window_width / 2;
     st.y = first.y + (first.height - window_height) / 2;
     failed |= expect_owner(&st, 0, "half/half split keeps the current output");
+
+    /* With the window spanning output 0 and output 1 (owned by output 0), a
+     * popup anchored on the output 1 side must constrain to and own output 1,
+     * and migrate ownsOutput cleanly across cross-output repositions. */
+    failed |= test_cross_output_popup(&conn, &tc, &st);
 
     /* Majority on the second output while still intersecting the first: the
      * window must follow the larger area, not stay on the previous output. */

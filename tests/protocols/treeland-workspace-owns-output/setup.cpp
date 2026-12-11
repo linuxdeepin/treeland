@@ -22,6 +22,7 @@ WAYLIB_SERVER_USE_NAMESPACE
 namespace {
 
 QPointer<SurfaceWrapper> g_wrapper;
+QPointer<SurfaceWrapper> g_popup;
 
 int ownerIndex(WaylandServer *server, Output *owner)
 {
@@ -52,6 +53,15 @@ void protocol_test_setup(WaylandServer *server)
                      [](SurfaceWrapper *wrapper) {
                          if (wrapper->type() == SurfaceWrapper::Type::XdgToplevel)
                              g_wrapper = wrapper;
+                         else if (wrapper->type() == SurfaceWrapper::Type::XdgPopup)
+                             g_popup = wrapper;
+                     });
+    QObject::connect(server->shellHandler(),
+                     &ShellHandler::surfaceWrapperAboutToRemove,
+                     server,
+                     [](SurfaceWrapper *wrapper) {
+                         if (wrapper == g_popup)
+                             g_popup = nullptr;
                      });
 }
 
@@ -95,4 +105,23 @@ void workspace_owns_output_apply(void *data)
     state->geometry_y = qRound(geometry.y());
     state->geometry_width = qRound(geometry.width());
     state->geometry_height = qRound(geometry.height());
+}
+
+void workspace_owns_output_read_popup(void *data)
+{
+    auto *state = static_cast<workspace_owns_output_popup_state *>(data);
+    auto *server = WaylandServer::instance();
+    if (!g_popup) {
+        state->valid = 0;
+        state->owns = -1;
+        return;
+    }
+
+    state->valid = 1;
+    state->owns = ownerIndex(server, g_popup->ownsOutput());
+    const QRectF geometry = g_popup->normalGeometry();
+    state->x = qRound(geometry.x());
+    state->y = qRound(geometry.y());
+    state->width = qRound(geometry.width());
+    state->height = qRound(geometry.height());
 }

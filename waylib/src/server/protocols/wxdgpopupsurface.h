@@ -32,6 +32,7 @@ public:
 
     WSurface *parentSurface() const override;
     QPointF getPopupPosition() const;
+    QPointF getToplevelAnchorPoint() const;
     void unconstrainFromBox(const QRect &box);
 
     QRect getContentGeometry() const override;
