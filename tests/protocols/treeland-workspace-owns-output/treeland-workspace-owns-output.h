@@ -31,9 +31,22 @@ struct workspace_owns_output_state {
     int geometry_height;
 };
 
+struct workspace_owns_output_popup_state {
+    int valid;
+    int owns; /* index into outputs[], -1 when no output owns the popup */
+    int x;
+    int y;
+    int width;
+    int height;
+};
+
 /* Runs on the compositor thread: moves the captured wrapper and reads back
  * the ownership the production geometry-change path decided. */
 void workspace_owns_output_apply(void *data);
+
+/* Runs on the compositor thread: reads back the captured popup's ownsOutput()
+ * and normalGeometry(). */
+void workspace_owns_output_read_popup(void *data);
 
 #ifdef __cplusplus
 }

@@ -671,7 +671,8 @@ void ShellHandler::onXdgPopupSurfaceAdded(WXdgPopupSurface *surface)
     // m_popupContainer is a Simple `SurfaceContainer`
     // Need to call `setHasInitializeContainer` manually
     wrapper->setHasInitializeContainer(true);
-    wrapper->setOwnsOutput(parentWrapper->ownsOutput());
+    if (!wrapper->ownsOutput())
+        wrapper->setOwnsOutput(parentWrapper->ownsOutput());
     setupSurfaceActiveWatcher(wrapper);
 
     Q_ASSERT(wrapper->parentItem());
