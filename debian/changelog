@@ -1,3 +1,17 @@
+treeland (0.12.4) unstable; urgency=medium
+
+  * refactor: drop quick-launchpad decoration compat
+  * fix: support touchpad workspace swipes in multitask view
+  * fix(popup): unconstrain xdg popups via xdg_positioner
+  * fix: keep mirror outputs out of the layout in copy mode
+  * fix(lockscreen): keep shutdown menu inside scaled output
+  * fix(output): stop picture control callbacks on destroy
+  * fix(core): sync the base font for Treeland DTK
+  * fix(multitaskview): keep the thumbnail when the close is rejected
+  * feat(capture): render toplevel windows offscreen
+
+ -- rewine <luhongxu@deepin.org>  Fri, 11 Dec 2026 15:40:11 +0800
+
 treeland (0.12.3) unstable; urgency=medium
 
   * fix(xwayland): refine X11 popup placement
