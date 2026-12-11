@@ -425,8 +425,8 @@ public:
             QRectF rect(QPointF(0, 0), QSizeF(pixelSize.width() / dpr.x(),
                                               pixelSize.height() / dpr.y()));
             renderer->setProjectionMatrixToRect(rect, rhi()->isYUpInNDC()
-                                                          ? QSGRenderer::MatrixTransformFlipY
-                                                          : QSGRenderer::MatrixTransformFlag {});
+                                                      ? QSGRenderer::MatrixTransformFlag {}
+                                                      : QSGRenderer::MatrixTransformFlipY);
         }
 
         if (Q_UNLIKELY(!matrix.isIdentity())) {
