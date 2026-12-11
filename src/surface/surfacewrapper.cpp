@@ -666,6 +666,9 @@ void SurfaceWrapper::setup()
             // ActiveControlState::MappedOrSplash is already true
             syncPrelaunchMappedState();
             startPrelaunchSplashHideSequence();
+#ifndef DISABLE_XWAYLAND
+            scheduleActiveXWaylandRaise();
+#endif
         }
     } else {
         updateFocusControlState(FocusControlState::Mapped, surface() && surface()->mapped());
@@ -2383,6 +2386,11 @@ void SurfaceWrapper::onMappedChanged()
         tryFlushPendingActivation();
 
     updateVisible();
+
+#ifndef DISABLE_XWAYLAND
+    if (mapped)
+        scheduleActiveXWaylandRaise();
+#endif
 }
 
 void SurfaceWrapper::bindVisibilitySocket(WSocket *socket)
@@ -3875,6 +3883,40 @@ void SurfaceWrapper::updateXWaylandStackingState()
     } else if (below) {
         stackToFirst();
     }
+}
+
+void SurfaceWrapper::scheduleActiveXWaylandRaise()
+{
+    if (m_type != Type::XWayland)
+        return;
+
+    QMetaObject::invokeMethod(this,
+                              &SurfaceWrapper::raiseActiveXWaylandStacking,
+                              Qt::QueuedConnection);
+}
+
+void SurfaceWrapper::raiseActiveXWaylandStacking()
+{
+    // A prelaunch wrapper is already active when its X11 window maps, so
+    // FocusController::setActivatedSurface() returns early and never raises
+    // it, while wlroots restacks every newly mapped managed window below in
+    // MapNotify. This runs queued so the pending XWM events have been
+    // dispatched; raise the active window again to keep X11 input on it.
+    if (m_wrapperAboutToRemove || m_isProxy || !m_isActivated || !surface()
+        || !surface()->mapped()) {
+        return;
+    }
+
+    raiseXWaylandStacking();
+}
+
+void SurfaceWrapper::raiseXWaylandStacking()
+{
+    auto *xwaylandSurface = qobject_cast<WXWaylandSurface *>(m_shellSurface.data());
+    if (!xwaylandSurface || xwaylandSurface->isBypassManager())
+        return;
+
+    xwaylandSurface->restack(nullptr, WXWaylandSurface::XCB_STACK_MODE_ABOVE);
 }
 #endif
 
