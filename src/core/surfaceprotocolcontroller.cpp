@@ -222,18 +222,6 @@ void SurfaceProtocolController::onSurfaceWrapperAdded(SurfaceWrapper *wrapper)
         connect(wrapper, &SurfaceWrapper::aboutToBeInvalidated,
                 decoration, &Decoration::deleteLater);
 
-        // COMPAT: dde-shell still drives the quick launchpad through the
-        // deprecated personalization protocol, whose NoTitleBar state used to
-        // switch the wrapper back to compositor decoration (SSD frame). Keep
-        // that side effect only for the quick launchpad so it keeps drawing
-        // its frame during the migration period.
-        // TODO: drop once dde-shell migrates the quick launchpad to the new
-        // treeland-decoration protocol (together with the deprecated
-        // personalization protocol).
-        if (wrapper->isQuickLaunchpad() && attached->noTitlebar()) {
-            wrapper->setNoDecoration(false);
-        }
-
         auto updateBlur = [attached] {
             attached->surfaceWrapper()->setBlurPersonalization(attached->backgroundType() == Personalization::BackgroundType::Blur);
         };
