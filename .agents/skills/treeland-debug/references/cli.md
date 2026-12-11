@@ -40,7 +40,7 @@ socket 选择顺序与探测细节见 [access.md](access.md)。`--tree`、`--cur
 | `top [interval-ms]` | 类似 `top` 的实时视图（默认 1000ms，Ctrl+C 退出），按每间隔帧增量降序排：顶部 `idle`/`inhibited`/抑制来源计数行，表头 `ID TYPE APP-ID STATE MIN FRAMES GEOMETRY MARKER`，`MARKER` 为 `F (focus)`（键盘聚焦）、`C (under cursor)`（光标下）或空。 |
 | `events [interval-ms]` | 输入事件实时流（默认 50ms），每行先打事件类型名，同时带快捷键注册/注销/触发事件。类型编号见下。 |
 | `watch <id> [interval-ms]` | 轮询单个窗口的变化（默认 250ms）。 |
-| `scene [id]` | 单个窗口（按 id/appId）或整个场景的 QtQuick 场景树 —— 用于查看不在布局 `tree` 里的菜单/弹窗/装饰。`--json` 为 `{"sceneTree": "..."}`。 |
+| `scene [id] [item]` | 单个窗口（按 id/appId）或整个场景的 QtQuick 场景树 —— 用于查看不在布局 `tree` 里的菜单/弹窗/装饰。每行以 `#<id>` 开头（场景项 id，首次 dump 时分配、不复用、跨 dump 稳定），挂着 `OutputLayer` 的项会在同一行附带该 layer 的 `z`/`enabled`/`flags`，这是 `screenshot output --layer` 选 layer 的依据。`item` 为 `objectName` 或 `/` 分隔的子项路径，改为打印该项全部属性。`--json` 为 `{"sceneTree": "..."}`。 |
 
 每个窗口都有稳定的数字 `id`（以及 `appId`），所有控制命令都接受这两种标识。用
 `windows`/`clients`/`top` 查 id。
@@ -119,6 +119,18 @@ treeland-debug log reset
 服务端渲染，PNG 字节返回给客户端，由客户端写文件并打印路径；省略 `file` 时落在
 `/tmp/treeland-debug-<毫秒时间戳>.png`，给了不带后缀的路径会自动补 `.png`。`--preview`/
 `--no-preview` 控制是否在终端内联显示。
+
+默认截的是该 output **最近一次成功 commit 的主 buffer**（即真正上屏的内容），不是"渲染时的
+主场景"。两种补充模式：
+
+- `--layer #<id>`：截某个 layer **自己的 buffer**（光标这类 `OutputLayer` 走硬件平面时不
+  在主 buffer 里，用这个单独取）。`<id>` 是 `scene` 输出里该 layer 所挂场景项的 `#<id>`；
+  layer 必须属于所截的 output，找不到或不属于该 output 时返回空图像。
+- `--compose`：先强制渲染一帧并关闭硬件 layer（所有 layer 软件合成到主 buffer），再截这个
+  主 buffer，得到"主 buffer + 上屏 layer"的合屏图。这一帧的合成方式会切到软件合成，
+  随后立即恢复，合屏瞬间可能有观感差异。
+
+`--layer` 与 `--compose` 互斥。
 
 ## 交互式 shell
 

@@ -248,7 +248,9 @@ public:
 private:
     WOutputViewport *m_output = nullptr;
     QList<LayerData*> m_layers;
-    WBufferRenderer *m_lastCommitBuffer = nullptr;
+    // Last renderer whose buffer was committed successfully. A QPointer because
+    // the composited (shadow) renderer is destroyed when compositing stops.
+    QPointer<WBufferRenderer> m_lastCommitBuffer;
     // only for render cursor
     QPointer<WBufferRenderer> m_cursorRenderer;
     BufferRendererProxy *m_cursorLayerProxy = nullptr;
@@ -481,7 +483,6 @@ public:
     QList<OutputHelper*> outputs;
     QList<OutputLayer*> layers;
     bool disableLayers = false;
-
     QOpenGLContext *glContext = nullptr;
 #ifdef ENABLE_VULKAN_RENDER
     QScopedPointer<QVulkanInstance> vkInstance;
@@ -1116,9 +1117,29 @@ bool OutputHelper::commit(WBufferRenderer *buffer)
             setDamage(&buffer->damageRing()->current);
     }
 
+    // Build the render info before commit: scheduleCommitJob(AfterCommitStage)
+    // callbacks run inside WOutputHelper::commit() and need to read what this
+    // frame is putting on screen.
+    WOutputHelper::CommitRenderInfo renderInfo;
+    renderInfo.buffer = buffer;
+    const auto &layerData = layers();
+    renderInfo.layers.reserve(layerData.size());
+    for (auto *data : layerData) {
+        WOutputLayer *layer = data->layer->layer;
+        renderInfo.layers.append(layer);
+        if (auto *renderer = data->renderer.data())
+            renderInfo.layerBuffers.insert(layer, renderer);
+    }
+    setCommitRenderInfo(renderInfo);
+
+    if (!WOutputHelper::commit())
+        return false;
+
+    // Only a buffer that reached the screen is worth remembering for damage
+    // propagation of the next commit of the same buffer.
     m_lastCommitBuffer = buffer;
 
-    return WOutputHelper::commit();
+    return true;
 }
 
 bool OutputHelper::tryToHardwareCursor(const LayerData *layer)
@@ -1915,7 +1936,6 @@ WOutputHelper *WOutputRenderWindow::getOutputHelper(WOutputViewport *output) con
     Q_D(const WOutputRenderWindow);
     return d->getOutputHelper(output);
 }
-
 
 void WOutputRenderWindow::init(wlr_renderer *renderer, wlr_allocator *allocator)
 {

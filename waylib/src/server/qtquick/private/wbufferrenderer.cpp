@@ -315,6 +315,11 @@ WSGTextureProvider *WBufferRenderer::wTextureProvider() const
     return m_textureProvider.get();
 }
 
+WOutputRenderWindow *WBufferRenderer::outputRenderWindow() const
+{
+    return qobject_cast<WOutputRenderWindow*>(window());
+}
+
 QTransform WBufferRenderer::inputMapToOutput(const QRectF &sourceRect, const QRectF &targetRect,
                                              const QSize &pixelSize, const qreal devicePixelRatio)
 {

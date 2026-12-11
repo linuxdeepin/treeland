@@ -18,6 +18,7 @@ class WOutputLayer;
 class WBufferRenderer;
 class WOutputHelper;
 class WOutputRenderWindowPrivate;
+
 class WAYLIB_SERVER_EXPORT WOutputRenderWindow : public QQuickWindow, public QQmlParserStatus
 {
     Q_OBJECT

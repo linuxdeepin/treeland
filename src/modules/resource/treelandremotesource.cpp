@@ -17,13 +17,17 @@
 #include <wcursor.h>
 #include <winputdevice.h>
 #include <woutput.h>
+#include <woutputlayer.h>
 #include <wsurface.h>
 #include <wsurfaceitem.h>
+#include <woutputhelper.h>
 #include <woutputrenderwindow.h>
 #include <wseat.h>
 #include <wserver.h>
 #include <wsocket.h>
 #include <wtextureproviderprovider.h>
+
+#include <private/wbufferrenderer_p.h>
 
 #include <wlr_all.h>
 #include <wayland-server-core.h>
@@ -175,12 +179,111 @@ WSurfaceItemContent *findContentInSubtree(QQuickItem *item)
 }
 
 
-// One line describing a scene item: type, objectName, geometry, visibility.
-// Shared by the tree dump and the single-item property view so an item looks
-// the same however it is reached.
-QString formatSceneItem(QQuickItem *item)
+// Ids for scene items, so a screenshot names a layer by the item it hangs on
+// instead of by a position that shifts with the tree and with z. An id is
+// allocated the first time its item is dumped, grows monotonically and is never
+// reused: an id from an older dump can only ever name the item it was printed
+// for, or nothing once that item is gone.
+class SceneItemRegistry
 {
-    QString line = QString::fromUtf8(item->metaObject()->className());
+public:
+    qint64 idFor(QQuickItem *item)
+    {
+        const auto known = m_ids.constFind(item);
+        if (known != m_ids.constEnd())
+            return *known;
+
+        const qint64 id = m_nextId++;
+        m_ids.insert(item, id);
+        m_items.insert(id, item);
+        // A recycled address must not inherit the id of the item that used to
+        // live there.
+        QObject::connect(item, &QObject::destroyed, [this, item] {
+            m_ids.remove(item);
+        });
+        return id;
+    }
+
+    QQuickItem *itemFor(qint64 id)
+    {
+        const auto found = m_items.constFind(id);
+        if (found == m_items.constEnd())
+            return nullptr;
+        if (found->isNull()) {
+            // Keep the id burnt: reusing it would make an old dump point at a
+            // different item.
+            m_items.erase(found);
+            return nullptr;
+        }
+        return *found;
+    }
+
+private:
+    QHash<QQuickItem *, qint64> m_ids;
+    QHash<qint64, QPointer<QQuickItem>> m_items;
+    qint64 m_nextId = 1;
+};
+
+SceneItemRegistry &sceneItemRegistry()
+{
+    static SceneItemRegistry registry;
+    return registry;
+}
+
+// Item -> layers, taken from the outputs' own layer lists. Going through the
+// attached objects instead would create one for every item the dump touches,
+// and only the layers an output renders are worth annotating anyway.
+QHash<QQuickItem *, QList<WOutputLayer *>> collectSceneLayers()
+{
+    QHash<QQuickItem *, QList<WOutputLayer *>> layers;
+    auto *server = WaylandServer::instance();
+    auto *root = server ? server->rootSurfaceContainer() : nullptr;
+    if (!root)
+        return layers;
+
+    for (auto *output : root->outputs()) {
+        auto *viewport = output ? output->screenViewport() : nullptr;
+        if (!viewport)
+            continue;
+        const auto viewportLayers = viewport->layers();
+        for (auto *layer : viewportLayers) {
+            auto *item = layer ? layer->parent() : nullptr;
+            if (!item)
+                continue;
+            auto &list = layers[item];
+            if (!list.contains(layer))
+                list.append(layer);
+        }
+    }
+    return layers;
+}
+
+// Layer flags as their QML names, so a dump line reads without the enum.
+QString formatLayerFlags(WOutputLayer::Flags flags)
+{
+    if (!flags)
+        return QStringLiteral("none");
+
+    QStringList names;
+    if (flags.testFlag(WOutputLayer::SizeSensitive))
+        names.append(QStringLiteral("size-sensitive"));
+    if (flags.testFlag(WOutputLayer::DontClip))
+        names.append(QStringLiteral("dont-clip"));
+    if (flags.testFlag(WOutputLayer::NoAlpha))
+        names.append(QStringLiteral("no-alpha"));
+    if (flags.testFlag(WOutputLayer::Cursor))
+        names.append(QStringLiteral("cursor"));
+    return names.join(QLatin1Char('|'));
+}
+
+// One line describing a scene item: id, type, objectName, geometry,
+// visibility, and for an item that carries output layers, what those layers
+// are. Shared by the tree dump and the single-item property view so an item
+// looks the same however it is reached.
+QString formatSceneItem(QQuickItem *item, const QHash<QQuickItem *, QList<WOutputLayer *>> &layers)
+{
+    QString line = QStringLiteral("#%1 ").arg(sceneItemRegistry().idFor(item));
+    line += QString::fromUtf8(item->metaObject()->className());
     const QString name = item->objectName();
     if (!name.isEmpty())
         line += QStringLiteral(" \"%1\"").arg(name);
@@ -196,20 +299,29 @@ QString formatSceneItem(QQuickItem *item)
                 .arg(item->isVisible() ? 1 : 0)
                 .arg(QString::number(item->z(), 'f', 1))
                 .arg(QString::number(item->opacity(), 'f', 2));
+
+    const auto itemLayers = layers.value(item);
+    for (auto *layer : itemLayers) {
+        line += QStringLiteral(" layer[z=%1 enabled=%2 flags=%3]")
+                    .arg(layer->z())
+                    .arg(layer->enabled() ? 1 : 0)
+                    .arg(formatLayerFlags(layer->flags()));
+    }
     return line;
 }
 
 // Appends one line per QQuickItem in the subtree rooted at @p item, indented
-// by depth, describing the item's type/objectName/geometry/visibility. Used
+// by depth, describing the item's id/type/objectName/geometry/visibility. Used
 // by getSceneTree() to expose the live QtQuick scene graph to treeland-debug.
-void dumpSceneTree(QQuickItem *item, int depth, QString &out)
+void dumpSceneTree(QQuickItem *item, int depth,
+                   const QHash<QQuickItem *, QList<WOutputLayer *>> &layers, QString &out)
 {
     if (!item)
         return;
-    out += QString(depth * 2, ' ') + formatSceneItem(item) + '\n';
+    out += QString(depth * 2, ' ') + formatSceneItem(item, layers) + '\n';
     const auto children = item->childItems();
     for (auto *child : children)
-        dumpSceneTree(child, depth + 1, out);
+        dumpSceneTree(child, depth + 1, layers, out);
 }
 
 // Resolves the item selector of getSceneTree(). A selector made only of
@@ -1226,7 +1338,197 @@ bool TreelandRemoteSource::sendKey(int qtKey, bool pressed)
     return true;
 }
 
-void TreelandRemoteSource::captureOutput(QString outputName)
+// Remembers, per output, what the last successful commit put on screen: the
+// buffer that reached the screen and each layer's own buffer as that frame
+// rendered it. A screenshot then reads exactly what was shown instead of
+// re-rendering the scene, and a layer that sits on a hardware plane is
+// available too. Everything is held by QPointer, so a rebuilt renderer or a
+// vanished output degrades to "not available" rather than to a stale pointer.
+class OutputCommitTracker : public QObject
+{
+public:
+    explicit OutputCommitTracker(QObject *parent)
+        : QObject(parent)
+    {
+    }
+
+    // Register an after-commit callback on the output's helper so the tracker
+    // is updated on every committed frame. scheduleCommitJob is one-shot, so
+    // the callback re-registers itself for the next frame.
+    void registerOutput(WOutputViewport *viewport, WOutputRenderWindow *window)
+    {
+        if (!viewport || !window)
+            return;
+        // Skip outputs already registered (same viewport, same window).
+        for (const auto &entry : m_entries) {
+            if (entry.viewport == viewport && entry.window == window)
+                return;
+        }
+
+        auto *helper = window->getOutputHelper(viewport);
+        if (!helper)
+            return;
+
+        Entry entry;
+        entry.viewport = viewport;
+        entry.window = window;
+        entry.helper = helper;
+        m_entries.append(entry);
+
+        scheduleNext(entry);
+    }
+
+    // Drop registrations whose window or viewport is gone, or whose window no
+    // longer matches the current render window.
+    void pruneStale(WOutputRenderWindow *currentWindow)
+    {
+        for (int i = m_entries.size() - 1; i >= 0; --i) {
+            const auto &entry = m_entries.at(i);
+            if (!entry.viewport || !entry.window || !entry.helper
+                || entry.window != currentWindow) {
+                m_entries.removeAt(i);
+            }
+        }
+    }
+
+    void clear()
+    {
+        m_contents.clear();
+    }
+
+    bool hasOutput(WOutputViewport *output) { return indexOf(output) >= 0; }
+
+    WBufferRenderer *committedBuffer(WOutputViewport *output)
+    {
+        const int index = indexOf(output);
+        return index < 0 ? nullptr : m_contents.at(index).second.buffer.data();
+    }
+
+    WBufferRenderer *layerBuffer(WOutputViewport *output, WOutputLayer *layer)
+    {
+        const int index = indexOf(output);
+        if (index < 0)
+            return nullptr;
+        const auto &layers = m_contents.at(index).second.layers;
+        for (const auto &entry : layers) {
+            if (entry.layer == layer)
+                return entry.buffer.data();
+        }
+        return nullptr;
+    }
+
+private:
+    struct LayerBuffer
+    {
+        QPointer<WOutputLayer> layer;
+        QPointer<WBufferRenderer> buffer;
+    };
+
+    struct OutputContent
+    {
+        QPointer<WBufferRenderer> buffer;
+        QList<LayerBuffer> layers;
+    };
+
+    struct Entry {
+        QPointer<WOutputViewport> viewport;
+        QPointer<WOutputRenderWindow> window;
+        QPointer<WOutputHelper> helper;
+    };
+
+    void scheduleNext(const Entry &entry)
+    {
+        auto *helper = entry.helper.data();
+        if (!helper)
+            return;
+
+        QPointer<OutputCommitTracker> self(this);
+        QPointer<WOutputViewport> viewport = entry.viewport;
+        helper->scheduleCommitJob(
+            [self, viewport](bool success, WOutputHelper::ExtraState) {
+                if (!self || !viewport)
+                    return;
+
+                // Re-register for the next frame: scheduleCommitJob is
+                // one-shot. Do this before any early return so a failed
+                // commit or a state-only commit (null buffer) doesn't
+                // permanently stop the tracker.
+                self->reschedule(viewport);
+
+                if (!success)
+                    return;
+
+                // Find the helper for this viewport to read what it committed.
+                // The helper is read through the tracker's entry list so the
+                // callback survives a window/helper rebuild between frames.
+                auto *helper = self->helperFor(viewport);
+                if (!helper)
+                    return;
+
+                const auto info = helper->commitRenderInfo();
+
+                // A state-only commit has no freshly rendered buffer: the
+                // on-screen content did not change, so keep the last rendered
+                // snapshot rather than overwriting it with null.
+                if (!info.buffer)
+                    return;
+
+                auto &content = self->contentFor(viewport);
+                content.buffer = info.buffer;
+                content.layers.clear();
+                for (auto *layer : info.layers) {
+                    LayerBuffer lb;
+                    lb.layer = layer;
+                    lb.buffer = info.layerBuffers.value(layer);
+                    content.layers.append(lb);
+                }
+            },
+            WOutputHelper::AfterCommitStage);
+    }
+
+    WOutputHelper *helperFor(WOutputViewport *viewport) const
+    {
+        for (const auto &entry : m_entries) {
+            if (entry.viewport == viewport)
+                return entry.helper.data();
+        }
+        return nullptr;
+    }
+
+    void reschedule(WOutputViewport *viewport)
+    {
+        for (const auto &entry : m_entries) {
+            if (entry.viewport == viewport) {
+                scheduleNext(entry);
+                return;
+            }
+        }
+    }
+
+    int indexOf(WOutputViewport *output) const
+    {
+        for (int i = 0; i < m_contents.size(); ++i) {
+            if (m_contents.at(i).first == output)
+                return i;
+        }
+        return -1;
+    }
+
+    OutputContent &contentFor(WOutputViewport *output)
+    {
+        int index = indexOf(output);
+        if (index < 0) {
+            m_contents.append({output, OutputContent{}});
+            index = m_contents.size() - 1;
+        }
+        return m_contents[index].second;
+    }
+
+    QList<Entry> m_entries;
+    QList<QPair<QPointer<WOutputViewport>, OutputContent>> m_contents;
+};
+
+void TreelandRemoteSource::captureOutput(QString outputName, qint64 layerItemId, bool compose)
 {
     noteActivity();
     auto *root = WaylandServer::instance()->rootSurfaceContainer();
@@ -1264,13 +1566,81 @@ void TreelandRemoteSource::captureOutput(QString outputName)
         return;
     }
 
+    auto *renderWindow = WaylandServer::instance()->window();
+    if (!renderWindow) {
+        Q_EMIT captureResult({});
+        return;
+    }
+
+    // One tracker for the lifetime of the source: every capture reads its
+    // snapshot. The window can be recreated, so stale per-output registrations
+    // are pruned and the current viewport is registered on the new window.
+    auto *tracker = static_cast<OutputCommitTracker *>(m_commitTracker);
+    if (!tracker) {
+        tracker = new OutputCommitTracker(this);
+        m_commitTracker = tracker;
+    }
+    if (m_commitWindow != renderWindow) {
+        // Window changed: drop registrations from the old window.
+        tracker->pruneStale(renderWindow);
+        tracker->clear();
+        m_commitWindow = renderWindow;
+    }
+    tracker->registerOutput(viewport, renderWindow);
+
+    WOutputLayer *layer = nullptr;
+    if (layerItemId > 0) {
+        // The scene item names the layer: it is the layer attached to that item
+        // and rendered by this output.
+        auto *item = sceneItemRegistry().itemFor(layerItemId);
+        const auto layers = viewport->layers();
+        for (auto *candidate : layers) {
+            if (item && candidate && candidate->parent() == item) {
+                layer = candidate;
+                break;
+            }
+        }
+        if (!layer) {
+            qCWarning(lcTlDebug) << "captureOutput: scene item is not a layer of this output:"
+                                 << layerItemId;
+            Q_EMIT captureResult({});
+            return;
+        }
+    }
+
+    if (compose) {
+        // One forced frame with hardware layers off composites every on-screen
+        // layer onto the primary buffer; the committed buffer then holds the
+        // whole picture. Restored right after the render, so only this frame is
+        // composed in software.
+        const bool disabled = viewport->disableHardwareLayers();
+        viewport->setDisableHardwareLayers(true);
+        renderWindow->render(viewport, true);
+        viewport->setDisableHardwareLayers(disabled);
+    } else if (!tracker->hasOutput(viewport)) {
+        // Nothing has reached the screen since the tracker started following
+        // this window; render once so the capture has a buffer to read.
+        renderWindow->render(viewport, true);
+    }
+
+    WBufferRenderer *renderer = layer ? tracker->layerBuffer(viewport, layer)
+                                      : tracker->committedBuffer(viewport);
+    if (!renderer) {
+        Q_EMIT captureResult({});
+        return;
+    }
+
     // Async texture grab: start the GPU read-back and return immediately.
     // The server main thread is never blocked; the encoded PNG bytes are
     // delivered via the captureResult signal when the future completes.
-    auto *capturer = new WTextureCapturer(viewport);
+    auto *capturer = new WTextureCapturer(renderer);
     auto *watcher = new QFutureWatcher<QImage>(this);
     connect(watcher, &QFutureWatcher<QImage>::finished, this, [this, watcher, capturer]() {
-        const QByteArray bytes = encodeImage(watcher->result());
+        // A cancelled or failed grab has no result; QFuture::result() asserts on it.
+        const QFuture<QImage> future = watcher->future();
+        const QImage image = future.isFinished() && future.resultCount() > 0 ? future.result()
+                                                                           : QImage();
+        const QByteArray bytes = encodeImage(image);
         capturer->deleteLater();
         watcher->deleteLater();
         Q_EMIT captureResult(bytes);
@@ -1379,13 +1749,16 @@ QString TreelandRemoteSource::getSceneTree(qint64 id, QString item)
         if (!root)
             return QStringLiteral("Render window has no content item.\n");
     }
+    // Gathered once: the ids and the layer annotations of one dump then
+    // describe the same frame of the tree.
+    const auto layers = collectSceneLayers();
     if (!item.isEmpty()) {
         QQuickItem *target = findSceneItem(root, item);
         if (!target) {
             return id != 0 ? QStringLiteral("No item '%1' in window %2.\n").arg(item).arg(id)
                            : QStringLiteral("No item '%1' in the scene.\n").arg(item);
         }
-        QString props = formatSceneItem(target) + '\n';
+        QString props = formatSceneItem(target, layers) + '\n';
         const QMetaObject *meta = target->metaObject();
         for (int i = 0; i < meta->propertyCount(); ++i) {
             const QMetaProperty property = meta->property(i);
@@ -1404,7 +1777,7 @@ QString TreelandRemoteSource::getSceneTree(qint64 id, QString item)
         return props;
     }
     QString out;
-    dumpSceneTree(root, 0, out);
+    dumpSceneTree(root, 0, layers, out);
     if (out.isEmpty())
         return QStringLiteral("(empty scene)\n");
     return out;
