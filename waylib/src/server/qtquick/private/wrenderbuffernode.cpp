@@ -822,10 +822,22 @@ public:
             renderData->texture.setTexture(ct);
             renderData->texture.setTextureSize(ct->pixelSize());
 
-            const QPointF sourcePos = renderMatrix.map(m_rect.topLeft());
-            renderData->imageNode->setRect(QRectF(-(devicePixelRatio - 1) * sourcePos, ct->pixelSize()));
+            // Display the full screen texture at origin; the projection matrix handles
+            // un-rotation and positioning to capture the window's region into the blur texture.
+            renderData->imageNode->setRect(QRectF(QPointF(0, 0), ct->pixelSize()));
 
-            rhi->sync(rhiTexture->pixelSize(), &renderData->rootNode, renderMatrix.inverted(), {}, nullptr,
+            // The image node is in device pixels but renderMatrix operates in logical
+            // coordinates. Convert device→logical, un-rotate, convert back to device pixels,
+            // then offset by -m_rect.topLeft()*dpr to align with the projection rect.
+            QMatrix4x4 toLogical;
+            toLogical.scale(1.0 / devicePixelRatio, 1.0 / devicePixelRatio);
+            QMatrix4x4 toDevice;
+            toDevice.scale(devicePixelRatio, devicePixelRatio);
+            QMatrix4x4 toWindow;
+            toWindow.translate(-m_rect.x() * devicePixelRatio, -m_rect.y() * devicePixelRatio);
+            const QMatrix4x4 matrix = toWindow * toDevice * renderMatrix.inverted() * toLogical;
+
+            rhi->sync(rhiTexture->pixelSize(), &renderData->rootNode, matrix, {}, nullptr,
                       {rhiTexture->pixelSize().width() / float(m_rect.width() * devicePixelRatio),
                        rhiTexture->pixelSize().height() / float(m_rect.height() * devicePixelRatio)});
             rhi->render(renderData->rt.get());
