@@ -87,6 +87,19 @@ Item {
                 style: Text.Raised
                 styleColor: "#FFFFFF"
             }
+
+            Text {
+                id: expectedLabel
+                text: qsTr("Expected: %1Hz").arg(fpsManager ? fpsManager.displayRefreshRate : 60)
+                color: "#000000"
+                font.pixelSize: Math.max(14 * scaleFactor, 12)
+                font.weight: Font.Medium
+                font.family: "monospace"
+                horizontalAlignment: Text.AlignHCenter
+                anchors.horizontalCenter: parent.horizontalCenter
+                style: Text.Raised
+                styleColor: "#FFFFFF"
+            }
         }
     }
 }

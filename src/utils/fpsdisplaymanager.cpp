@@ -4,6 +4,7 @@
 #include "fpsdisplaymanager.h"
 #include <QDateTime>
 #include <QQuickWindow>
+#include <QQuickItem>
 #include <woutputrenderwindow.h>
 #include <woutput.h>
 #include <woutputviewport.h>
@@ -11,7 +12,6 @@
 FpsDisplayManager::FpsDisplayManager(QObject *parent)
     : QObject(parent)
     , m_updateTimer(this)
-    , m_vsyncTimer(this)
 {
     m_timer.start();
 
@@ -20,15 +20,12 @@ FpsDisplayManager::FpsDisplayManager(QObject *parent)
     connect(&m_updateTimer, &QTimer::timeout, this, &FpsDisplayManager::updateFps);
 
     updateRefreshAndInterval();
-    m_vsyncTimer.setInterval(qRound(m_preciseVSyncInterval));
-    m_vsyncTimer.setSingleShot(false);
-    connect(&m_vsyncTimer, &QTimer::timeout, this, &FpsDisplayManager::onVSyncTimer);
 }
 
 FpsDisplayManager::~FpsDisplayManager()
 {
     m_updateTimer.stop();
-    m_vsyncTimer.stop();
+    disconnectFrameSource();
 
     if (m_targetWindow) {
         disconnect(m_targetWindow, nullptr, this, nullptr);
@@ -45,6 +42,7 @@ void FpsDisplayManager::setTargetWindow(QQuickWindow *window)
     }
 
     invalidateCache();
+    disconnectFrameSource();
     m_targetWindow = window;
 
     if (m_targetWindow) {
@@ -58,43 +56,24 @@ void FpsDisplayManager::start()
 {
     reset();
     updateRefreshAndInterval();
-    m_vsyncTimer.setInterval(qRound(m_preciseVSyncInterval));
+
+    // Connect to the output's bufferCommitted signal to count actual frames
+    if (auto output = getOutputForWindow()) {
+        connectFrameSource(output);
+    }
+
     m_updateTimer.start();
-    m_vsyncTimer.start();
 }
 
 void FpsDisplayManager::stop()
 {
     m_updateTimer.stop();
-    m_vsyncTimer.stop();
+    disconnectFrameSource();
 }
 
-void FpsDisplayManager::onVSyncTimer()
+void FpsDisplayManager::onFrameCommitted()
 {
-    qint64 currentTime = m_timer.elapsed();
-    if (m_lastVSyncTime_precise > 0) {
-        qint64 actualInterval = currentTime - m_lastVSyncTime_precise;
-        double expectedInterval = m_preciseVSyncInterval;
-
-        // Filter out timer jitter: reject intervals shorter than 70% of expected
-        if (actualInterval < expectedInterval * 0.7) {
-            return;
-        }
-
-        if (actualInterval > expectedInterval * 2.5) {
-            m_lastVSyncTime_precise = currentTime;
-            return;
-        }
-    }
-
-    m_vSyncTimes.enqueue(currentTime);
-    m_lastVSyncTime_precise = currentTime;
-
-    // Keep at least 30 samples or 1 second worth of data for accuracy
-    int maxSamples = qMax(30, m_displayRefreshRate);
-    while (m_vSyncTimes.size() > maxSamples) {
-        m_vSyncTimes.dequeue();
-    }
+    ++m_frameCount;
 }
 
 void FpsDisplayManager::reset()
@@ -102,46 +81,24 @@ void FpsDisplayManager::reset()
     m_currentFps = 0.0;
     m_maximumFps = 0.0;
     m_lastUpdateTime = m_timer.elapsed();
-    m_vSyncTimes.clear();
-    m_lastVSyncTime_precise = 0;
+    m_frameCount = 0;
 
     updateFpsText();
 }
 
 void FpsDisplayManager::updateFps()
 {
-    if (m_vSyncTimes.isEmpty()) {
-        if (m_currentFps != 0 || m_maximumFps != 0) {
-            m_currentFps = 0;
-            m_maximumFps = 0;
-            updateFpsText();
-        }
-        return;
-    }
-
     qint64 currentTime = m_timer.elapsed();
-    qint64 timeDiff = currentTime - m_lastUpdateTime;
-
-    if (timeDiff < kUpdateIntervalMs) {
+    qint64 dt = currentTime - m_lastUpdateTime;
+    if (dt <= 0)
         return;
-    }
 
-    qreal calculatedFps = 0.0;
-    if (m_vSyncTimes.size() >= 2) {
-        qint64 totalTimeSpan = m_vSyncTimes.last() - m_vSyncTimes.first();
-        if (totalTimeSpan > 0) {
-            calculatedFps = ((m_vSyncTimes.size() - 1) * 1000.0) / totalTimeSpan;
-        }
-    }
+    // Calculate actual frame rate from counted bufferCommitted signals
+    qreal calculatedFps = m_frameCount * 1000.0 / dt;
 
-    if (calculatedFps <= 0) {
-        calculatedFps = m_displayRefreshRate;
-    }
-
-    calculatedFps = qBound(1.0, calculatedFps, (qreal)m_displayRefreshRate);
-    if (qAbs(calculatedFps - m_displayRefreshRate) < m_displayRefreshRate * 0.1) {
-        calculatedFps = m_displayRefreshRate;
-    }
+    // Reset for next interval
+    m_frameCount = 0;
+    m_lastUpdateTime = currentTime;
 
     // Apply exponential smoothing to reduce fluctuations (15% new, 85% old)
     const qreal smoothingFactor = 0.15;
@@ -151,14 +108,11 @@ void FpsDisplayManager::updateFps()
         m_currentFps = m_currentFps * (1.0 - smoothingFactor) + calculatedFps * smoothingFactor;
     }
 
-    m_currentFps = qMin(m_currentFps, (qreal)m_displayRefreshRate);
+    // Track observed maximum (no hard upper clamp — reflects actual peak)
     if (m_currentFps > m_maximumFps) {
-        qreal maxAllowedFps = m_displayRefreshRate * 1.05; // Allow 5% measurement error
-        m_maximumFps = qMin(m_currentFps, maxAllowedFps);
+        m_maximumFps = m_currentFps;
     }
 
-    m_maximumFps = qMin(m_maximumFps, (qreal)m_displayRefreshRate * 1.05);
-    m_lastUpdateTime = currentTime;
     updateFpsText();
 }
 
@@ -167,7 +121,9 @@ void FpsDisplayManager::detectDisplayRefreshRate()
     if (m_targetWindow) {
         if (auto output = getOutputForWindow()) {
             if (auto qwoutput = output->handle()) {
-                if (auto mode = wlr_output_preferred_mode(qwoutput)) {
+                // Use the output's current mode, not the EDID preferred mode,
+                // so the expected refresh rate reflects the user's actual setting.
+                if (auto mode = qwoutput->current_mode) {
                     int32_t refresh = mode->refresh;
                     if (refresh > 0) {
                         m_displayRefreshRate = qRound(refresh / 1000.0);
@@ -213,35 +169,16 @@ void FpsDisplayManager::onScreenChanged(QScreen *screen)
     updateRefreshAndInterval();
 
     if (m_displayRefreshRate != oldRate) {
-        if (m_vsyncTimer.isActive()) {
-            m_vsyncTimer.stop();
-            m_vsyncTimer.start();
-        }
-
-        m_vSyncTimes.clear();
-        m_lastVSyncTime_precise = 0;
         m_currentFps = 0.0;
-    }
-}
-
-void FpsDisplayManager::updateTimerIntervals()
-{
-    m_preciseVSyncInterval = 1000.0 / m_displayRefreshRate;
-    int vsyncInterval = qRound(m_preciseVSyncInterval);
-
-    // Use pre-calculated intervals for common refresh rates to avoid rounding errors
-    if (m_displayRefreshRate == 60) {
-        vsyncInterval = 17;  // 16.67ms rounded up for stability
-    } else if (m_displayRefreshRate == 90) {
-        vsyncInterval = 11;  // 11.11ms
-    } else if (m_displayRefreshRate == 120) {
-        vsyncInterval = 8;   // 8.33ms
-    } else if (m_displayRefreshRate == 144) {
-        vsyncInterval = 7;   // 6.94ms
+        m_frameCount = 0;
     }
 
-    vsyncInterval = qMax(1, vsyncInterval);
-    m_vsyncTimer.setInterval(vsyncInterval);
+    // Reconnect frame source to potentially new output
+    if (m_updateTimer.isActive()) {
+        if (auto output = getOutputForWindow()) {
+            connectFrameSource(output);
+        }
+    }
 }
 
 void FpsDisplayManager::updateRefreshAndInterval()
@@ -250,7 +187,6 @@ void FpsDisplayManager::updateRefreshAndInterval()
     detectDisplayRefreshRate();
 
     if (m_displayRefreshRate != oldRate) {
-        updateTimerIntervals();
         Q_EMIT refreshRateChanged();
     }
 }
@@ -270,6 +206,7 @@ WOutput *FpsDisplayManager::findBestOutput(const QVector<WOutput*> &outputs) con
             return output;
         }
     }
+
     WOutput *bestOutput = outputs.first();
     int maxRefreshRate = 0;
 
@@ -277,7 +214,7 @@ WOutput *FpsDisplayManager::findBestOutput(const QVector<WOutput*> &outputs) con
         if (!output) continue;
 
         if (auto qwoutput = output->handle()) {
-            if (auto mode = wlr_output_preferred_mode(qwoutput)) {
+            if (auto mode = qwoutput->current_mode) {
                 int refreshRate = qRound(mode->refresh / 1000.0);
                 if (refreshRate > maxRefreshRate) {
                     maxRefreshRate = refreshRate;
@@ -288,6 +225,31 @@ WOutput *FpsDisplayManager::findBestOutput(const QVector<WOutput*> &outputs) con
     }
 
     return bestOutput;
+}
+
+void FpsDisplayManager::connectFrameSource(WOutput *output)
+{
+    if (m_connectedOutput == output)
+        return;
+
+    disconnectFrameSource();
+
+    if (output) {
+        m_connectedOutput = output;
+        // bufferCommitted is emitted from the rendering thread; with AutoConnection
+        // Qt delivers it as QueuedConnection to this main-thread receiver, matching
+        // the pattern used in waylib's wsurfaceitem.cpp for renderEnd.
+        connect(output, &WOutput::bufferCommitted, this, &FpsDisplayManager::onFrameCommitted);
+    }
+}
+
+void FpsDisplayManager::disconnectFrameSource()
+{
+    if (m_connectedOutput) {
+        disconnect(m_connectedOutput, &WOutput::bufferCommitted,
+                   this, &FpsDisplayManager::onFrameCommitted);
+        m_connectedOutput = nullptr;
+    }
 }
 
 void FpsDisplayManager::invalidateCache()
@@ -311,12 +273,14 @@ WOutput *FpsDisplayManager::getOutputForWindow() const
         return nullptr;
     }
 
+    // Search the QML item tree recursively for WOutputViewport items.
+    // renderWindow->children() only returns QObject children of the window
+    // (e.g. contentItem), not the nested QQuickItem tree where viewports live.
     QVector<WOutput*> outputs;
-    for (auto child : renderWindow->children()) {
-        if (auto viewport = qobject_cast<WOutputViewport*>(child)) {
-            if (auto output = viewport->output()) {
-                outputs.append(output);
-            }
+    auto viewports = renderWindow->contentItem()->findChildren<WOutputViewport*>();
+    for (auto viewport : viewports) {
+        if (auto output = viewport->output()) {
+            outputs.append(output);
         }
     }
 
