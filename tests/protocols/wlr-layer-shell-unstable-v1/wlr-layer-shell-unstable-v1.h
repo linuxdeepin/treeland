@@ -7,6 +7,7 @@ struct layer_shell_window_state { int mapped; int owns_primary; int owns_output;
 struct layer_shell_exclusive_zone_state { int output_top_exclusive; int valid_top; int normal_y; };
 struct layer_shell_popup_state {
     int ready;
+    int child_ready;
     int output_x, output_y, output_w, output_h;
     int layer_x, layer_y, layer_w, layer_h;
     int parent_x, parent_y, parent_w, parent_h;
