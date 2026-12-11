@@ -54,7 +54,7 @@ public:
 
     MoveResizeState &moveResizeState() { return m_moveResizeState; }
     const MoveResizeState &moveResizeState() const { return m_moveResizeState; }
-    void beginMoveResize(SurfaceWrapper *surface, Qt::Edges edges, bool overrideCursor);
+    void beginMoveResize(SurfaceWrapper *surface, Qt::Edges edges, bool overrideResizeCursor);
     void doMoveResize(const QPointF &delta);
     void endMoveResize(bool alignLayerPosition = false,
                        MoveResizeEnd end = MoveResizeEnd::Commit,
@@ -93,7 +93,7 @@ private:
     SurfaceWrapper *m_activatedSurface = nullptr;
     SurfaceWrapper *m_keyboardFocusSurface = nullptr;
     MoveResizeState m_moveResizeState;
-    QPointer<WAYLIB_SERVER_NAMESPACE::WCursor> m_resizeCursor;
+    QPointer<WAYLIB_SERVER_NAMESPACE::WCursor> m_moveResizeCursor;
     bool m_metaKeyPressed = false;
 
     // Popup grab state
