@@ -3123,8 +3123,14 @@ SurfaceWrapper *SurfaceWrapper::stackFirstSurface() const
 
 SurfaceWrapper *SurfaceWrapper::stackLastSurface() const
 {
-    return m_subSurfaces.isEmpty() ? const_cast<SurfaceWrapper *>(this)
-                                   : m_subSurfaces.last()->stackLastSurface();
+    if (auto *parent = parentItem()) {
+        for (auto it = m_subSurfaces.crbegin(); it != m_subSurfaces.crend(); ++it) {
+            auto *surface = *it;
+            if (surface->parentItem() == parent)
+                return surface->stackLastSurface();
+        }
+    }
+    return const_cast<SurfaceWrapper *>(this);
 }
 
 bool SurfaceWrapper::hasChild(SurfaceWrapper *child) const
