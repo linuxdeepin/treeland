@@ -472,10 +472,6 @@ public:
 
     void requestInspectScene();
     void inspectSceneAndScheduleFrames(OutputHelper *currentFrameOutput = nullptr);
-    // Runs the jobs of @p stage for one commit of @p helper, describing the
-    // buffer and layers that commit is about.
-    void runCommitJobs(WOutputRenderJob::Stage stage, OutputHelper *helper,
-                       WBufferRenderer *buffer);
     void render(OutputHelper *helper, bool doCommit);
     void doRender(OutputHelper *helper, bool doCommit);
 
@@ -510,10 +506,6 @@ public:
 
     QList<OutputHelper*> outputs;
     QList<OutputLayer*> layers;
-
-    // Registered commit jobs; a destroyed job leaves a null entry, dropped on
-    // the next run.
-    QList<QPointer<WOutputRenderJob>> renderJobs;
 
     WOutputRenderWindow::DamageVisual damageVisual = WOutputRenderWindow::DamageVisual::Off;
 
@@ -604,7 +596,7 @@ bool OutputHelper::attachLayer(OutputLayer *layer)
     auto qwlayer = wlr_output_layer_create(output());
     if (!qwlayer)
         return false;
-
+    qwlayer->data = layer->layer;
     m_layers.append(new LayerData(layer, qwlayer));
     layerStateDirty = true;
     connect(layer->layer, &WOutputLayer::zChanged, this, &OutputHelper::sortLayers);
@@ -1677,35 +1669,6 @@ static bool QQuickAnimatorController_advance(QQuickAnimatorController *ac)
     return running;
 }
 
-void WOutputRenderWindowPrivate::runCommitJobs(WOutputRenderJob::Stage stage,
-                                               OutputHelper *helper,
-                                               WBufferRenderer *buffer)
-{
-    if (renderJobs.isEmpty())
-        return;
-
-    WOutputCommitInfo info;
-    info.output = helper->outputViewport();
-    info.buffer = buffer;
-    const auto &layerData = helper->layers();
-    info.layers.reserve(layerData.size());
-    for (auto *data : layerData) {
-        WOutputLayer *layer = data->layer->layer;
-        info.layers.append(layer);
-        if (auto *renderer = data->renderer.data())
-            info.layerBuffers.insert(layer, renderer);
-    }
-
-    // A job may register or unregister jobs from run(); iterate over a copy and
-    // prune the entries of jobs that are gone.
-    const auto jobs = renderJobs;
-    renderJobs.removeAll(QPointer<WOutputRenderJob>());
-    for (const auto &job : jobs) {
-        if (job && job->stage() == stage)
-            job->run(info);
-    }
-}
-
 void WOutputRenderWindowPrivate::inspectSceneAndScheduleFrames(OutputHelper *currentFrameOutput)
 {
     if (!renderEnabled || outputs.isEmpty()) {
@@ -1869,17 +1832,9 @@ void WOutputRenderWindowPrivate::doRender(OutputHelper *helper, bool doCommit)
 
     bool didCommit = false;
     if (Q_LIKELY(doCommit && bufferRenderer)) {
-        // A state-only commit has no freshly rendered buffer: the on-screen
-        // content does not change, so a job has nothing new to see.
-        const bool rendered = bufferRenderer->currentBuffer();
-        if (rendered)
-            runCommitJobs(WOutputRenderJob::BeforeCommit, helper, bufferRenderer);
         didCommit = helper->commit(bufferRenderer);
-        if (didCommit) {
-            if (rendered)
-                runCommitJobs(WOutputRenderJob::AfterCommit, helper, bufferRenderer);
+        if (didCommit)
             committedOutputs.append(helper->outputViewport()->output());
-        }
     }
 
     const bool rendered = bufferRenderer && bufferRenderer->currentBuffer();
@@ -2227,34 +2182,6 @@ void WOutputRenderWindow::requestBufferNodeDump(const QString &dir, QQuickItem *
 
     W_D(WOutputRenderWindow);
     d->requestInspectScene();
-}
-
-WOutputRenderJob::WOutputRenderJob(Stage stage, QObject *parent)
-    : QObject(parent)
-    , m_stage(stage)
-{
-}
-
-WOutputRenderJob::~WOutputRenderJob() = default;
-
-WOutputRenderJob::Stage WOutputRenderJob::stage() const
-{
-    return m_stage;
-}
-
-void WOutputRenderWindow::addRenderJob(WOutputRenderJob *job)
-{
-    Q_D(WOutputRenderWindow);
-    if (!job || d->renderJobs.contains(job))
-        return;
-
-    d->renderJobs.append(job);
-}
-
-void WOutputRenderWindow::removeRenderJob(WOutputRenderJob *job)
-{
-    Q_D(WOutputRenderWindow);
-    d->renderJobs.removeAll(job);
 }
 
 void WOutputRenderWindow::init(wlr_renderer *renderer, wlr_allocator *allocator)

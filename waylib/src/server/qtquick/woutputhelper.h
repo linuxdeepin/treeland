@@ -77,7 +77,8 @@ public:
         ExtraState(std::nullptr_t) : std::shared_ptr<wlr_output_state>(nullptr) {}
     };
 
-    using CommitJobWithState = std::function<void(bool success, ExtraState committedState)>;
+    using CommitJobWithState = std::function<void(bool success, ExtraState extraState,
+                                                  const wlr_output_state *totalState)>;
     void scheduleCommitJob(CommitJobWithState job, CommitStage stage);
     bool setExtraState(ExtraState state);
     ExtraState extraState() const;

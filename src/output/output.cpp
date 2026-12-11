@@ -1779,8 +1779,8 @@ void Output::setOutputColor(qreal brightness,
     auto *outputHelper = renderWindow->getOutputHelper(viewport);
     outputHelper->setExtraState(newState);
 
-    outputHelper->scheduleCommitJob([this, targetConfig, outputName, brightness, colorTemperature, newState, resultCallback](bool success, WOutputHelper::ExtraState state) {
-        if (state == newState) {
+    outputHelper->scheduleCommitJob([this, targetConfig, outputName, brightness, colorTemperature, newState, resultCallback](bool success, WOutputHelper::ExtraState extraState, const wlr_output_state *) {
+        if (extraState == newState) {
             if (config() != targetConfig) {
                 if (resultCallback)
                     resultCallback(CommitColorResult::Failed);
@@ -1803,7 +1803,7 @@ void Output::setOutputColor(qreal brightness,
                 resultCallback(CommitColorResult::Failed);
             qCWarning(lcTlOutput) << "Commit callback received unexpected state pointer!"
                                       << "Expected:" << newState.get()
-                                      << "Got:" << state.get();
+                                      << "Got:" << extraState.get();
         }
     }, WOutputHelper::AfterCommitStage);
     renderWindow->scheduleFrame(viewport);

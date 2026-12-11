@@ -21,7 +21,6 @@ class SurfaceContainer;
 class WorkspaceModel;
 
 WAYLIB_SERVER_BEGIN_NAMESPACE
-class WOutputRenderJob;
 class WOutputRenderWindow;
 WAYLIB_SERVER_END_NAMESPACE
 
@@ -214,9 +213,11 @@ private:
     qint64 m_damageRecordingLastImageCaptureMs = -1;
     QMetaObject::Connection m_damageRenderConnection;
     bool m_published = false;
-    // Mirrors what every output actually committed, fed by a render job
-    // registered on the current render window. The window can be recreated, so
-    // the job is moved to the new one on the next capture.
+    // Mirrors what every output actually committed, fed by per-output
+    // scheduleCommitJob callbacks on the current render window. Tracking
+    // starts with the source and follows output additions/removals so the
+    // first screenshot can read an already displayed frame.
     QPointer<WOutputRenderWindow> m_commitWindow;
-    WOutputRenderJob *m_commitTracker = nullptr;
+    QObject *m_commitTracker = nullptr;
+    void syncCommitTracker();
 };

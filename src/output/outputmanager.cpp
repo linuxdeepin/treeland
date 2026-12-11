@@ -2414,10 +2414,11 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
              output = QPointer<WOutput>(state.output),
              outputPosition,
              enabled,
-             statelessMirror](bool success, WOutputHelper::ExtraState committedState) {
+             statelessMirror](bool success, WOutputHelper::ExtraState committedExtraState,
+                               const wlr_output_state *) {
                 if (self) {
                     self->handleOutputCommit(success,
-                                             committedState,
+                                             committedExtraState,
                                              pendingConfig,
                                              generation,
                                              extraState,
