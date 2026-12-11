@@ -69,14 +69,14 @@ static bool parseScreenshotOptions(const QJsonObject &args, qint64 *layerItemId,
     *compose = false;
     const auto layerValue = args.value("layer");
     if (!layerValue.isUndefined() && !layerValue.isNull()) {
-        // Scene ids are whole numbers: "3" and 1.5 are mistakes, not ids.
-        const double number = layerValue.toDouble();
-        const bool whole = static_cast<double>(static_cast<qint64>(number)) == number;
-        if (!layerValue.isDouble() || !whole || number < 1) {
+        // Scene ids are whole numbers within qint64: "3" and 1.5 are mistakes,
+        // not ids, and out-of-range doubles must not be cast before checking.
+        const qint64 id = layerValue.isDouble() ? layerValue.toInteger(-1) : -1;
+        if (id < 1) {
             *error = QStringLiteral("layer must be a positive scene item id");
             return false;
         }
-        *layerItemId = static_cast<qint64>(number);
+        *layerItemId = id;
     }
     const auto composeValue = args.value("compose");
     if (!composeValue.isUndefined() && !composeValue.isNull()) {
@@ -818,8 +818,19 @@ QHttpServerResponse DebugServer::handleScreenshotOutput(const QHttpServerRequest
                 QHttpServerResponse::StatusCode::BadRequest);
         }
     }
-    const QString composeText = query.queryItemValue("compose");
-    const bool compose = composeText == QLatin1String("1") || composeText == QLatin1String("true");
+    bool compose = false;
+    if (query.hasQueryItem("compose")) {
+        const QString composeText = query.queryItemValue("compose");
+        if (composeText == QLatin1String("1") || composeText == QLatin1String("true")) {
+            compose = true;
+        } else if (composeText == QLatin1String("0") || composeText == QLatin1String("false")) {
+            compose = false;
+        } else {
+            return QHttpServerResponse(
+                QJsonObject{{"ok", false}, {"error", "compose must be a boolean"}},
+                QHttpServerResponse::StatusCode::BadRequest);
+        }
+    }
     const auto result = captureOutputBytes(query.queryItemValue("name"), layerItemId, compose);
     if (!result.ok) {
         auto status = QHttpServerResponse::StatusCode::NotFound;

@@ -74,7 +74,7 @@ public:
     WRenderHelper *renderHelper = nullptr;
 
     struct CommitJobEntry {
-        std::function<void(bool, WOutputHelper::ExtraState)> jobWithState;
+        WOutputHelper::CommitJobWithState jobWithState;
     };
     QList<CommitJobEntry> beforeCommitJobs;
     QList<CommitJobEntry> afterCommitJobs;
@@ -186,7 +186,7 @@ bool WOutputHelper::commit()
     QList<WOutputHelperPrivate::CommitJobEntry> beforeJobs;
     beforeJobs.swap(d->beforeCommitJobs);
     for (const auto &entry : beforeJobs) {
-        entry.jobWithState(true, d->extraState);
+        entry.jobWithState(true, d->extraState, &d->state);
     }
 
     wlr_output_state state = d->state;
@@ -202,7 +202,6 @@ bool WOutputHelper::commit()
     if (!ok) {
         qCCritical(lcWlOutputHelper, "commit failed on output %s", d->qwoutput()->name);
     }
-    wlr_output_state_finish(&state);
     ExtraState committedExtraState = d->extraState;
 
     if (Q_UNLIKELY(d->extraState)) {
@@ -212,8 +211,9 @@ bool WOutputHelper::commit()
     QList<WOutputHelperPrivate::CommitJobEntry> afterJobs;
     afterJobs.swap(d->afterCommitJobs);
     for (const auto &entry : afterJobs) {
-        entry.jobWithState(ok, committedExtraState);
+        entry.jobWithState(ok, committedExtraState, &state);
     }
+    wlr_output_state_finish(&state);
     return ok;
 }
 

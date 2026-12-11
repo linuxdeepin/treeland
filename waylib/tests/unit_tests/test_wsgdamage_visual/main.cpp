@@ -1777,7 +1777,8 @@ void WSGDamageDebugVisualTest::nonCommittedRender_commitsFullNext()
     QVERIFY(outputHelper);
     bool commitJobRan = false;
     bool commitWasFull = false;
-    outputHelper->scheduleCommitJob([&](bool, WOutputHelper::ExtraState) {
+    outputHelper->scheduleCommitJob([&](bool, WOutputHelper::ExtraState,
+                                        const wlr_output_state *) {
         commitJobRan = true;
         const pixman_region32_t *damage = outputHelper->damage();
         // A full commit carries no partial damage hint.

@@ -28,13 +28,13 @@
 #include <wbufferrenderer.h>
 #include <woutputviewport.h>
 #include <wbufferdumper.h>
+#include <woutputhelper.h>
 #include <woutputrenderwindow.h>
 #include <wseat.h>
 #include <wserver.h>
 #include <wsocket.h>
 #include <wtextureproviderprovider.h>
-
-#include <private/wbufferrenderer_p.h>
+#include <wsgtextureprovider.h>
 
 #include <wlr_all.h>
 #include <wayland-server-core.h>
@@ -42,6 +42,7 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <utility>
 
 #include <sys/socket.h>
@@ -589,6 +590,18 @@ TreelandRemoteSource::TreelandRemoteSource(QObject *parent)
 #endif
 
     m_published = true;
+
+    if (auto *root = WaylandServer::instance()->rootSurfaceContainer()) {
+        if (auto *model = root->outputModel()) {
+            connect(model, &QAbstractItemModel::rowsInserted,
+                    this, &TreelandRemoteSource::syncCommitTracker);
+            connect(model, &QAbstractItemModel::rowsRemoved,
+                    this, &TreelandRemoteSource::syncCommitTracker);
+            connect(model, &QAbstractItemModel::modelReset,
+                    this, &TreelandRemoteSource::syncCommitTracker);
+        }
+    }
+    syncCommitTracker();
 }
 
 TreelandRemoteSource::~TreelandRemoteSource()
@@ -1607,66 +1620,224 @@ bool TreelandRemoteSource::sendKey(int qtKey, bool pressed)
     return true;
 }
 
+// Locked reference to a wlr_buffer. The shared_ptr lets snapshots be copied
+// while keeping the buffer alive for as long as a screenshot needs it.
+using LockedBuffer = std::shared_ptr<wlr_buffer>;
+static LockedBuffer lockBuffer(wlr_buffer *buffer)
+{
+    if (!buffer)
+        return {};
+    wlr_buffer *locked = wlr_buffer_lock(buffer);
+    if (!locked)
+        return {};
+    return LockedBuffer(locked, [](wlr_buffer *b) { wlr_buffer_unlock(b); });
+}
+
+// Provides a WTextureProviderProvider view of one locked buffer, so callers
+// can keep using WTextureCapturer with its normal provider contract.
+class SnapshotTextureProvider : public QObject, public WTextureProviderProvider
+{
+public:
+    SnapshotTextureProvider(WOutputRenderWindow *window, LockedBuffer buffer,
+                            QObject *parent = nullptr)
+        : QObject(parent)
+        , m_buffer(std::move(buffer))
+        , m_provider(std::make_unique<WSGTextureProvider>(window))
+        , m_window(window)
+    {
+        m_provider->setBuffer(m_buffer.get());
+    }
+
+    WOutputRenderWindow *outputRenderWindow() const override { return m_window; }
+    WSGTextureProvider *wTextureProvider() const override { return m_provider.get(); }
+
+private:
+    LockedBuffer m_buffer;
+    std::unique_ptr<WSGTextureProvider> m_provider;
+    WOutputRenderWindow *m_window = nullptr;
+};
+
 // Remembers, per output, what the last successful commit put on screen: the
 // buffer that reached the screen and each layer's own buffer as that frame
 // rendered it. A screenshot then reads exactly what was shown instead of
 // re-rendering the scene, and a layer that sits on a hardware plane is
-// available too. Everything is held by QPointer, so a rebuilt renderer or a
-// vanished output degrades to "not available" rather than to a stale pointer.
-class OutputCommitTracker : public WOutputRenderJob
+// available too. Buffers are retained with their own reference, so a later
+// uncommitted render or a destroyed renderer cannot change or invalidate the
+// snapshot.
+class OutputCommitTracker : public QObject
 {
 public:
     explicit OutputCommitTracker(QObject *parent)
-        : WOutputRenderJob(AfterCommit, parent)
+        : QObject(parent)
     {
     }
 
-    void run(const WOutputCommitInfo &info) override
+    // Register an after-commit callback on the output's helper so the tracker
+    // is updated on every committed frame. scheduleCommitJob is one-shot, so
+    // the callback re-registers itself for the next frame.
+    void registerOutput(WOutputViewport *viewport, WOutputRenderWindow *window)
     {
-        auto &content = contentFor(info.output);
-        content.buffer = info.buffer;
-        content.layers.clear();
-        for (auto *layer : info.layers) {
-            LayerBuffer entry;
-            entry.layer = layer;
-            entry.buffer = info.layerBuffers.value(layer);
-            content.layers.append(entry);
+        if (!viewport || !window)
+            return;
+        auto *helper = window->getOutputHelper(viewport);
+        if (!helper)
+            return;
+
+        for (int i = m_entries.size() - 1; i >= 0; --i) {
+            const auto &entry = m_entries.at(i);
+            if (entry.viewport == viewport && entry.window == window) {
+                if (entry.helper == helper)
+                    return;
+                // The output helper was rebuilt: drop the old registration and
+                // register the fresh helper below.
+                m_entries.removeAt(i);
+            }
         }
+
+        Entry entry;
+        entry.viewport = viewport;
+        entry.window = window;
+        entry.helper = helper;
+        m_entries.append(entry);
+
+        scheduleNext(entry);
+    }
+
+    // Keep only registrations for outputs that still exist on the current
+    // render window.
+    void pruneTo(const QList<WOutputViewport *> &viewports,
+                 WOutputRenderWindow *currentWindow)
+    {
+        for (int i = m_entries.size() - 1; i >= 0; --i) {
+            const auto &entry = m_entries.at(i);
+            if (!entry.viewport || !entry.window || !entry.helper
+                || entry.window != currentWindow
+                || !viewports.contains(entry.viewport.data())) {
+                m_entries.removeAt(i);
+            }
+        }
+        for (int i = m_contents.size() - 1; i >= 0; --i) {
+            if (!m_contents.at(i).first || !viewports.contains(m_contents.at(i).first.data()))
+                m_contents.removeAt(i);
+        }
+    }
+
+    void clear()
+    {
+        m_contents.clear();
     }
 
     bool hasOutput(WOutputViewport *output) { return indexOf(output) >= 0; }
 
-    WBufferRenderer *committedBuffer(WOutputViewport *output)
+    LockedBuffer committedBuffer(WOutputViewport *output) const
     {
         const int index = indexOf(output);
-        return index < 0 ? nullptr : m_contents.at(index).second.buffer.data();
+        return index < 0 ? LockedBuffer{} : m_contents.at(index).second.buffer;
     }
 
-    WBufferRenderer *layerBuffer(WOutputViewport *output, WOutputLayer *layer)
+    LockedBuffer layerBuffer(WOutputViewport *output, WOutputLayer *layer) const
     {
         const int index = indexOf(output);
         if (index < 0)
-            return nullptr;
+            return {};
         const auto &layers = m_contents.at(index).second.layers;
         for (const auto &entry : layers) {
             if (entry.layer == layer)
-                return entry.buffer.data();
+                return entry.buffer;
         }
-        return nullptr;
+        return {};
     }
 
 private:
     struct LayerBuffer
     {
         QPointer<WOutputLayer> layer;
-        QPointer<WBufferRenderer> buffer;
+        LockedBuffer buffer;
     };
 
     struct OutputContent
     {
-        QPointer<WBufferRenderer> buffer;
+        LockedBuffer buffer;
         QList<LayerBuffer> layers;
     };
+
+    struct Entry {
+        QPointer<WOutputViewport> viewport;
+        QPointer<WOutputRenderWindow> window;
+        QPointer<WOutputHelper> helper;
+    };
+
+    void scheduleNext(const Entry &entry)
+    {
+        auto *helper = entry.helper.data();
+        if (!helper)
+            return;
+
+        QPointer<OutputCommitTracker> self(this);
+        QPointer<WOutputViewport> viewport = entry.viewport;
+        helper->scheduleCommitJob(
+            [self, viewport, helper](bool success, WOutputHelper::ExtraState,
+                                     const wlr_output_state *totalState) {
+                if (self && viewport)
+                    self->handleCommit(viewport, helper, success, totalState);
+            },
+            WOutputHelper::AfterCommitStage);
+    }
+
+    void handleCommit(WOutputViewport *viewport, WOutputHelper *helper, bool success,
+                      const wlr_output_state *totalState)
+    {
+        if (!isCurrent(viewport, helper))
+            return;
+
+        // Re-register for the next frame: scheduleCommitJob is one-shot. Do
+        // this before any early return so a failed commit or a state-only
+        // commit does not permanently stop the tracker.
+        reschedule(viewport);
+
+        if (!success)
+            return;
+
+        if (!totalState || !(totalState->committed & WLR_OUTPUT_STATE_BUFFER)
+            || !totalState->buffer) {
+            return;
+        }
+
+        auto &content = contentFor(viewport);
+        content.buffer = lockBuffer(totalState->buffer);
+        content.layers.clear();
+        for (size_t i = 0; totalState->layers && i < totalState->layers_len; ++i) {
+            const auto &layerState = totalState->layers[i];
+            if (!layerState.layer || !layerState.buffer)
+                continue;
+            auto *layer = static_cast<WOutputLayer *>(layerState.layer->data);
+            if (!layer)
+                continue;
+            auto layerBuffer = lockBuffer(layerState.buffer);
+            if (!layerBuffer)
+                continue;
+            content.layers.append({ layer, std::move(layerBuffer) });
+        }
+    }
+
+    bool isCurrent(WOutputViewport *viewport, WOutputHelper *helper) const
+    {
+        for (const auto &entry : m_entries) {
+            if (entry.viewport == viewport && entry.helper == helper)
+                return true;
+        }
+        return false;
+    }
+
+    void reschedule(WOutputViewport *viewport)
+    {
+        for (const auto &entry : m_entries) {
+            if (entry.viewport == viewport) {
+                scheduleNext(entry);
+                return;
+            }
+        }
+    }
 
     int indexOf(WOutputViewport *output) const
     {
@@ -1687,6 +1858,7 @@ private:
         return m_contents[index].second;
     }
 
+    QList<Entry> m_entries;
     QList<QPair<QPointer<WOutputViewport>, OutputContent>> m_contents;
 };
 
@@ -1698,6 +1870,34 @@ static void forceOutputFrame(WOutputRenderWindow *window, WOutputViewport *viewp
     if (auto *renderer = viewport->bufferRenderer())
         renderer->markFullDamage();
     window->render(viewport, true);
+}
+
+void TreelandRemoteSource::syncCommitTracker()
+{
+    auto *server = WaylandServer::instance();
+    auto *root = server ? server->rootSurfaceContainer() : nullptr;
+    auto *renderWindow = server ? server->window() : nullptr;
+    if (!root || !renderWindow)
+        return;
+
+    auto *tracker = static_cast<OutputCommitTracker *>(m_commitTracker);
+    if (!tracker) {
+        tracker = new OutputCommitTracker(this);
+        m_commitTracker = tracker;
+    }
+    if (m_commitWindow != renderWindow) {
+        tracker->clear();
+        m_commitWindow = renderWindow;
+    }
+
+    QList<WOutputViewport *> viewports;
+    for (auto *output : root->outputs()) {
+        if (output && output->screenViewport())
+            viewports.append(output->screenViewport());
+    }
+    tracker->pruneTo(viewports, renderWindow);
+    for (auto *viewport : viewports)
+        tracker->registerOutput(viewport, renderWindow);
 }
 
 void TreelandRemoteSource::captureOutput(QString outputName, qint64 layerItemId, bool compose)
@@ -1744,22 +1944,13 @@ void TreelandRemoteSource::captureOutput(QString outputName, qint64 layerItemId,
         return;
     }
 
-    // One tracker per render window, kept alive for the lifetime of the source:
-    // every capture reads its snapshot. The window itself can be recreated, so
-    // the job follows it.
+    // The tracker follows the window and its outputs for the lifetime of the
+    // source; sync once more for outputs that appeared after the last call.
+    syncCommitTracker();
     auto *tracker = static_cast<OutputCommitTracker *>(m_commitTracker);
-    if (tracker && m_commitWindow == renderWindow) {
-        // Already following this window.
-    } else {
-        if (tracker) {
-            if (m_commitWindow)
-                m_commitWindow->removeRenderJob(tracker);
-        } else {
-            tracker = new OutputCommitTracker(this);
-            m_commitTracker = tracker;
-        }
-        m_commitWindow = renderWindow;
-        renderWindow->addRenderJob(tracker);
+    if (!tracker) {
+        Q_EMIT captureResult({});
+        return;
     }
 
     WOutputLayer *layer = nullptr;
@@ -1783,23 +1974,33 @@ void TreelandRemoteSource::captureOutput(QString outputName, qint64 layerItemId,
     }
 
     if (compose) {
-        // One forced frame with hardware layers off composites every on-screen
-        // layer onto the primary buffer; the committed buffer then holds the
-        // whole picture. Restored right after the render, so only this frame is
-        // composed in software.
+        // Force every enabled layer into the primary buffer for one frame.
+        // disableHardwareLayers explicitly preserves forced layers, so clear
+        // their force flag for this render and restore it immediately after.
+        QList<QPointer<WOutputLayer>> forcedLayers;
+        for (auto *layer : viewport->layers()) {
+            if (layer && layer->force()) {
+                forcedLayers.append(layer);
+                layer->setForce(false);
+            }
+        }
         const bool disabled = viewport->disableHardwareLayers();
         viewport->setDisableHardwareLayers(true);
         forceOutputFrame(renderWindow, viewport);
         viewport->setDisableHardwareLayers(disabled);
+        for (const auto &layer : forcedLayers) {
+            if (layer)
+                layer->setForce(true);
+        }
     } else if (!tracker->hasOutput(viewport)) {
-        // Nothing has reached the screen since the tracker started following
-        // this window; render once so the capture has a buffer to read.
+        // Nothing has been committed since tracking started; render once so
+        // the capture has a committed buffer to read.
         forceOutputFrame(renderWindow, viewport);
     }
 
-    WBufferRenderer *renderer = layer ? tracker->layerBuffer(viewport, layer)
-                                      : tracker->committedBuffer(viewport);
-    if (!renderer) {
+    const LockedBuffer buffer = layer ? tracker->layerBuffer(viewport, layer)
+                                     : tracker->committedBuffer(viewport);
+    if (!buffer) {
         Q_EMIT captureResult({});
         return;
     }
@@ -1807,7 +2008,9 @@ void TreelandRemoteSource::captureOutput(QString outputName, qint64 layerItemId,
     // Async texture grab: start the GPU read-back and return immediately.
     // The server main thread is never blocked; the encoded PNG bytes are
     // delivered via the captureResult signal when the future completes.
-    auto *capturer = new WTextureCapturer(renderer);
+    auto *provider = new SnapshotTextureProvider(renderWindow, buffer);
+    auto *capturer = new WTextureCapturer(provider, this);
+    provider->setParent(capturer);
     auto *watcher = new QFutureWatcher<QImage>(this);
     connect(watcher, &QFutureWatcher<QImage>::finished, this, [this, watcher, capturer]() {
         const QByteArray bytes = encodeImage(takeGrabImage(watcher));
