@@ -29,7 +29,7 @@ Wayland 线上请求与事件；本文档规定发出请求后，测试必须观
 | [测试框架架构](framework/README.md) | 基础设施 | runner、fixture、C client、生产状态桥接与 E/V 断言边界 |
 | [app-id-resolver-v2](treeland-app-id-resolver-v2/README.md) | I / E | resolver pidfd 应答；返回 app-id 转换真实 splash wrapper 为 xdg window |
 | [capture-unstable-v1](treeland-capture-unstable-v1/README.md) | E / V / P | 真实窗口选择、frame copy 与目标 buffer 像素；无 source 错误 |
-| [compositor-action-v1](treeland-compositor-action-v1/README.md) | E / P | trigger 路由到真实 Workspace 切换与 show-desktop 状态；zoom/未知动作被忽略不断连 |
+| [compositor-action-v1](treeland-compositor-action-v1/README.md) | E / P | Workspace 切换；show-desktop 的键盘 leave/enter、取消激活和焦点恢复；新窗口激活退出；zoom/未知动作被忽略不断连 |
 | [active-notify-unstable-v1](treeland-active-notify-unstable-v1/README.md) | P | notifier 创建/重建与无输入不发事件边界 |
 | [activation-token-unstable-v1](treeland-activation-token-unstable-v1/README.md) | E / P | 两次 `request_token` 各铸一个非空且互不相同的 token，第一个 token 经 `xdg_activation_v1.activate()` 处置为 `Active`；跨 Session：两 Session 各自 bind 各自的 manager、A 铸的 token 在 B 处置为 `Invalid` |
 | [dde-shell-v2](treeland-dde-shell-v2/README.md) | E / P / I | v2 元数据、placement hint、skip 位域、重复创建报错；接口版本 2 的 role 初始与变化通知、always_on_top 真实层级、用户置顶/取消置顶双向同步、Overlay 子窗口层级及旧版本兼容；定位与 skip 的 wrapper 集成仍待补 |

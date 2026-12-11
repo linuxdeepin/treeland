@@ -284,7 +284,9 @@ void FocusController::requestKeyboardFocus(SurfaceWrapper *wrapper, Qt::FocusRea
     // Qt focus management, Wayland focus, multi-seat arbitration, and interaction metadata.
     auto *seatContainer = m_server->rootContainer()->getSeatContainer(seat);
     Q_ASSERT(seatContainer);
-    seatContainer->setKeyboardFocusSurface(wrapper, reason);
+    if (seatContainer->setKeyboardFocusSurface(wrapper, reason)
+        && wrapper && !wrapper->hasActiveCapability())
+        setActivatedSurface(nullptr, seat, false);
 }
 
 WSeat *FocusController::getLastInteractingSeat(SurfaceWrapper *surface) const
