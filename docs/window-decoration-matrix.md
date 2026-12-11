@@ -48,7 +48,7 @@
 | `XdgToplevel` | 取决于 xdg-decoration（见 §3） | 取决于 personalization / decoration 协议 | DConfig `windowRadius`（12） | 唯一常规「有标题栏」的类型 |
 | `XdgPopup` | ❌ 默认无（不跟随 parent）；treeland-decoration 调用后有 | ❌ 无 | **0**（默认无圆角；协议设置后生效） | 无尺寸调整 MouseArea |
 | `XWayland` | 取决于 X11 装饰 hints | 取决于 X11 装饰 hints | DConfig `windowRadius`（12） | 默认有边框 + 标题栏 |
-| `Layer` | ❌ 无（默认 `true`）；treeland-decoration 调用后强制有 | ❌ 无 | **0** | 不参与 DConfig 圆角回退；quick-launchpad 有兼容特判 |
+| `Layer` | ❌ 无（默认 `true`）；treeland-decoration 调用后强制有 | ❌ 无 | **0** | 不参与 DConfig 圆角回退 |
 | `InputPopup` | ❌ 无 | ❌ 无 | **0** | `isInputPopupLike()` |
 | `LockScreen` | ❌ 无（显式 `setNoDecoration(true)`） | ❌ 无 | 名义 12，但无装饰器故不生效 | 全屏锁屏面 |
 | `SplashScreen`（prelaunch） | ✅ 有（`setNoDecoration(false)`） | ❌ 无 | DConfig `windowRadius`（12） | `updateDecoration()` 显式跳过标题栏；未指定尺寸时默认 800×600 |
@@ -120,17 +120,16 @@ setNoCornerRadius(Maximized || Fullscreen || Tiling);     // 非 Normal 无圆�
 | # | 特判 | 代码位置 | 行为 |
 | --- | --- | --- | --- |
 | 1 | `XdgPopup` | `surfaceprotocolcontroller.cpp` popup 分支 | `setNoTitleBar(true)` + `setNoDecoration(true)`；默认无装饰、无圆角、不跟随 parent。treeland-decoration 调用后 `applyContext` 启用装饰器，圆角仅在客户端 `set_corner_radius` 后生效 |
-| 2 | **quick-launchpad 兼容**（COMPAT） | `surfaceprotocolcontroller.cpp` | 旧 personalization 协议仍驱动 quick-launchpad；`isQuickLaunchpad() && noTitlebar()` 时 `setNoDecoration(false)` 恢复边框。**TODO：dde-shell 迁移到新 decoration 协议后连同旧协议一起删** |
-| 3 | 大启动器 cover | `surfaceprotocolcontroller.cpp` | `isLaunchpad()` → `setCoverEnabled(true)`（`LaunchpadCover.qml` 壁纸背景） |
-| 4 | 启动器层级 | `shellhandler.cpp` | layer Top 的 `isLaunchpad() \|\| isQuickLaunchpad()` → `setZ(-1)` |
-| 5 | 桌面层级 | `shellhandler.cpp` | layer Background 的 `isDesktop()` → `setZ(1)` |
-| 6 | XWayland 装饰 | `surfaceprotocolcontroller.cpp` xwayland 分支 | 按 X11 的 `NoTitle` / `NoBorder` hints 设置标题栏与边框 |
-| 7 | IM 候选面板 | `imcandidatepanelmanager.cpp` | `setIMCandidatePanel(true)` + `setNoDecoration(true)`；`isInputPopupLike()` 使圆角归 0 |
-| 8 | 截图 mask | `capture.cpp` | `setNoTitleBar(true)` + `setNoCornerRadius(true)` + `setNoDecoration(true)` |
-| 9 | 锁屏面 | `lockscreen.cpp` | `setNoDecoration(true)` + skip switcher/multitask |
-| 10 | prelaunch splash | `surfacewrapper.cpp` 构造函数 | `setNoDecoration(false)` 给启动画面画边框阴影；`updateDecoration()` 对 SplashScreen 跳过标题栏 |
-| 11 | 全屏/最大化/平铺 | `applySurfaceState()` | 隐藏装饰器 + 无圆角（见 §3.3） |
-| 12 | treeland-decoration 强制装饰器 | `decorationmanagerinterfacev1.cpp` | 非 toplevel（popup/layer）一旦调用 decoration 协议任意接口，即 `setNoDecoration(false)` 启用合成器边框，**不可撤销**（popup 的默认无装饰需在 Decoration 之前写入，见下方注）；其 `set_titlebar_mode` 被忽略 |
+| 2 | 大启动器 cover | `surfaceprotocolcontroller.cpp` | `isLaunchpad()` → `setCoverEnabled(true)`（`LaunchpadCover.qml` 壁纸背景） |
+| 3 | 启动器层级 | `shellhandler.cpp` | layer Top 的 `isLaunchpad() \|\| isQuickLaunchpad()` → `setZ(-1)` |
+| 4 | 桌面层级 | `shellhandler.cpp` | layer Background 的 `isDesktop()` → `setZ(1)` |
+| 5 | XWayland 装饰 | `surfaceprotocolcontroller.cpp` xwayland 分支 | 按 X11 的 `NoTitle` / `NoBorder` hints 设置标题栏与边框 |
+| 6 | IM 候选面板 | `imcandidatepanelmanager.cpp` | `setIMCandidatePanel(true)` + `setNoDecoration(true)`；`isInputPopupLike()` 使圆角归 0 |
+| 7 | 截图 mask | `capture.cpp` | `setNoTitleBar(true)` + `setNoCornerRadius(true)` + `setNoDecoration(true)` |
+| 8 | 锁屏面 | `lockscreen.cpp` | `setNoDecoration(true)` + skip switcher/multitask |
+| 9 | prelaunch splash | `surfacewrapper.cpp` 构造函数 | `setNoDecoration(false)` 给启动画面画边框阴影；`updateDecoration()` 对 SplashScreen 跳过标题栏 |
+| 10 | 全屏/最大化/平铺 | `applySurfaceState()` | 隐藏装饰器 + 无圆角（见 §3.3） |
+| 11 | treeland-decoration 强制装饰器 | `decorationmanagerinterfacev1.cpp` | 非 toplevel（popup/layer）一旦调用 decoration 协议任意接口，即 `setNoDecoration(false)` 启用合成器边框，**不可撤销**（popup 的默认无装饰需在 Decoration 之前写入，见下方注）；其 `set_titlebar_mode` 被忽略 |
 
 > 注（顺序敏感）：`onSurfaceWrapperAdded` 里 popup 的「默认无装饰」分支必须在
 > `new Decoration(...)` 之前执行。`Decoration` 构造会应用已存在的 decoration context，
@@ -234,6 +233,4 @@ ctest --test-dir build --output-on-failure -R '^(test_frame_geometry|test_effect
 - [ ] 确认 `noTitleBar()` getter 的 `m_noTitleBar || m_noDecoration` 语义：无边框窗口永无标题栏。
 - [ ] 新增窗口类型时补全矩阵：装饰器 / 标题栏 / 圆角三列都要说明。
 - [ ] 涉及 `Type::Layer` 的圆角时，记得它**不参与** DConfig 回退。
-- [ ] 旧 personalization 协议的 quick-launchpad COMPAT 块（§4 #2）是临时迁移代码，
-      TODO：dde-shell 迁移到新 decoration 协议后连同旧协议一起删。
 - [ ] 圆角渲染依赖 `decoration && visibleDecoration`，只设 radius 不设 decoration 不生效。
