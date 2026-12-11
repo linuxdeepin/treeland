@@ -110,6 +110,8 @@ Item {
                 horizontalAlignment: Qt.AlignHCenter
                 verticalAlignment: Qt.AlignVCenter
                 font.pixelSize: 30
+                fontSizeMode: Text.HorizontalFit
+                elide: Text.ElideRight
                 visible: -vdrg.activeTranslation.y > (height / 2)
             }
 
