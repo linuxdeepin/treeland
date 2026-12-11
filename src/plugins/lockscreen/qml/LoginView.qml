@@ -12,6 +12,9 @@ import LockScreen
 FocusScope {
     id: root
 
+    property Item greeter
+    property bool shutdownMenuActive: false
+
     palette.windowText: Qt.rgba(1.0, 1.0, 1.0, 1.0)
 
     signal animationPlayed
@@ -20,6 +23,7 @@ FocusScope {
     LockView {
         id: lockView
         anchors.fill: parent
+        enabled: !root.shutdownMenuActive || GreeterProxy.isLocked
         onAnimationPlayFinished: function () {
             if (lockView.state === LoginAnimation.Hide) {
                 root.animationPlayFinished()
@@ -30,7 +34,9 @@ FocusScope {
     Loader {
         id: shutdownViewLoader
         anchors.fill: parent
-        active: GreeterProxy.showShutdownView
+        active: root.shutdownMenuActive
+        opacity: root.greeter ? root.greeter.fadeOpacity : 0
+        enabled: GreeterProxy.showShutdownView
         sourceComponent: shutdownViewComponent
     }
 

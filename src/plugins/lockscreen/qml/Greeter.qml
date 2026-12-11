@@ -12,6 +12,15 @@ FocusScope {
 
     signal hideAnimationFinished()
 
+    readonly property real fadeOpacity: background.opacity
+    readonly property bool hideFinished: background.state === "Hide"
+                                         && !fadeOut.running && background.opacity === 0
+
+    onHideFinishedChanged: {
+        if (hideFinished)
+            hideAnimationFinished()
+    }
+
     required property QtObject output
     required property QtObject outputItem
     visible: true
@@ -88,6 +97,7 @@ FocusScope {
                 }
             },
             Transition {
+                id: fadeOut
                 from: "*"
                 to: "Hide"
                 enabled: background.enableAnimation
@@ -111,10 +121,6 @@ FocusScope {
             } else {
                 WaylandServer.showDesktop(root.output)
             }
-        }
-        onOpacityChanged: {
-            if (state === "Hide" && opacity === 0.0)
-                root.hideAnimationFinished()
         }
 
         WallpaperSwitcher {
