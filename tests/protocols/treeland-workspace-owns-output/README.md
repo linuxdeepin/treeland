@@ -14,6 +14,7 @@
 | 双输出 fixture | 创建并映射 toplevel | 两个 output 都有几何；真实 `SurfaceWrapper` 被捕获 | P |
 | 完全落在第一个输出 | 把 wrapper 移到第一个输出内并触发几何变化 | `ownsOutput()` 为第一个输出 | E |
 | 恰好对半跨屏 | wrapper 一半压第一个输出、一半压第二个 | `ownsOutput()` 保持当前（第一个）输出，不来回跳 | E |
+| 跨屏窗口副屏侧 `xdg_popup` 与跨屏 `reposition` | 窗口跨输出 0/1 且归属输出 0 时，先用 `set_offset` 在输出 1 一侧打开 `xdg_popup`，再经 `xdg_popup.reposition` 依次切回输出 0 与输出 1 | 首次弹出保持在输出 1（不被拉回输出 0）且 `ownsOutput()` 为输出 1；两次跨屏 `reposition` 后几何与 `ownsOutput()` 均同步切换到目标输出 | E |
 | 大面积在第二个输出 | wrapper 仍有部分压在第一个输出，但第二个输出面积更大 | `ownsOutput()` 跟随面积更大的第二个输出（回归：旧实现会留在第一个输出） | E |
 | 完全移出所有输出 | wrapper 移到输出之外 | 仍有可用的启用输出持有窗口，`ownsOutput()` 不为空 | E |
 
