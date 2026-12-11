@@ -208,17 +208,18 @@ WGlobal::CursorShape SeatSurfaceManager::resizeCursorShape(Qt::Edges edges)
     }
 }
 
-void SeatSurfaceManager::beginMoveResize(SurfaceWrapper *surface, Qt::Edges edges, bool overrideCursor)
+void SeatSurfaceManager::beginMoveResize(SurfaceWrapper *surface, Qt::Edges edges, bool overrideResizeCursor)
 {
     if (!surface)
         return;
     if (m_moveResizeState.surface)
         // Keep the interrupted drag's geometry and count it as a committed user edit.
         endMoveResize(/*alignLayerPosition=*/false, MoveResizeEnd::Commit);
+    const bool isMove = edges == Qt::Edges();
     // Move of a tiled/maximized window: instantly de-tile to Normal BEFORE
     // recording startGeometry, so startGeometry captures normalGeometry and no
     // state-change animation contends with doMoveResize's setPosition.
-    if (edges == Qt::Edges()) {
+    if (isMove) {
         const auto st = surface->surfaceState();
         if (st == SurfaceWrapper::State::Tiling || st == SurfaceWrapper::State::Maximized)
             surface->setSurfaceStateDirectly(SurfaceWrapper::State::Normal);
@@ -240,10 +241,12 @@ void SeatSurfaceManager::beginMoveResize(SurfaceWrapper *surface, Qt::Edges edge
     surface->setXwaylandPositionFromSurface(false);
     surface->setPositionAutomatic(false);
 
-    if (overrideCursor && edges && m_seat) {
-        m_resizeCursor = m_seat->cursor();
-        if (m_resizeCursor)
-            m_resizeCursor->setOverrideCursor(WCursor::toQCursor(resizeCursorShape(edges)));
+    if (m_seat && (isMove || overrideResizeCursor)) {
+        m_moveResizeCursor = m_seat->cursor();
+        if (m_moveResizeCursor) {
+            const auto shape = isMove ? WGlobal::CursorShape::Move : resizeCursorShape(edges);
+            m_moveResizeCursor->setOverrideCursor(WCursor::toQCursor(shape));
+        }
     }
 }
 
@@ -308,9 +311,9 @@ void SeatSurfaceManager::endMoveResize(bool alignLayerPosition,
     if (wasPreviewActive && m_rootContainer)
         m_rootContainer->updateEdgeTilePreview(SurfaceWrapper::TileMode::None, nullptr);
 
-    if (m_resizeCursor) {
-        const auto cursor = m_resizeCursor;
-        m_resizeCursor.clear();
+    if (m_moveResizeCursor) {
+        const auto cursor = m_moveResizeCursor;
+        m_moveResizeCursor.clear();
         cursor->setOverrideCursor(WCursor::toQCursor(WGlobal::CursorShape::Invalid));
     }
 
