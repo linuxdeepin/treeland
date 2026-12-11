@@ -185,22 +185,18 @@ QPointF WXdgPopupSurface::getPopupPosition() const
 {
     auto wpopup = handle();
     Q_ASSERT(wpopup);
-    // wlr_xdg_popup_get_position() asserts the parent is a valid xdg surface,
-    // and xdg-shell only ever creates popups with an xdg_surface parent (see
-    // xdg_surface_handle_get_popup). The parent==NULL case is rejected earlier:
-    // parentSurface() above asserts it. The fallback below is therefore
-    // unreachable for xdg-shell clients; keep it as a defensive guard only.
-    // Note its coordinate space differs from the wlr branch: the fallback
-    // returns the popup's own window-geometry anchor (relative to the parent
-    // window geometry) without the parent's offset applied, so callers must
-    // not treat the two branches as the same space.
+    // wlr_xdg_popup_get_position() asserts the parent is an xdg_surface, so
+    // non-xdg parents (notably zwlr_layer_surface_v1 via get_popup) take the
+    // fallback branch. Subtract the popup's own window geometry offset so both
+    // branches return coordinates in the parent surface's space with the
+    // popup's own CSD offset removed (matching wlr_xdg_popup_get_position()).
     if (wpopup->parent && wlr_xdg_surface_try_from_wlr_surface(wpopup->parent)) {
         double popup_sx, popup_sy;
         wlr_xdg_popup_get_position(wpopup, &popup_sx, &popup_sy);
         return QPointF(popup_sx, popup_sy);
     }
-    return {static_cast<qreal>(wpopup->current.geometry.x),
-            static_cast<qreal>(wpopup->current.geometry.y)};
+    return {static_cast<qreal>(wpopup->current.geometry.x - wpopup->base->geometry.x),
+            static_cast<qreal>(wpopup->current.geometry.y - wpopup->base->geometry.y)};
 }
 
 void WXdgPopupSurface::unconstrainFromBox(const QRect &box)

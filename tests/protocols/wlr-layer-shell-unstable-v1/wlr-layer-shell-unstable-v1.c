@@ -259,7 +259,7 @@ static int test_right_dock_submenu_flip(struct client_connection *c,
     if (wl_display_roundtrip(c->display) < 0)
         goto cleanup;
 
-    if (!invoke_on_server_thread(layer_shell_read_popup_state, &ps) || !ps.ready
+    if (!invoke_on_server_thread(layer_shell_read_popup_state, &ps) || !ps.ready || !ps.child_ready
         || ps.child_x < ps.output_x
         || ps.child_x + ps.child_w > ps.output_x + ps.output_w
         || ps.child_x + ps.child_w > ps.parent_x
@@ -305,7 +305,7 @@ static int test_right_dock_submenu_flip(struct client_connection *c,
     wl_surface_commit(child_surface);
     if (wl_display_roundtrip(c->display) < 0)
         goto cleanup;
-    if (!invoke_on_server_thread(layer_shell_read_popup_state, &ps) || !ps.ready
+    if (!invoke_on_server_thread(layer_shell_read_popup_state, &ps) || !ps.ready || !ps.child_ready
         || ps.child_x + ps.child_w > ps.parent_x
         || ps.child_y != ps.parent_y + 60) {
         fprintf(stderr,
@@ -350,6 +350,186 @@ cleanup:
     (void)wl_display_roundtrip(c->display);
     return ok;
 }
+
+static int test_bottom_dock_popup_flip_y(struct client_connection *c,
+                                         struct wl_compositor *compositor,
+                                         struct wl_shm *shm,
+                                         struct wl_output *output,
+                                         struct zwlr_layer_shell_v1 *shell) {
+    int ok = 0;
+    struct xdg_wm_base *wm_base = client_bind(c, "xdg_wm_base", &xdg_wm_base_interface, 3);
+    struct wl_surface *dock_surface = NULL;
+    struct zwlr_layer_surface_v1 *dock_layer = NULL;
+    struct wl_buffer *dock_buffer = NULL;
+    struct wl_surface *popup_surface = NULL;
+    struct xdg_surface *popup_xdg = NULL;
+    struct xdg_popup *popup = NULL;
+    struct wl_buffer *popup_buffer = NULL;
+    struct xdg_positioner *pos1 = NULL;
+    struct xdg_positioner *pos2 = NULL;
+    struct events dock_ev = {0};
+    struct xdg_surface_events popup_xdg_ev = {0};
+    struct popup_events pop_ev = {0};
+    struct layer_shell_popup_state ps = {0};
+
+    if (!wm_base) {
+        fprintf(stderr, "bottom-dock-flip-y: missing xdg_wm_base v3\n");
+        goto cleanup;
+    }
+    xdg_wm_base_add_listener(wm_base, &wm_base_cb, NULL);
+
+    // 1. Bottom-anchored dock layer surface (full width, 60px tall).
+    dock_surface = wl_compositor_create_surface(compositor);
+    dock_layer = dock_surface
+        ? zwlr_layer_shell_v1_get_layer_surface(shell, dock_surface, output,
+                                                ZWLR_LAYER_SHELL_V1_LAYER_TOP,
+                                                "protocol-test-bottom-dock")
+        : NULL;
+    if (!dock_layer)
+        goto cleanup;
+    zwlr_layer_surface_v1_add_listener(dock_layer, &listener, &dock_ev);
+    zwlr_layer_surface_v1_set_size(dock_layer, 0, 60);
+    zwlr_layer_surface_v1_set_anchor(dock_layer,
+                                     ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
+                                         | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
+                                         | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+    zwlr_layer_surface_v1_set_exclusive_zone(dock_layer, 60);
+    wl_surface_commit(dock_surface);
+    if (wl_display_roundtrip(c->display) < 0 || !dock_ev.configure || !dock_ev.width || !dock_ev.height)
+        goto cleanup;
+    zwlr_layer_surface_v1_ack_configure(dock_layer, dock_ev.serial);
+    if (!make_sized_buffer(shm, (int)dock_ev.width, (int)dock_ev.height, &dock_buffer))
+        goto cleanup;
+    wl_surface_attach(dock_surface, dock_buffer, 0, 0);
+    wl_surface_damage(dock_surface, 0, 0, (int)dock_ev.width, (int)dock_ev.height);
+    wl_surface_commit(dock_surface);
+    if (wl_display_roundtrip(c->display) < 0)
+        goto cleanup;
+
+    // 2. Context menu popup anchored at a 1x1 cursor point (300, 12) inside the
+    // bottom dock with FLIP_Y and a non-zero CSD window geometry offset (16, 16).
+    // Extending downward overflows the output bottom, so wlroots must flip it
+    // upward to y == 12 + 1 - 240 == -227 (bottom at cursor y + 1, not glued to
+    // the screen bottom), and the compositor must not add an extra +16 CSD offset.
+    pos1 = xdg_wm_base_create_positioner(wm_base);
+    if (!pos1)
+        goto cleanup;
+    xdg_positioner_set_size(pos1, 200, 240);
+    xdg_positioner_set_anchor_rect(pos1, 300, 12, 1, 1);
+    xdg_positioner_set_anchor(pos1, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+    xdg_positioner_set_gravity(pos1, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+    xdg_positioner_set_constraint_adjustment(
+        pos1,
+        XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X
+            | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y
+            | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y);
+
+    popup_surface = wl_compositor_create_surface(compositor);
+    popup_xdg = popup_surface ? xdg_wm_base_get_xdg_surface(wm_base, popup_surface) : NULL;
+    popup = popup_xdg ? xdg_surface_get_popup(popup_xdg, NULL, pos1) : NULL;
+    if (!popup)
+        goto cleanup;
+    xdg_surface_add_listener(popup_xdg, &xdg_surface_cb, &popup_xdg_ev);
+    xdg_popup_add_listener(popup, &popup_cb, &pop_ev);
+    zwlr_layer_surface_v1_get_popup(dock_layer, popup);
+    wl_surface_commit(popup_surface);
+    if (wl_display_roundtrip(c->display) < 0 || !popup_xdg_ev.configure || !pop_ev.configure)
+        goto cleanup;
+    if (pop_ev.x != 300 || pop_ev.y != -227) {
+        fprintf(stderr, "bottom-dock-flip-y: expected flipped configure (300,-227), got (%d,%d)\n",
+                pop_ev.x, pop_ev.y);
+        goto cleanup;
+    }
+    xdg_surface_ack_configure(popup_xdg, popup_xdg_ev.serial);
+    if (!make_sized_buffer(shm, 232, 272, &popup_buffer))
+        goto cleanup;
+    xdg_surface_set_window_geometry(popup_xdg, 16, 16, 200, 240);
+    wl_surface_attach(popup_surface, popup_buffer, 0, 0);
+    wl_surface_damage(popup_surface, 0, 0, 232, 272);
+    wl_surface_commit(popup_surface);
+    if (wl_display_roundtrip(c->display) < 0)
+        goto cleanup;
+
+    if (!invoke_on_server_thread(layer_shell_read_popup_state, &ps) || !ps.ready
+        || ps.parent_x != ps.layer_x + 300
+        || ps.parent_y != ps.layer_y - 227
+        || ps.parent_y + ps.parent_h != ps.layer_y + 13
+        || ps.parent_y + ps.parent_h >= ps.output_y + ps.output_h) {
+        fprintf(stderr,
+                "bottom-dock-flip-y: unexpected server geometry: "
+                "ready=%d out=(%d,%d %dx%d) layer=(%d,%d %dx%d) popup=(%d,%d %dx%d)\n",
+                ps.ready, ps.output_x, ps.output_y, ps.output_w, ps.output_h,
+                ps.layer_x, ps.layer_y, ps.layer_w, ps.layer_h,
+                ps.parent_x, ps.parent_y, ps.parent_w, ps.parent_h);
+        goto cleanup;
+    }
+
+    // 3. Reposition to a lower cursor point (300, 42) inside the dock; the
+    // flipped popup must follow the new cursor Y (y == 42 + 1 - 240 == -197).
+    pos2 = xdg_wm_base_create_positioner(wm_base);
+    if (!pos2)
+        goto cleanup;
+    xdg_positioner_set_size(pos2, 200, 240);
+    xdg_positioner_set_anchor_rect(pos2, 300, 42, 1, 1);
+    xdg_positioner_set_anchor(pos2, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+    xdg_positioner_set_gravity(pos2, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+    xdg_positioner_set_constraint_adjustment(
+        pos2,
+        XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X
+            | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y
+            | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y);
+    const unsigned int prev_cfg = pop_ev.configure;
+    xdg_popup_reposition(popup, pos2, 77);
+    if (wl_display_roundtrip(c->display) < 0
+        || pop_ev.repositioned != 1 || pop_ev.reposition_token != 77
+        || pop_ev.configure <= prev_cfg
+        || pop_ev.x != 300 || pop_ev.y != -197) {
+        fprintf(stderr,
+                "bottom-dock-flip-y: reposition failed: repos=%u token=%u cfg=(%d,%d)\n",
+                pop_ev.repositioned, pop_ev.reposition_token, pop_ev.x, pop_ev.y);
+        goto cleanup;
+    }
+    xdg_surface_ack_configure(popup_xdg, popup_xdg_ev.serial);
+    wl_surface_commit(popup_surface);
+    if (wl_display_roundtrip(c->display) < 0)
+        goto cleanup;
+    if (!invoke_on_server_thread(layer_shell_read_popup_state, &ps) || !ps.ready
+        || ps.parent_x != ps.layer_x + 300
+        || ps.parent_y != ps.layer_y - 197
+        || ps.parent_y + ps.parent_h != ps.layer_y + 43) {
+        fprintf(stderr,
+                "bottom-dock-flip-y: repositioned server geometry mismatch: "
+                "layer=(%d,%d) popup=(%d,%d %dx%d)\n",
+                ps.layer_x, ps.layer_y, ps.parent_x, ps.parent_y, ps.parent_w, ps.parent_h);
+        goto cleanup;
+    }
+
+    ok = 1;
+
+cleanup:
+    if (pos2)
+        xdg_positioner_destroy(pos2);
+    if (pos1)
+        xdg_positioner_destroy(pos1);
+    if (popup)
+        xdg_popup_destroy(popup);
+    if (popup_xdg)
+        xdg_surface_destroy(popup_xdg);
+    if (popup_buffer)
+        wl_buffer_destroy(popup_buffer);
+    if (popup_surface)
+        wl_surface_destroy(popup_surface);
+    if (dock_layer)
+        zwlr_layer_surface_v1_destroy(dock_layer);
+    if (dock_buffer)
+        wl_buffer_destroy(dock_buffer);
+    if (dock_surface)
+        wl_surface_destroy(dock_surface);
+    if (wm_base)
+        xdg_wm_base_destroy(wm_base);
+    (void)wl_display_roundtrip(c->display);
+    return ok;
+}
 int protocol_test_run(const char *socket) {
     struct client_connection c; struct wl_surface *surface=NULL; struct wl_buffer *buffer=NULL; unsigned int stage = 0; if(!client_connect(&c,socket))return 1;
     struct wl_compositor *compositor=client_bind(&c,"wl_compositor",&wl_compositor_interface,1); struct wl_shm *shm=client_bind(&c,"wl_shm",&wl_shm_interface,1); struct wl_output *output=client_bind(&c,"wl_output",&wl_output_interface,1); struct zwlr_layer_shell_v1 *shell=client_bind(&c,"zwlr_layer_shell_v1",&zwlr_layer_shell_v1_interface,5);
@@ -370,6 +550,10 @@ int protocol_test_run(const char *socket) {
 
     stage = 51;
     if (!test_right_dock_submenu_flip(&c, compositor, shm, output, shell))
+        goto fail_layer;
+
+    stage = 52;
+    if (!test_bottom_dock_popup_flip_y(&c, compositor, shm, output, shell))
         goto fail_layer;
 
     // A layer surface created without an output keeps WLayerSurface::output() == NULL,
