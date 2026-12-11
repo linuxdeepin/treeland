@@ -530,6 +530,9 @@ public:
 
     void setPendingActivation(WSeat *seat);
     bool takePendingActivation(WSeat *&seat);
+#ifndef DISABLE_XWAYLAND
+    void raiseXWaylandStacking();
+#endif
 
 public Q_SLOTS:
     void minimize(bool onAnimation = true);
@@ -686,6 +689,8 @@ private:
     void updateStackingLayer();
 #ifndef DISABLE_XWAYLAND
     void updateXWaylandStackingState();
+    void scheduleActiveXWaylandRaise();
+    void raiseActiveXWaylandStacking();
 #endif
     void updateSizeCapabilities();
     void setModal(bool modal);
