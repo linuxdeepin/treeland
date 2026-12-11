@@ -8,6 +8,8 @@ import Treeland.Protocols
 
 Item {
     id: root
+    readonly property int surfaceZ: 10
+    z: root.surfaceZ
     required property DesktopEnvironment desktop
     property int aniDuration: 350
     property bool enableAnimation: aniDuration > 0
