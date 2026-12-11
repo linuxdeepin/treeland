@@ -8,7 +8,6 @@
 
 #include <QQuickWindow>
 #include <QQmlParserStatus>
-#include <QHash>
 
 Q_MOC_INCLUDE(<wquickoutputlayout.h>)
 
@@ -20,47 +19,6 @@ class WBufferRenderer;
 class WOutputHelper;
 class WOutputRenderWindowPrivate;
 
-// State of one output at the commit that puts it on screen. Handed to a
-// WOutputRenderJob so a handler reads what actually reached the output, without
-// walking the scene or asking the window for it afterwards.
-struct WAYLIB_SERVER_EXPORT WOutputCommitInfo
-{
-    WOutputViewport *output = nullptr;
-    // The renderer whose buffer reached the screen: the primary buffer renderer,
-    // or the shadow renderer that composited the layers onto it.
-    WBufferRenderer *buffer = nullptr;
-    // This output's layers, bottom to top.
-    QList<WOutputLayer *> layers;
-    // The renderer that produced each layer's own buffer; it keeps the last
-    // buffer that layer rendered. A layer that has not rendered yet is absent.
-    QHash<WOutputLayer *, WBufferRenderer *> layerBuffers;
-};
-
-// Runs on every committed frame of every output, in the stage it was created
-// with. Unlike QQuickWindow::scheduleRenderJob a job stays registered until it is
-// removed: a handler that mirrors what went on screen has to keep up with every
-// frame, not just the next one. The window holds the pointer only while it is
-// registered, so a job can be destroyed at any time.
-class WAYLIB_SERVER_EXPORT WOutputRenderJob : public QObject
-{
-    Q_OBJECT
-
-public:
-    enum Stage {
-        BeforeCommit, // the buffer is about to be committed
-        AfterCommit,  // the commit succeeded and the buffer is on screen
-    };
-    Q_ENUM(Stage)
-
-    explicit WOutputRenderJob(Stage stage, QObject *parent = nullptr);
-    ~WOutputRenderJob() override;
-
-    Stage stage() const;
-    virtual void run(const WOutputCommitInfo &info) = 0;
-
-private:
-    Stage m_stage;
-};
 class WAYLIB_SERVER_EXPORT WOutputRenderWindow : public QQuickWindow, public QQmlParserStatus
 {
     Q_OBJECT
@@ -86,12 +44,6 @@ public:
     void detach(WOutputLayer *layer, WOutputViewport *output);
 
     WOutputHelper *getOutputHelper(WOutputViewport *output) const;
-
-    // Registers @p job to run on every committed frame of every output, in the
-    // stage it was created with. Keep it registered while the state has to be
-    // tracked; the window does not take ownership.
-    void addRenderJob(WOutputRenderJob *job);
-    void removeRenderJob(WOutputRenderJob *job);
 
     void init(wlr_renderer *renderer, wlr_allocator *allocator);
     wlr_renderer *renderer() const;

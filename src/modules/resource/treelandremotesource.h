@@ -19,7 +19,6 @@ class SurfaceContainer;
 class WorkspaceModel;
 
 WAYLIB_SERVER_BEGIN_NAMESPACE
-class WOutputRenderJob;
 class WOutputRenderWindow;
 WAYLIB_SERVER_END_NAMESPACE
 
@@ -181,9 +180,10 @@ private:
     // whether peers may be holding a connection that has to be revoked.
     bool m_noAuthWindowOpen = false;
     bool m_published = false;
-    // Mirrors what every output actually committed, fed by a render job
-    // registered on the current render window. The window can be recreated, so
-    // the job is moved to the new one on the next capture.
+    // Mirrors what every output actually committed, fed by per-output
+    // scheduleCommitJob callbacks on the current render window. The window can
+    // be recreated, so the registrations are moved to the new one on the next
+    // capture.
     QPointer<WOutputRenderWindow> m_commitWindow;
-    WOutputRenderJob *m_commitTracker = nullptr;
+    QObject *m_commitTracker = nullptr;
 };

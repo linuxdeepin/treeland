@@ -20,6 +20,7 @@
 #include <woutputlayer.h>
 #include <wsurface.h>
 #include <wsurfaceitem.h>
+#include <woutputhelper.h>
 #include <woutputrenderwindow.h>
 #include <wseat.h>
 #include <wserver.h>
@@ -1272,25 +1273,56 @@ bool TreelandRemoteSource::sendKey(int qtKey, bool pressed)
 // re-rendering the scene, and a layer that sits on a hardware plane is
 // available too. Everything is held by QPointer, so a rebuilt renderer or a
 // vanished output degrades to "not available" rather than to a stale pointer.
-class OutputCommitTracker : public WOutputRenderJob
+class OutputCommitTracker : public QObject
 {
 public:
     explicit OutputCommitTracker(QObject *parent)
-        : WOutputRenderJob(AfterCommit, parent)
+        : QObject(parent)
     {
     }
 
-    void run(const WOutputCommitInfo &info) override
+    // Register an after-commit callback on the output's helper so the tracker
+    // is updated on every committed frame. scheduleCommitJob is one-shot, so
+    // the callback re-registers itself for the next frame.
+    void registerOutput(WOutputViewport *viewport, WOutputRenderWindow *window)
     {
-        auto &content = contentFor(info.output);
-        content.buffer = info.buffer;
-        content.layers.clear();
-        for (auto *layer : info.layers) {
-            LayerBuffer entry;
-            entry.layer = layer;
-            entry.buffer = info.layerBuffers.value(layer);
-            content.layers.append(entry);
+        if (!viewport || !window)
+            return;
+        // Skip outputs already registered (same viewport, same window).
+        for (const auto &entry : m_entries) {
+            if (entry.viewport == viewport && entry.window == window)
+                return;
         }
+
+        auto *helper = window->getOutputHelper(viewport);
+        if (!helper)
+            return;
+
+        Entry entry;
+        entry.viewport = viewport;
+        entry.window = window;
+        entry.helper = helper;
+        m_entries.append(entry);
+
+        scheduleNext(entry);
+    }
+
+    // Drop registrations whose window or viewport is gone, or whose window no
+    // longer matches the current render window.
+    void pruneStale(WOutputRenderWindow *currentWindow)
+    {
+        for (int i = m_entries.size() - 1; i >= 0; --i) {
+            const auto &entry = m_entries.at(i);
+            if (!entry.viewport || !entry.window || !entry.helper
+                || entry.window != currentWindow) {
+                m_entries.removeAt(i);
+            }
+        }
+    }
+
+    void clear()
+    {
+        m_contents.clear();
     }
 
     bool hasOutput(WOutputViewport *output) { return indexOf(output) >= 0; }
@@ -1327,6 +1359,81 @@ private:
         QList<LayerBuffer> layers;
     };
 
+    struct Entry {
+        QPointer<WOutputViewport> viewport;
+        QPointer<WOutputRenderWindow> window;
+        QPointer<WOutputHelper> helper;
+    };
+
+    void scheduleNext(const Entry &entry)
+    {
+        auto *helper = entry.helper.data();
+        if (!helper)
+            return;
+
+        QPointer<OutputCommitTracker> self(this);
+        QPointer<WOutputViewport> viewport = entry.viewport;
+        helper->scheduleCommitJob(
+            [self, viewport](bool success, WOutputHelper::ExtraState) {
+                if (!self || !viewport)
+                    return;
+
+                // Re-register for the next frame: scheduleCommitJob is
+                // one-shot. Do this before any early return so a failed
+                // commit or a state-only commit (null buffer) doesn't
+                // permanently stop the tracker.
+                self->reschedule(viewport);
+
+                if (!success)
+                    return;
+
+                // Find the helper for this viewport to read what it committed.
+                // The helper is read through the tracker's entry list so the
+                // callback survives a window/helper rebuild between frames.
+                auto *helper = self->helperFor(viewport);
+                if (!helper)
+                    return;
+
+                const auto info = helper->commitRenderInfo();
+
+                // A state-only commit has no freshly rendered buffer: the
+                // on-screen content did not change, so keep the last rendered
+                // snapshot rather than overwriting it with null.
+                if (!info.buffer)
+                    return;
+
+                auto &content = self->contentFor(viewport);
+                content.buffer = info.buffer;
+                content.layers.clear();
+                for (auto *layer : info.layers) {
+                    LayerBuffer lb;
+                    lb.layer = layer;
+                    lb.buffer = info.layerBuffers.value(layer);
+                    content.layers.append(lb);
+                }
+            },
+            WOutputHelper::AfterCommitStage);
+    }
+
+    WOutputHelper *helperFor(WOutputViewport *viewport) const
+    {
+        for (const auto &entry : m_entries) {
+            if (entry.viewport == viewport)
+                return entry.helper.data();
+        }
+        return nullptr;
+    }
+
+    void reschedule(WOutputViewport *viewport)
+    {
+        for (const auto &entry : m_entries) {
+            if (entry.viewport == viewport) {
+                scheduleNext(entry);
+                return;
+            }
+        }
+    }
+
     int indexOf(WOutputViewport *output) const
     {
         for (int i = 0; i < m_contents.size(); ++i) {
@@ -1346,6 +1453,7 @@ private:
         return m_contents[index].second;
     }
 
+    QList<Entry> m_entries;
     QList<QPair<QPointer<WOutputViewport>, OutputContent>> m_contents;
 };
 
@@ -1393,23 +1501,21 @@ void TreelandRemoteSource::captureOutput(QString outputName, qint64 layerItemId,
         return;
     }
 
-    // One tracker per render window, kept alive for the lifetime of the source:
-    // every capture reads its snapshot. The window itself can be recreated, so
-    // the job follows it.
+    // One tracker for the lifetime of the source: every capture reads its
+    // snapshot. The window can be recreated, so stale per-output registrations
+    // are pruned and the current viewport is registered on the new window.
     auto *tracker = static_cast<OutputCommitTracker *>(m_commitTracker);
-    if (tracker && m_commitWindow == renderWindow) {
-        // Already following this window.
-    } else {
-        if (tracker) {
-            if (m_commitWindow)
-                m_commitWindow->removeRenderJob(tracker);
-        } else {
-            tracker = new OutputCommitTracker(this);
-            m_commitTracker = tracker;
-        }
-        m_commitWindow = renderWindow;
-        renderWindow->addRenderJob(tracker);
+    if (!tracker) {
+        tracker = new OutputCommitTracker(this);
+        m_commitTracker = tracker;
     }
+    if (m_commitWindow != renderWindow) {
+        // Window changed: drop registrations from the old window.
+        tracker->pruneStale(renderWindow);
+        tracker->clear();
+        m_commitWindow = renderWindow;
+    }
+    tracker->registerOutput(viewport, renderWindow);
 
     WOutputLayer *layer = nullptr;
     if (layerItemId > 0) {
