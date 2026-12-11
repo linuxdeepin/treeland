@@ -530,6 +530,9 @@ public:
 
     void setPendingActivation(WSeat *seat);
     bool takePendingActivation(WSeat *&seat);
+#ifndef DISABLE_XWAYLAND
+    void raiseXWaylandStacking();
+#endif
 
 public Q_SLOTS:
     void minimize(bool onAnimation = true);
@@ -688,6 +691,9 @@ private:
 #ifndef DISABLE_XWAYLAND
     void updateXWaylandStackingState();
     void onXWaylandRequestActivate();
+    void scheduleActiveXWaylandRaise();
+    void raiseActiveXWaylandStacking();
+    SurfaceWrapper *lowestXWaylandSurfaceAbove() const;
 #endif
     void updateSizeCapabilities();
     void setModal(bool modal);
@@ -839,6 +845,8 @@ private:
     // Outbound gate: true while applying client-driven implicitPosition so xChanged/yChanged
     // updates WXWaylandSurfaceItem::surfacePosition without echoing configure back to X11.
     bool m_applyingXwaylandImplicitPosition{ false };
+    // A map-time raise is queued for this activation and not yet run.
+    bool m_xwaylandRaisePending{ false };
 #endif
 
     QPointer<WSeat> m_pendingActivationSeat;

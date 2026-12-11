@@ -679,6 +679,9 @@ void SurfaceWrapper::setup()
             // ActiveControlState::MappedOrSplash is already true
             syncPrelaunchMappedState();
             startPrelaunchSplashHideSequence();
+#ifndef DISABLE_XWAYLAND
+            scheduleActiveXWaylandRaise();
+#endif
         }
     } else {
         updateFocusControlState(FocusControlState::Mapped, surface() && surface()->mapped());
@@ -720,6 +723,12 @@ void SurfaceWrapper::setActivate(bool activate)
 
     Q_ASSERT(!activate || hasActiveCapability());
     m_isActivated = activate;
+#ifndef DISABLE_XWAYLAND
+    // A pending map raise belongs to this activation only: a later one may be
+    // made without raising, which the pending raise must not override.
+    if (!activate)
+        m_xwaylandRaisePending = false;
+#endif
 
     if (m_attention && m_isActivated)
         setAttention(false);
@@ -2396,6 +2405,11 @@ void SurfaceWrapper::onMappedChanged()
         tryFlushPendingActivation();
 
     updateVisible();
+
+#ifndef DISABLE_XWAYLAND
+    if (mapped)
+        scheduleActiveXWaylandRaise();
+#endif
 }
 
 void SurfaceWrapper::bindVisibilitySocket(WSocket *socket)
@@ -3930,6 +3944,85 @@ void SurfaceWrapper::updateXWaylandStackingState()
     } else if (below) {
         stackToFirst();
     }
+}
+
+void SurfaceWrapper::scheduleActiveXWaylandRaise()
+{
+    // Only a window that is already active when it maps needs this. One that
+    // is activated later is raised, or deliberately left in place, by
+    // FocusController::setActivatedSurface().
+    if (m_type != Type::XWayland || m_isProxy || !m_isActivated || m_xwaylandRaisePending)
+        return;
+
+    m_xwaylandRaisePending = true;
+    QMetaObject::invokeMethod(this,
+                              &SurfaceWrapper::raiseActiveXWaylandStacking,
+                              Qt::QueuedConnection);
+}
+
+void SurfaceWrapper::raiseActiveXWaylandStacking()
+{
+    // A prelaunch wrapper is already active when its X11 window maps, so
+    // FocusController::setActivatedSurface() returns early and never raises
+    // it, while wlroots restacks every newly mapped managed window below in
+    // MapNotify. This runs queued so the pending XWM events have been
+    // dispatched; raise the active window again to keep X11 input on it.
+    if (!m_xwaylandRaisePending)
+        return;
+    m_xwaylandRaisePending = false;
+
+    if (m_wrapperAboutToRemove || !m_isActivated || !surface() || !surface()->mapped())
+        return;
+
+    raiseXWaylandStacking();
+}
+
+void SurfaceWrapper::raiseXWaylandStacking()
+{
+    auto *xwaylandSurface = qobject_cast<WXWaylandSurface *>(m_shellSurface.data());
+    if (!xwaylandSurface || xwaylandSurface->isBypassManager())
+        return;
+
+    // X11 has no stacking layers, and restacking above without a sibling puts
+    // this window above every managed X11 window, including always-on-top ones
+    // the compositor still paints above it. Stay below the lowest X11 window of
+    // a higher layer so X11 input matches what is painted.
+    if (auto *above = lowestXWaylandSurfaceAbove()) {
+        xwaylandSurface->restack(qobject_cast<WXWaylandSurface *>(above->m_shellSurface.data()),
+                                 WXWaylandSurface::XCB_STACK_MODE_BELOW);
+        return;
+    }
+
+    xwaylandSurface->restack(nullptr, WXWaylandSurface::XCB_STACK_MODE_ABOVE);
+}
+
+SurfaceWrapper *SurfaceWrapper::lowestXWaylandSurfaceAbove() const
+{
+    if (!parentItem())
+        return nullptr;
+
+    const int z = effectiveStackingZ();
+    SurfaceWrapper *lowest = nullptr;
+    const auto children = parentItem()->childItems();
+    for (auto *item : children) {
+        auto *wrapper = qobject_cast<SurfaceWrapper *>(item);
+        if (!wrapper || wrapper == this || wrapper->m_isProxy || wrapper->m_type != Type::XWayland
+            || !wrapper->surface() || !wrapper->surface()->mapped()) {
+            continue;
+        }
+
+        // Children are ordered bottom to top within a layer, so the first
+        // match of the lowest higher layer is the lowest one painted above.
+        const int wrapperZ = wrapper->effectiveStackingZ();
+        if (wrapperZ <= z || (lowest && wrapperZ >= lowest->effectiveStackingZ()))
+            continue;
+
+        auto *xwaylandSurface = qobject_cast<WXWaylandSurface *>(wrapper->m_shellSurface.data());
+        if (xwaylandSurface && !xwaylandSurface->isBypassManager())
+            lowest = wrapper;
+    }
+
+    return lowest;
 }
 #endif
 
