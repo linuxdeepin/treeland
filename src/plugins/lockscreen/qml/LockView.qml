@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Treeland
+import org.deepin.dtk 1.0 as D
 
 FocusScope {
     id: root
@@ -114,6 +115,7 @@ FocusScope {
     QuickAction {
         id: quickAction
         visible: !root.powerVisible
+        width: Math.max(400, implicitWidth)
         anchors {
             verticalCenter : parent.verticalCenter
             right: leftComp.right
@@ -144,8 +146,7 @@ FocusScope {
 
         Text {
             text: logoProvider.version
-            font.weight: Font.Normal
-            font.pixelSize: 14
+            font: D.DTK.fontManager.t6
             color: Qt.rgba(1, 1, 1, 153 / 255)
         }
     }

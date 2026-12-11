@@ -4,9 +4,14 @@ import QtQuick
 import QtQuick.Controls
 import Treeland
 import LockScreen
+import org.deepin.dtk 1.0 as D
 
 Control {
     id: timedataWidget
+
+    leftPadding: 20
+    implicitWidth: Math.ceil(leftPadding + Math.max(timeText.implicitWidth, dateText.implicitWidth))
+    implicitHeight: Math.ceil(timeText.implicitHeight + dateText.implicitHeight)
 
     property date currentDate: new Date()
     property var currentLocale: Qt.locale()
@@ -25,13 +30,14 @@ Control {
     Text {
         id: timeText
         text: currentDate.toLocaleTimeString(currentLocale, "HH:mm")
+        font.family: D.DTK.fontManager.t1.family
         font.weight: Font.Light
-        font.pixelSize: 80
+        font.pixelSize: 2 * D.DTK.fontManager.t1.pixelSize
         color: palette.windowText
 
         anchors {
             left: parent.left
-            leftMargin: 20
+            leftMargin: timedataWidget.leftPadding
             top: parent.top
         }
     }
@@ -39,13 +45,11 @@ Control {
     Text {
         id: dateText
         text: currentDate.toLocaleDateString(currentLocale)
-        font.weight: Font.Normal
-        font.pixelSize: 20
+        font: D.DTK.fontManager.t4
         color: palette.windowText
 
         anchors {
-            left: parent.left
-            leftMargin: 20
+            left: timeText.left
             top: timeText.bottom
         }
     }
