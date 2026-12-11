@@ -4387,17 +4387,12 @@ bool Renderer::prepareRenderMergedBatch(Batch *batch, PreparedRenderBatch *rende
     if (batch->vertexCount == 0 || batch->indexCount == 0)
         return false;
 
-    if (isCompositorOutputPass() && clipsDrawToDamage()) {
-        bool anyVisible = false;
-        for (Element *el = batch->first; el; el = el->nextInBatch) {
-            if (el->node && !m_damageTree->isCulled(el)) {
-                anyVisible = true;
-                break;
-            }
-        }
-        if (!anyVisible)
-            return false;
-    }
+    // Cull with the same region the damage clear and the draw scissor use.
+    // The previous visibility-based check (isCulled) could skip a batch whose
+    // pixels lie inside the clear/scissor region, leaving the clear color or
+    // the layer behind it where the batch content belongs.
+    if (isCompositorOutputPass() && clipsDrawToDamage() && !batchIntersectsDamage(batch))
+        return false;
 
     Element *e = batch->first;
     Q_ASSERT(e);
@@ -4593,17 +4588,12 @@ bool Renderer::prepareRenderUnmergedBatch(Batch *batch, PreparedRenderBatch *ren
     if (batch->vertexCount == 0)
         return false;
 
-    if (isCompositorOutputPass() && clipsDrawToDamage()) {
-        bool anyVisible = false;
-        for (Element *el = batch->first; el; el = el->nextInBatch) {
-            if (el->node && !m_damageTree->isCulled(el)) {
-                anyVisible = true;
-                break;
-            }
-        }
-        if (!anyVisible)
-            return false;
-    }
+    // Cull with the same region the damage clear and the draw scissor use.
+    // The previous visibility-based check (isCulled) could skip a batch whose
+    // pixels lie inside the clear/scissor region, leaving the clear color or
+    // the layer behind it where the batch content belongs.
+    if (isCompositorOutputPass() && clipsDrawToDamage() && !batchIntersectsDamage(batch))
+        return false;
 
     Element *e = batch->first;
     Q_ASSERT(e);
@@ -4885,9 +4875,10 @@ void Renderer::collectScissorRectsForBatch(const Batch *batch,
 
 bool Renderer::batchIntersectsDamage(const Batch *batch) const
 {
-    if (!m_damageTree || !m_damageTree->scissorEnabled)
+    if (!m_damageTree)
         return true;
-    if (m_damageTree->sceneScissors.isEmpty())
+    const bool clippedToDamage = m_damageTree->scissorEnabled;
+    if (clippedToDamage && m_damageTree->sceneScissors.isEmpty())
         return false;
     for (Element *el = batch->first; el; el = el->nextInBatch) {
         if (!el->damage)
@@ -4903,9 +4894,23 @@ bool Renderer::batchIntersectsDamage(const Batch *batch) const
         // of consuming stale bounds (same conservative rule as isCulled()).
         if (el->damage->isWorldDataDirty())
             return true;
-        const QRect bounds = el->damage->worldBounds();
-        if (bounds.isEmpty() || m_damageTree->sceneScissors.intersects(bounds))
-            return true;
+        if (clippedToDamage) {
+            const QRect bounds = el->damage->worldBounds();
+            if (bounds.isEmpty())
+                return true;
+            if (!m_damageTree->sceneScissors.intersects(bounds))
+                continue;
+        }
+        // A node fully covered by front opaque content has no on-screen
+        // pixels; do not paint it over that content merely because its raw
+        // bounds intersect the render damage. The visible region already has
+        // front opaque removed. Do not intersect it with the damage scissor:
+        // the buffer-age scissor can be rotated or clipped by the viewport,
+        // and intersecting there dropped edge pixels of visible content.
+        WPixmanRegion visible(el->damage->worldVisibleRegion());
+        if (visible.isEmpty())
+            continue;
+        return true;
     }
     return false;
 }
@@ -5252,6 +5257,47 @@ void Renderer::prepareRenderPass(RenderPassContext *ctx)
     m_gstate.sampleCount = renderTarget().rt->sampleCount();
     m_gstate.multiViewCount = renderTarget().multiViewCount;
 
+    if (m_damageTree) {
+        m_damageTree->nativeScissors.clear();
+        m_damageTree->sceneScissors = { };
+        if (m_damageTree->scissorEnabled) {
+            WPixmanRegion scene = m_damageTree->lastRenderRegion().region;
+            if (!scene.isEmpty()) {
+                if (scene.rectCount() > kMaxDamageScissorRects)
+                    scene = WPixmanRegion(scene.boundingRect());
+                // The scissor and the damage clear cover exactly this region, so
+                // batch culling has to compare against it too. With the original
+                // fragmented region, a batch whose bounds fall inside the merged
+                // rect but outside the individual rects would be cleared and then
+                // skipped, leaving the clear color where its content should be
+                // (scene items disappear while surface batches keep drawing).
+                m_damageTree->sceneScissors = scene;
+                QRegion native;
+                int count = 0;
+                const pixman_box32_t *rects = scene.rectangles(&count);
+                for (int i = 0; i < count && rects; ++i) {
+                    const QRect r(rects[i].x1, rects[i].y1,
+                                  rects[i].x2 - rects[i].x1, rects[i].y2 - rects[i].y1);
+                    const QRect s = sceneRectToNativeScissor(r);
+                    if (s.width() > 0 && s.height() > 0)
+                        native += s;
+                }
+                if (native.isEmpty()) {
+                    // Mapping failed; pipelines already have UsesScissor.
+                    QRect fallback = viewportRect();
+                    if (fallback.width() <= 0 || fallback.height() <= 0)
+                        fallback = this->deviceRect();
+                    if (fallback.width() > 0 && fallback.height() > 0)
+                        m_damageTree->nativeScissors.append(fallback);
+                } else {
+                    if (native.rectCount() > kMaxDamageScissorRects)
+                        native = QRegion(native.boundingRect());
+                    for (const QRect &r : std::as_const(native))
+                        m_damageTree->nativeScissors.append(r);
+                }
+            }
+        }
+    }
     ctx->opaqueRenderBatches.clear();
     if (Q_LIKELY(renderOpaque)) {
         for (int i = 0, ie = m_opaqueBatches.size(); i != ie; ++i) {
@@ -5325,47 +5371,7 @@ void Renderer::prepareRenderPass(RenderPassContext *ctx)
         }
     }
 
-    if (!m_damageTree)
-        return;
-    m_damageTree->nativeScissors.clear();
-    m_damageTree->sceneScissors = { };
-    if (m_damageTree->scissorEnabled) {
-        WPixmanRegion scene = m_damageTree->lastRenderRegion().region;
-        if (!scene.isEmpty()) {
-            if (scene.rectCount() > kMaxDamageScissorRects)
-                scene = WPixmanRegion(scene.boundingRect());
-            // The scissor and the damage clear cover exactly this region, so
-            // batch culling has to compare against it too. With the original
-            // fragmented region, a batch whose bounds fall inside the merged
-            // rect but outside the individual rects would be cleared and then
-            // skipped, leaving the clear color where its content should be
-            // (scene items disappear while surface batches keep drawing).
-            m_damageTree->sceneScissors = scene;
-            QRegion native;
-            int count = 0;
-            const pixman_box32_t *rects = scene.rectangles(&count);
-            for (int i = 0; i < count && rects; ++i) {
-                const QRect r(rects[i].x1, rects[i].y1,
-                              rects[i].x2 - rects[i].x1, rects[i].y2 - rects[i].y1);
-                const QRect s = sceneRectToNativeScissor(r);
-                if (s.width() > 0 && s.height() > 0)
-                    native += s;
-            }
-            if (native.isEmpty()) {
-                // Mapping failed; pipelines already have UsesScissor.
-                QRect fallback = viewportRect();
-                if (fallback.width() <= 0 || fallback.height() <= 0)
-                    fallback = this->deviceRect();
-                if (fallback.width() > 0 && fallback.height() > 0)
-                    m_damageTree->nativeScissors.append(fallback);
-            } else {
-                if (native.rectCount() > kMaxDamageScissorRects)
-                    native = QRegion(native.boundingRect());
-                for (const QRect &r : std::as_const(native))
-                    m_damageTree->nativeScissors.append(r);
-            }
-        }
-    }
+
 }
 
 void Renderer::beginRenderPass(RenderPassContext *)
