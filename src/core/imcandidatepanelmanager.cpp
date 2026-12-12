@@ -181,23 +181,6 @@ void IMCandidatePanelManager::setInputMethodHelper(WAYLIB_SERVER_NAMESPACE::WInp
     }
 }
 
-void IMCandidatePanelManager::arrangeIMCandidatePanels(Output *output, const QPointF &basePos)
-{
-    for (auto *wrapper : m_imCandidatePanels) {
-        if (wrapper->ownsOutput() != output)
-            wrapper->setOwnsOutput(output);
-
-        auto normalGeo = wrapper->normalGeometry();
-        // Wait for geometry to be valid before arranging
-        if (normalGeo.isEmpty())
-            continue;
-
-        auto pos = basePos;
-        output->adjustToOutputBounds(pos, normalGeo, output->geometry());
-        wrapper->moveNormalGeometryInOutput(pos);
-    }
-}
-
 void IMCandidatePanelManager::repositionCandidatePanels()
 {
     if (m_imCandidatePanels.isEmpty() || !m_inputMethodHelper)
@@ -213,9 +196,10 @@ void IMCandidatePanelManager::repositionCandidatePanels()
         return;
 
     const QRect cursorRect = m_inputMethodHelper->textInputCursorRect();
-    const QPointF surfacePoint(cursorRect.x(), cursorRect.y() + cursorRect.height());
-    const QPointF pos = focusWrapper->mapToGlobal(focusWrapper->mapFromSurface(surfacePoint));
-    arrangeIMCandidatePanels(output, pos);
+    for (auto *wrapper : std::as_const(m_imCandidatePanels)) {
+        wrapper->setOwnsOutput(output);
+        Output::arrangeInputPopup(wrapper, focusWrapper, cursorRect);
+    }
 }
 
 #ifndef DISABLE_XWAYLAND

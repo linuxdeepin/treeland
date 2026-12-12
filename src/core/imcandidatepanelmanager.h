@@ -14,8 +14,6 @@
 
 class SurfaceWrapper;
 class ShellHandler;
-class RootSurfaceContainer;
-class Output;
 
 namespace WAYLIB_SERVER_NAMESPACE {
 class WInputMethodHelper;
@@ -54,7 +52,6 @@ public:
 
 private:
     void applyIMCandidatePanel(SurfaceWrapper *wrapper);
-    void arrangeIMCandidatePanels(Output *output, const QPointF &basePos);
     void repositionCandidatePanels();
 
     static const QLatin1String IM_CANDIDATE_PANEL;
