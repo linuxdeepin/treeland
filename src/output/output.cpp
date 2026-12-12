@@ -714,7 +714,6 @@ void Output::addSurface(SurfaceWrapper *surface)
 
 void Output::removeSurface(SurfaceWrapper *surface)
 {
-    clearPopupCache(surface);
     m_initialPlacementDone.remove(surface);
     Q_ASSERT(hasSurface(surface));
     SurfaceListModel::removeSurface(surface);
@@ -1135,38 +1134,8 @@ void Output::arrangeNonLayerSurface(SurfaceWrapper *surface,
 }
 
 namespace {
-// Get the popup position (dPos) in the parent surface's coordinate space.
-// Both popup kinds report surface coordinates: implicitPosition comes from
-// wlr_xdg_popup_get_position(), and cursorRect is the IME client's raw surface
-// rect. calculateBasePosition() maps that space onto the parent wrapper.
-std::optional<QPointF> popupDPos(SurfaceWrapper *surface)
+QPointF popupPosition(SurfaceWrapper *surface, SurfaceWrapper *parent, const QPointF &dPos)
 {
-    using Type = SurfaceWrapper::Type;
-    if (surface->type() == Type::XdgPopup) {
-        auto *item = qobject_cast<WXdgPopupSurfaceItem *>(surface->surfaceItem());
-        if (item)
-            return item->implicitPosition();
-    }
-
-    if (surface->type() == Type::InputPopup) {
-        auto *shell = qobject_cast<WInputPopupSurface *>(surface->shellSurface());
-        if (shell)
-            return shell->cursorRect().bottomLeft();
-    }
-
-    qCWarning(lcTlOutput) << " Invalid popup surface type:" << surface->type();
-    return std::nullopt;
-}
-} // namespace
-
-std::optional<QPointF> Output::calculateBasePosition(SurfaceWrapper *surface, const QPointF &dPos) const
-{
-    auto parent = surface->parentSurface();
-    if (!parent || !parent->surfaceItem()) {
-        qCWarning(lcTlOutput) << " Invalid parent surface or surface item!";
-        return std::nullopt;
-    }
-
     // dPos is expressed in the parent's surface coordinates: xdg-shell positions
     // a popup relative to the parent's window geometry, and wlr reports it with
     // the popup's own window geometry offset subtracted, so dPos carries both
@@ -1183,9 +1152,9 @@ std::optional<QPointF> Output::calculateBasePosition(SurfaceWrapper *surface, co
     if (auto *item = surface->surfaceItem())
         ownContentOffset -= QPointF(item->leftPadding(), item->topPadding());
 
-    return QPointF(parent->x() + parentContentPos.x() + ownContentOffset.x(),
-                   parent->y() + parentContentPos.y() + ownContentOffset.y());
+    return parent->position() + parentContentPos + ownContentOffset;
 }
+} // namespace
 
 void Output::unconstrainPopupSurface(SurfaceWrapper *surface)
 {
@@ -1214,8 +1183,9 @@ void Output::unconstrainPopupSurface(SurfaceWrapper *surface)
     xdgPopup->unconstrainFromBox(localOutput.toRect());
 }
 
-void Output::adjustToOutputBounds(QPointF &pos, const QRectF &normalGeo, const QRectF &outputRect) const
+void Output::adjustToOutputBounds(QPointF &pos, const QRectF &normalGeo) const
 {
+    const auto outputRect = geometry();
     if (pos.x() + normalGeo.width() > outputRect.right() - POPUP_EDGE_MARGIN) {
         pos.setX(outputRect.right() - normalGeo.width() - POPUP_EDGE_MARGIN);
     }
@@ -1231,110 +1201,36 @@ void Output::adjustToOutputBounds(QPointF &pos, const QRectF &normalGeo, const Q
     }
 }
 
-void Output::handleLayerShellPopup(SurfaceWrapper *surface, const QRectF &normalGeo)
+void Output::arrangeInputPopup(SurfaceWrapper *surface,
+                               SurfaceWrapper *parent,
+                               const QRect &cursorRect)
 {
-    if (!surface->parentSurface() || !surface->parentSurface()->ownsOutput()) {
-        qCWarning(lcTlOutput) << " Invalid LayerShell parent surface!";
-        return;
-    }
-
-    auto dPos = popupDPos(surface);
-    if (!dPos.has_value())
+    auto *output = parent->ownsOutput();
+    const auto normalGeo = surface->normalGeometry();
+    if (!output || !parent->surfaceItem() || normalGeo.isEmpty())
         return;
 
-    auto basePos = calculateBasePosition(surface, dPos.value());
-    if (!basePos.has_value())
-        return;
-
-    QPointF pos = basePos.value();
-    if (surface->type() != SurfaceWrapper::Type::XdgPopup) {
-        auto parentOutput = surface->parentSurface()->ownsOutput()->outputItem();
-        QRectF outputRect(parentOutput->position(), parentOutput->size());
-        adjustToOutputBounds(pos, normalGeo, outputRect);
-    }
+    auto pos = popupPosition(surface, parent, cursorRect.bottomLeft());
+    output->adjustToOutputBounds(pos, normalGeo);
     surface->moveNormalGeometryInOutput(pos);
-}
-
-void Output::handleRegularPopup(SurfaceWrapper *surface, const QRectF &normalGeo, WOutputItem *targetOutput)
-{
-    if (normalGeo.isEmpty()) {
-        return;
-    }
-
-    auto dPos = popupDPos(surface);
-    if (!dPos.has_value())
-        return;
-
-    auto basePos = calculateBasePosition(surface, dPos.value());
-    if (!basePos.has_value())
-        return;
-
-    QPointF pos = basePos.value();
-    if (surface->type() != SurfaceWrapper::Type::XdgPopup && targetOutput) {
-        QRectF outputRect(targetOutput->position(), targetOutput->size());
-        if (pos.x() < outputRect.left()) {
-            pos.setX(outputRect.left());
-        }
-        if (pos.x() + normalGeo.width() > outputRect.right()) {
-            pos.setX(outputRect.right() - normalGeo.width());
-        }
-
-        adjustToOutputBounds(pos, normalGeo, outputRect);
-    }
-
-    QRectF newGeo = normalGeo;
-    newGeo.moveTopLeft(pos);
-    m_positionCache[surface] = qMakePair(pos, newGeo);
-    surface->moveNormalGeometryInOutput(pos);
-}
-
-void Output::clearPopupCache(SurfaceWrapper *surface)
-{
-    if (!surface || m_positionCache.isEmpty()) {
-        return;
-    }
-
-    if (surface->type() == SurfaceWrapper::Type::XdgPopup || surface->isInputPopupLike()) {
-        m_positionCache.remove(surface);
-    }
 }
 
 void Output::arrangePopupSurface(SurfaceWrapper *surface)
 {
-    SurfaceWrapper *parentSurfaceWrapper = surface->parentSurface();
-    if (!parentSurfaceWrapper) {
-        //  When an input popup is still alive while its parent text-input client is being torn down,
-        //  arrangePopupSurface() can run in a transient state where parentSurface is temporarily unavailable.
-        qCWarning(lcTlSurface) << "[popup] skip arrangePopupSurface: missing parent surface"
-                                << "surface=" << surface;
+    auto *parent = surface->parentSurface();
+    if (!parent)
+        return;
+
+    if (surface->type() == SurfaceWrapper::Type::InputPopup) {
+        if (auto *popup = qobject_cast<WInputPopupSurface *>(surface->shellSurface()))
+            arrangeInputPopup(surface, parent, popup->cursorRect());
         return;
     }
 
-    QRectF normalGeo = surface->normalGeometry();
-    if (normalGeo.isEmpty()) {
+    auto *item = qobject_cast<WXdgPopupSurfaceItem *>(surface->surfaceItem());
+    if (!item || !parent->surfaceItem() || surface->normalGeometry().isEmpty())
         return;
-    }
-
-    if (parentSurfaceWrapper->type() == SurfaceWrapper::Type::Layer) {
-        handleLayerShellPopup(surface, normalGeo);
-        return;
-    }
-
-    WOutputItem *targetOutput = nullptr;
-    if (surface->type() != SurfaceWrapper::Type::XdgPopup) {
-        if (surface->isInputPopupLike()) {
-            auto *parentOutput = parentSurfaceWrapper->ownsOutput();
-            targetOutput = parentOutput ? parentOutput->outputItem() : nullptr;
-        }
-        if (!targetOutput) {
-            qCInfo(lcTlSurface) << "[popup] skip arrangePopupSurface: missing target output"
-                                << "surface=" << surface
-                                << "parentSurface=" << parentSurfaceWrapper;
-            return;
-        }
-    }
-
-    handleRegularPopup(surface, normalGeo, targetOutput);
+    surface->moveNormalGeometryInOutput(popupPosition(surface, parent, item->implicitPosition()));
 }
 
 void Output::arrangeNonLayerSurfaces(ArrangeReason reason, bool outputGeometryChanged)

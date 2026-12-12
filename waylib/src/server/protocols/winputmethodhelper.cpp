@@ -276,8 +276,8 @@ void WInputMethodHelper::setEnabledTextInput(WTextInput *ti)
     }
     d->enabledTextInput = ti;
     if (ti) {
-        updateAllPopupSurfaces(ti->cursorRect()); // Note: if this is necessary
         connect(ti, &WTextInput::committed, this, &WInputMethodHelper::handleFocusedTICommitted, Qt::UniqueConnection);
+        updateTextInputCursorRect(ti->cursorRect());
     }
 }
 
@@ -625,8 +625,7 @@ void WInputMethodHelper::handleFocusedTICommitted()
         }
         im->sendDone();
     }
-    updateAllPopupSurfaces(ti->cursorRect());
-    Q_EMIT textInputCursorRectChanged(ti->cursorRect());
+    updateTextInputCursorRect(ti->cursorRect());
 }
 
 void WInputMethodHelper::handleIMCommitted()
@@ -657,11 +656,12 @@ void WInputMethodHelper::notifyLeave()
     }
 }
 
-void WInputMethodHelper::updateAllPopupSurfaces(QRect cursorRect)
+void WInputMethodHelper::updateTextInputCursorRect(QRect cursorRect)
 {
     for (auto popup : std::as_const(d_func()->popupSurfaces)) {
         updatePopupSurface(popup, cursorRect);
     }
+    Q_EMIT textInputCursorRectChanged(cursorRect);
 }
 
 void WInputMethodHelper::updatePopupSurface(WInputPopupSurface *popup, QRect cursorRect)

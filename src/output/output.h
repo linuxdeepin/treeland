@@ -152,9 +152,9 @@ public:
     QString uuid() const;
     Output *proxyOutput() const;
 
-    void adjustToOutputBounds(QPointF &pos,
-                              const QRectF &normalGeo,
-                              const QRectF &outputRect) const;
+    static void arrangeInputPopup(SurfaceWrapper *surface,
+                                  SurfaceWrapper *parent,
+                                  const QRect &cursorRect);
 
 Q_SIGNALS:
     void rotationOutputHandlerChanged();
@@ -239,11 +239,8 @@ private:
     // rotated at scanout, so the viewport carries the opposing rotation.
     void setViewportRotation(WOutput::Transform transform);
 
-    std::optional<QPointF> calculateBasePosition(SurfaceWrapper *surface, const QPointF &dPos) const;
     void unconstrainPopupSurface(SurfaceWrapper *surface);
-    void handleLayerShellPopup(SurfaceWrapper *surface, const QRectF &normalGeo);
-    void handleRegularPopup(SurfaceWrapper *surface, const QRectF &normalGeo, WOutputItem *targetOutput);
-    void clearPopupCache(SurfaceWrapper *surface);
+    void adjustToOutputBounds(QPointF &pos, const QRectF &normalGeo) const;
 
     QJSValue m_rotationOutputHandler;
     Type m_type;
@@ -256,7 +253,6 @@ private:
 
     QList<WOutputLayer *> m_hardwareLayersOfSourceOutput;
 
-    QMap<SurfaceWrapper*, QPair<QPointF, QRectF>> m_positionCache;
     // Mode and transform of the last applyGeometry() call, i.e. the content
     // mapping that is currently applied or queued.
     QSize m_lastAppliedModePixels;
