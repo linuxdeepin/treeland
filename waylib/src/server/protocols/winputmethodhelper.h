@@ -66,11 +66,12 @@ private:
     void resendKeyboardFocus();
     void handleKeyboardGrabBegin();
     void connectToTI(WTextInput *ti);
+    void enableTextInput(WTextInput *ti);
     void disableTI(WTextInput *ti);
     void activateTextInput(WTextInput *ti);
     void handleTIEnabled();
     void handleTIDisabled();
-    void handleFocusedTICommitted();
+    void handleTICommitted();
     void handleIMCommitted();
     void handleActiveIMDestroyed();
     WTextInput *focusedTextInput() const;

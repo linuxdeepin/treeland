@@ -137,6 +137,12 @@ IME::Features WTextInputV1::features() const
     return IME::Features(IME::F_SurroundingText | IME::F_ContentType | IME::F_CursorRect);
 }
 
+bool WTextInputV1::isEnabled() const
+{
+    W_DC(WTextInputV1);
+    return d->active && d->focusedSurface != nullptr;
+}
+
 void WTextInputV1::sendEnter(WSurface *surface)
 {
     // Note: For text input v1, activation and surface focus is managed by client.
