@@ -512,6 +512,72 @@ int protocol_test_run(const char *socket_name) {
 	}
 	stage = 13;
 
+	/*
+	 * Returning keyboard focus to the first window re-enters the still-enabled
+	 * text-input-v3 and activates the input method. Moving focus away again
+	 * must immediately deactivate the input method and clear the helper's
+	 * active text input even before the client sends disable, so returning
+	 * focus a second time activates cleanly instead of getting stuck.
+	 */
+	const unsigned int enters_before_return = events.enter;
+	xdg_toplevel_client_destroy(&other_toplevel);
+	if (wl_display_roundtrip(other.display) < 0
+	    || wl_display_roundtrip(app.display) < 0
+	    || wl_display_roundtrip(im_connection.display) < 0)
+		goto failed;
+	if (read_focus(&focus) || !focus.valid || !focus.on_text_input_client) {
+		TEST_ERROR("text-input-v3: focus did not return to the first window\n");
+		goto failed;
+	}
+	if (events.enter != enters_before_return + 1
+	    || im_state.activate != 1 || im_state.deactivate != 0) {
+		TEST_ERROR("text-input-v3: enter=%u (expected %u) activate=%u deactivate=%u after focus returned\n",
+		           events.enter, enters_before_return + 1, im_state.activate, im_state.deactivate);
+		goto failed;
+	}
+	stage = 14;
+
+	if (!xdg_toplevel_client_create(&other, &other_toplevel))
+		goto failed;
+	if (wl_display_roundtrip(other.display) < 0
+	    || wl_display_roundtrip(app.display) < 0
+	    || wl_display_roundtrip(im_connection.display) < 0)
+		goto failed;
+	if (im_state.deactivate != 1) {
+		TEST_ERROR("text-input-v3: deactivate=%u after focus moved to another client\n",
+		           im_state.deactivate);
+		goto failed;
+	}
+	stage = 15;
+
+	/* Client disables after leave (must not double-deactivate), then focus
+	 * returns and client re-enables cleanly. */
+	zwp_text_input_v3_disable(ti);
+	zwp_text_input_v3_commit(ti);
+	if (wl_display_roundtrip(app.display) < 0
+	    || wl_display_roundtrip(im_connection.display) < 0)
+		goto failed;
+	if (im_state.deactivate != 1) {
+		TEST_ERROR("text-input-v3: duplicate deactivate=%u after disable on left text input\n",
+		           im_state.deactivate);
+		goto failed;
+	}
+	xdg_toplevel_client_destroy(&other_toplevel);
+	if (wl_display_roundtrip(other.display) < 0
+	    || wl_display_roundtrip(app.display) < 0)
+		goto failed;
+	zwp_text_input_v3_enable(ti);
+	zwp_text_input_v3_commit(ti);
+	if (wl_display_roundtrip(app.display) < 0
+	    || wl_display_roundtrip(im_connection.display) < 0)
+		goto failed;
+	if (im_state.activate != 2 || im_state.deactivate != 1) {
+		TEST_ERROR("text-input-v3: activate=%u deactivate=%u after re-enable\n",
+		           im_state.activate, im_state.deactivate);
+		goto failed;
+	}
+	stage = 16;
+
 	zwp_input_method_manager_v2_destroy(im_manager);
 	zwp_text_input_v3_destroy(ti);
 	zwp_text_input_manager_v3_destroy(manager);
