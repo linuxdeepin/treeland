@@ -1,4 +1,4 @@
-# `wl_data_device` selection 焦点回归测试
+# `wl_data_device` selection 与 popup 拖放回归测试
 
 - Fixture：完整 Treeland、真实 seat、两个纯 C Wayland 客户端。目标客户端映射两个
   toplevel，源客户端映射一个 toplevel；源通过 `zwlr_data_control_v1` 发布文本，目标
@@ -15,12 +15,12 @@
 | return to client gets valid offer | 焦点返回后，新 offer 可以正常读取 |
 | replacement invalidates old offer / replacement payload | 旧 source 收到 cancelled，旧 offer 返回 EOF，新 offer 读到替换内容 |
 | source destruction invalidates old offer | 销毁 source 后旧 offer 返回 EOF，目标收到 NULL selection |
+| drag release inside grabbed popup | 抓取焦点的 `xdg_popup` 内发起 `wl_data_device.start_drag` 并在 popup 内释放左键：drag 结束（`cancelled`），popup 保持键盘焦点（无 `wl_keyboard.leave` / 无 `popup_done`）且立即重获 `wl_pointer.enter`；原地再次点击直接命中 popup；随后点击 popup 外部仍能正常触发 `popup_done` 并将键盘焦点恢复到原 toplevel |
 
 同步采用服务端线程回调、Wayland roundtrip 和 source send 完成，不用固定延时。
 客户端特意保留旧 proxy 以检查服务端失效语义，在测试结束时统一销毁。
 
-此测试直接覆盖导致右键粘贴失败的 focus/offer 生命周期边界；实际 xdg-popup 的创建、
-菜单点击和关闭顺序仍需 GUI 复测。未覆盖拖放、XWayland、primary selection 或大数据传输。
+此测试覆盖 selection focus/offer 生命周期边界，以及在 grabbed `xdg_popup` 内拖放释放后的焦点保持、指针重入与 popup grab 恢复；未覆盖 XWayland、primary selection 或大数据传输。
 
 ```sh
 cmake --build --preset ci --target test_wayland_data_device

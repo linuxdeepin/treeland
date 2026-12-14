@@ -82,9 +82,11 @@ Q_SIGNALS:
 
 private:
     static WAYLIB_SERVER_NAMESPACE::WGlobal::CursorShape resizeCursorShape(Qt::Edges edges);
+    void finishPopupGrab();
     void onActivatedSurfaceFocusCapabilityChanged();
-    void onKeyboardGrabBegin();
-    void onKeyboardGrabEnd();
+    void onKeyboardGrabBegin(wlr_seat_keyboard_grab *grab);
+    void onKeyboardGrabEnd(wlr_seat_keyboard_grab *grab);
+    void onDragEnded();
 
     WSeat *m_seat = nullptr;
     RootSurfaceContainer *m_rootContainer = nullptr;

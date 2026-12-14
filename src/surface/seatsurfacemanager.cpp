@@ -9,19 +9,20 @@
 #include "core/waylandserver.h"
 #include "showdesktop/showdesktop.h"
 #include "seat/seatmanager.h"
-#include "core/shellhandler.h"
 #include "output/output.h"
+#include "session/session.h"
+#include "session/sessionprotocols.h"
 
+#include <wcontainerof.h>
 #include <winputdevice.h>
 #include <wcursor.h>
 #include <woutput.h>
 #include <woutputitem.h>
 #include <woutputlayout.h>
 #include <wseat.h>
+#include <wxdgshell.h>
 #include <wxdgtoplevelsurface.h>
 #include <wxdgpopupsurface.h>
-
-#include <WInputMethodHelper>
 
 #include <wlr_all.h>
 
@@ -45,6 +46,7 @@ SeatSurfaceManager::SeatSurfaceManager(WSeat *seat, RootSurfaceContainer *parent
     keyboardGrabEndListener.init(&seatHandle->events.keyboard_grab_end,
                                  this,
                                  &SeatSurfaceManager::onKeyboardGrabEnd);
+    connect(m_seat, &WSeat::dragEnded, this, &SeatSurfaceManager::onDragEnded);
 }
 
 SeatSurfaceManager::~SeatSurfaceManager()
@@ -506,39 +508,63 @@ void SeatSurfaceManager::givePopupFocus(SurfaceWrapper *popupWrapper)
     qCDebug(lcTlPopupFocus) << "Moved keyboard focus to popup surface:" << popupWrapper;
 }
 
-void SeatSurfaceManager::dismissPopups()
+static wlr_xdg_popup_grab *findXdgPopupGrab(wlr_seat *seatHandle)
 {
-    if (!m_hasPopupGrab)
-        return;
+    auto *server = WaylandServer::instance();
+    auto *session = server ? server->activeSession() : nullptr;
+    if (!seatHandle || !session || !session->protocols())
+        return nullptr;
 
-    qCDebug(lcTlPopupFocus) << "Dismissing popup grab";
-    wlr_seat_keyboard_end_grab(m_seat->handle());
+    auto *xdgShell = session->protocols()->xdgShell();
+    if (!xdgShell || !xdgShell->handle())
+        return nullptr;
+
+    wlr_xdg_popup_grab *popupGrab = nullptr;
+    wl_list_for_each(popupGrab, &xdgShell->handle()->popup_grabs, link) {
+        if (popupGrab->seat == seatHandle)
+            return popupGrab;
+    }
+    return nullptr;
 }
 
-void SeatSurfaceManager::onKeyboardGrabBegin()
+void SeatSurfaceManager::dismissPopups()
+{
+    if (!m_hasPopupGrab || !m_seat->handle())
+        return;
+
+    auto *seatHandle = m_seat->handle();
+    auto *popupGrab = findXdgPopupGrab(seatHandle);
+    qCDebug(lcTlPopupFocus) << "Dismissing popup grab";
+    if (popupGrab && seatHandle->keyboard_state.grab == &popupGrab->keyboard_grab) {
+        wlr_seat_keyboard_end_grab(seatHandle);
+        return;
+    }
+
+    // Popup grab was already removed or is currently preempted (e.g. by a DnD
+    // or IME grab). wl_list_insert prepends child popups, so popups.prev is the
+    // root popup; wlr_xdg_popup_destroy() recursively destroys all its children.
+    if (popupGrab && !wl_list_empty(&popupGrab->popups)) {
+        auto *root = W_CONTAINER_OF(popupGrab->popups.prev, wlr_xdg_popup, grab_link);
+        wlr_xdg_popup_destroy(root);
+    }
+    // During an active DnD drag, drag->keyboard_grab drops keyboard_enter, so
+    // defer finishPopupGrab() to onDragEnded() once drag releases its grabs.
+    if (!seatHandle->drag)
+        finishPopupGrab();
+}
+
+void SeatSurfaceManager::onKeyboardGrabBegin(wlr_seat_keyboard_grab *grab)
 {
     if (m_hasPopupGrab) {
-        // Already tracking a popup grab; nested popups share the same flag.
+        // Already tracking a popup grab; nested popups (or re-arming the popup
+        // grab after a transient grab) share the same state.
         return;
     }
 
-    auto *seatNative = m_seat->handle();
-    auto *grab = seatNative->keyboard_state.grab;
-    if (!grab) {
-        qCWarning(lcTlPopupFocus) << "keyboard_state.grab is null";
+    auto *popupGrab = findXdgPopupGrab(m_seat->handle());
+    if (!grab || !popupGrab || &popupGrab->keyboard_grab != grab) {
+        qCDebug(lcTlPopupFocus) << "Non-popup keyboard grab started, ignoring";
         return;
-    }
-
-    // Detect IME keyboard grab:
-    // WInputMethodHelper::handleNewKGV2 sets activeKeyboardGrab before
-    // calling keyboard_start_grab, so it is already non-null when we get here.
-    // Use isActiveKeyboardGrabOwner() to check if the seat's current grab
-    // is the one installed by the IME helper.
-    if (auto *imHelper = WaylandServer::instance()->shellHandler()->inputMethodHelper(m_seat)) {
-        if (imHelper->isActiveKeyboardGrabOwner()) {
-            qCDebug(lcTlPopupFocus) << "IME keyboard grab started (not popup)";
-            return;
-        }
     }
 
     m_popupRestoreFocusTarget = m_keyboardFocusSurface;
@@ -546,7 +572,59 @@ void SeatSurfaceManager::onKeyboardGrabBegin()
     qCDebug(lcTlPopupFocus) << "Popup keyboard grab started";
 }
 
-void SeatSurfaceManager::onKeyboardGrabEnd()
+void SeatSurfaceManager::onKeyboardGrabEnd(wlr_seat_keyboard_grab *grab)
+{
+    if (!m_hasPopupGrab)
+        return;
+
+    auto *seatHandle = m_seat->handle();
+    // While a DnD drag is active, defer both grab restoration and focus
+    // cleanup to onDragEnded() once all drag grabs and wl_data_device.leave
+    // have completed.
+    if (seatHandle->drag)
+        return;
+
+    auto *popupGrab = findXdgPopupGrab(seatHandle);
+    if (!popupGrab || &popupGrab->keyboard_grab == grab) {
+        finishPopupGrab();
+        return;
+    }
+
+    // A non-drag keyboard grab (e.g. IME) only replaces keyboard_grab. If the
+    // popup still owns pointer_grab, re-arm keyboard_grab; otherwise the popup
+    // grab itself is tearing down (e.g. xdg_popup_grab_end) and must not be
+    // resurrected.
+    if (!wl_list_empty(&popupGrab->popups)
+        && seatHandle->pointer_state.grab == &popupGrab->pointer_grab) {
+        if (!wlr_seat_keyboard_has_grab(seatHandle))
+            wlr_seat_keyboard_start_grab(seatHandle, &popupGrab->keyboard_grab);
+        return;
+    }
+
+    finishPopupGrab();
+}
+
+void SeatSurfaceManager::onDragEnded()
+{
+    if (!m_hasPopupGrab)
+        return;
+
+    auto *seatHandle = m_seat->handle();
+    auto *popupGrab = findXdgPopupGrab(seatHandle);
+    if (!popupGrab || wl_list_empty(&popupGrab->popups)) {
+        finishPopupGrab();
+        return;
+    }
+
+    if (!wlr_seat_pointer_has_grab(seatHandle))
+        wlr_seat_pointer_start_grab(seatHandle, &popupGrab->pointer_grab);
+    if (!wlr_seat_keyboard_has_grab(seatHandle))
+        wlr_seat_keyboard_start_grab(seatHandle, &popupGrab->keyboard_grab);
+    if (!wlr_seat_touch_has_grab(seatHandle))
+        wlr_seat_touch_start_grab(seatHandle, &popupGrab->touch_grab);
+}
+
+void SeatSurfaceManager::finishPopupGrab()
 {
     if (!m_hasPopupGrab)
         return;
