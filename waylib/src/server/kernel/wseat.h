@@ -129,6 +129,7 @@ Q_SIGNALS:
     void requestCursorShape(WAYLIB_SERVER_NAMESPACE::WGlobal::CursorShape shape);
     void requestCursorSurface(WAYLIB_SERVER_NAMESPACE::WSurface *surface, const QPoint &hotspot);
     void requestDrag(WAYLIB_SERVER_NAMESPACE::WSurface *surface);
+    void dragEnded();
     void alwaysUpdateHoverTargetChanged();
     void relativePointerMotion(uint32_t timestamp, const QPointF &delta,
                                 const QPointF &unacceleratedDelta);

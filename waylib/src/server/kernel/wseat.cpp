@@ -396,6 +396,7 @@ public:
     void on_request_set_primary_selection(wlr_seat_request_set_primary_selection_event *event);
     void on_request_start_drag(wlr_seat_request_start_drag_event *event);
     void on_start_drag(wlr_drag *drag);
+    void on_drag_destroy(wlr_drag *drag);
 
     void on_keyboard_key(wlr_keyboard_key_event *event, WInputDevice *device);
     void on_keyboard_modifiers(WInputDevice *device);
@@ -499,6 +500,7 @@ public:
     WGlobal::CursorShape cursorShape = WGlobal::CursorShape::Invalid;
 
     QPointer<WSurface> dragSurface;
+    WScopedListener dragDestroyListener;
 
     bool alwaysUpdateHoverTarget = false;
 };
@@ -598,7 +600,29 @@ void WSeatPrivate::on_start_drag(wlr_drag *drag)
             [this](void *) { delete dragSurface; });
         dragSurface = wsurface;
     }
+    dragDestroyListener.init(&drag->events.destroy, this, &WSeatPrivate::on_drag_destroy);
+
     Q_EMIT q->requestDrag(dragSurface.get());
+}
+
+void WSeatPrivate::on_drag_destroy(wlr_drag *drag)
+{
+    // wlr_drag.c drag_destroy() asserts the destroy listener list is empty
+    // immediately after emitting drag->events.destroy.
+    dragDestroyListener.disconnect();
+    const bool wasPointerDrag = drag && drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_POINTER;
+    W_Q(WSeat);
+    Q_EMIT q->dragEnded();
+    // Re-enter the hovered surface once a pointer drag ends (whether by button
+    // release or source cancel). Queued so it runs after all drag->events.destroy
+    // listeners have restored any displaced grabs (e.g. xdg_popup) and outside
+    // QtQuick's sendEvent() dispatch.
+    if (wasPointerDrag) {
+        QMetaObject::invokeMethod(q, [this] {
+            if (cursor && handle() && !handle()->drag && !pointerFocusSurface())
+                synthesizeCursorMotion(cursor, QDateTime::currentMSecsSinceEpoch());
+        }, Qt::QueuedConnection);
+    }
 }
 
 void WSeatPrivate::handleKeyEvent(QKeyEvent &e)
@@ -1791,6 +1815,7 @@ void WSeat::create(WServer *server)
 void WSeat::destroy(WServer *)
 {
     W_D(WSeat);
+    d->dragDestroyListener.disconnect();
 
     // Device key/modifiers listeners were owned by this seat and already
     // dropped by WServer::stop()/detach() via teardown() (virtual keyboards
