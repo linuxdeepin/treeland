@@ -13,6 +13,7 @@
 #include "core/waylandserver.h"
 #include "shortcutcontroller.h"
 #include "shortcutmanager.h"
+#include "surface/surfacewrapper.h"
 #include "treelandconfig.hpp"
 #include "workspace/workspace.h"
 #include "woutputrenderwindow.h"
@@ -133,6 +134,8 @@ ShortcutRunner::ShortcutRunner(Workspace *workspace, SessionSwitcher *switcher,
     m_quickSwitchTimer = new QTimer(this);
     m_quickSwitchTimer->setSingleShot(true);
     connect(m_quickSwitchTimer, &QTimer::timeout, this, &ShortcutRunner::onQuickSwitchTimeout);
+    connect(m_runtime, &WaylandServer::activatedSurfaceChanged, this, &ShortcutRunner::invalidateMaximizeSwipe);
+    connect(m_runtime, &WaylandServer::currentModeChanged, this, &ShortcutRunner::invalidateMaximizeSwipe);
 }
 
 void ShortcutRunner::start()
@@ -140,6 +143,11 @@ void ShortcutRunner::start()
     connect(m_controller, &ShortcutController::actionTriggered, this, &ShortcutRunner::onActionTrigger, Qt::UniqueConnection);
     connect(m_controller, &ShortcutController::actionProgress, this, &ShortcutRunner::onActionProgress, Qt::UniqueConnection);
     connect(m_controller, &ShortcutController::actionFinished, this, &ShortcutRunner::onActionFinish, Qt::UniqueConnection);
+    connect(m_controller, &ShortcutController::swipeInterrupted, this, &ShortcutRunner::resetMaximizeSwipe, Qt::UniqueConnection);
+    connect(m_controller, &ShortcutController::shortcutUnregistered, this, [this](const QString &name) {
+        if (m_maximizeSwipe && m_maximizeSwipe->name == name)
+            resetMaximizeSwipe();
+    });
     connect(m_inputFilter, &CompositorInputFilter::modifierKeyReleased,
             this, &ShortcutRunner::onModifierReleased, Qt::UniqueConnection);
 }
@@ -150,6 +158,7 @@ void ShortcutRunner::stop()
     disconnect(m_inputFilter, &CompositorInputFilter::modifierKeyReleased,
                this, &ShortcutRunner::onModifierReleased);
     resetQuickSwitch();
+    resetMaximizeSwipe();
     m_workspace->finishSwipe();
 }
 
@@ -192,8 +201,11 @@ void ShortcutRunner::onActionProgress(ShortcutAction action, qreal progress, con
     if (!m_workspace->isEnabled())
         return;
 
-    Q_UNUSED(name);
     switch (action) {
+    case ShortcutAction::Maximize:
+    case ShortcutAction::CancelMaximize:
+        updateMaximizeSwipe(action, name, progress);
+        break;
     case ShortcutAction::PrevWorkspace:
         m_workspace->updateSwipe(-progress);
         break;
@@ -233,10 +245,13 @@ void ShortcutRunner::onActionProgress(ShortcutAction action, qreal progress, con
 
 void ShortcutRunner::onActionFinish(ShortcutAction action, const QString &name, bool isTriggered)
 {
+    if (action == ShortcutAction::Maximize || action == ShortcutAction::CancelMaximize) {
+        finishMaximizeSwipe(action, name, isTriggered);
+        return;
+    }
     if (!m_workspace->isEnabled())
         return;
 
-    Q_UNUSED(name);
     switch (action) {
     case ShortcutAction::PrevWorkspace:
     case ShortcutAction::NextWorkspace:
@@ -275,6 +290,63 @@ void ShortcutRunner::onActionFinish(ShortcutAction action, const QString &name, 
         }
         break;
     }
+}
+
+void ShortcutRunner::updateMaximizeSwipe(ShortcutAction action, const QString &name, qreal progress)
+{
+    if (m_runtime->currentMode() != WaylandServer::CurrentMode::Normal)
+        return;
+
+    if (!m_maximizeSwipe) {
+        auto *surface = m_runtime->activatedSurface();
+        auto &swipe = m_maximizeSwipe.emplace();
+        swipe.name = name;
+        if (!surface || m_runtime->rootSurfaceContainer()->isInMoveResize())
+            return;
+        swipe.surface = surface;
+        swipe.preview = surface->beginMaximizeSwipe(action == ShortcutAction::Maximize);
+    }
+
+    auto &swipe = *m_maximizeSwipe;
+    if (swipe.name != name || !swipe.surface || !swipe.preview)
+        return;
+    swipe.progress = progress;
+    swipe.surface->updateMaximizeSwipe(progress);
+}
+
+void ShortcutRunner::finishMaximizeSwipe(ShortcutAction action, const QString &name, bool triggered)
+{
+    if (!m_maximizeSwipe || m_maximizeSwipe->name != name)
+        return;
+
+    const auto swipe = *m_maximizeSwipe;
+    m_maximizeSwipe.reset();
+    if (!swipe.surface)
+        return;
+    if (!m_workspace->isEnabled() || m_runtime->currentMode() != WaylandServer::CurrentMode::Normal
+        || swipe.surface != m_runtime->activatedSurface() || m_runtime->rootSurfaceContainer()->isInMoveResize()) {
+        swipe.surface->cancelMaximizeSwipe();
+        return;
+    }
+
+    if (swipe.preview)
+        swipe.surface->finishMaximizeSwipe(swipe.progress > 0.5);
+    else if (triggered)
+        onActionTrigger(action, name, true);
+}
+
+void ShortcutRunner::invalidateMaximizeSwipe()
+{
+    if (!m_maximizeSwipe || !m_maximizeSwipe->surface)
+        return;
+    m_maximizeSwipe->surface->cancelMaximizeSwipe();
+    m_maximizeSwipe->surface.clear();
+}
+
+void ShortcutRunner::resetMaximizeSwipe()
+{
+    invalidateMaximizeSwipe();
+    m_maximizeSwipe.reset();
 }
 
 void ShortcutRunner::resetQuickSwitch()

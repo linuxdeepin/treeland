@@ -14,16 +14,27 @@ Item {
     required property rect toGeometry
     property int duration: 200 * WaylandServer.animationSpeed
     property var enableBlur: false
+    property real progress: 0
 
     signal ready
     signal finished
 
-    x: fromGeometry.x
-    y: fromGeometry.y
-    width: fromGeometry.width
-    height: fromGeometry.height
+    x: fromGeometry.x + (toGeometry.x - fromGeometry.x) * progress
+    y: fromGeometry.y + (toGeometry.y - fromGeometry.y) * progress
+    width: fromGeometry.width + (toGeometry.width - fromGeometry.width) * progress
+    height: fromGeometry.height + (toGeometry.height - fromGeometry.height) * progress
 
     function start() {
+        animation.from = progress;
+        animation.to = 1;
+        animation.duration = Math.round(duration * (1 - progress));
+        animation.start();
+    }
+
+    function rollback() {
+        animation.from = progress;
+        animation.to = 0;
+        animation.duration = Math.round(duration * progress);
         animation.start();
     }
 
@@ -83,7 +94,8 @@ Item {
         }
 
         Component.onCompleted: {
-            sourceRect = surface.boundingRect
+            sourceRect = surface.boundingRect;
+            scheduleUpdate();
         }
     }
 
@@ -92,56 +104,15 @@ Item {
         visible: GraphicsInfo.api !== GraphicsInfo.Software
         fromSource: frontEffect
         toSource: backgroundEffect
+        // Invert OutCubic to keep the original linear fade over half the duration.
+        progress: Math.min(1, 2 * (1 - Math.pow(1 - root.progress, 1 / 3)))
     }
 
-    ParallelAnimation {
+    NumberAnimation {
         id: animation
-
-        // Keep position in sync with size and backdrop sampling on the GUI thread.
-        NumberAnimation {
-            target: root
-            property: "x"
-            duration: root.duration
-            easing.type: Easing.OutCubic
-            from: root.fromGeometry.x
-            to: root.toGeometry.x
-        }
-
-        NumberAnimation {
-            target: root
-            property: "y"
-            duration: root.duration
-            easing.type: Easing.OutCubic
-            from: root.fromGeometry.y
-            to: root.toGeometry.y
-        }
-
-        PropertyAnimation {
-            target: root
-            property: "width"
-            duration: root.duration
-            easing.type: Easing.OutCubic
-            from: root.fromGeometry.width
-            to: root.toGeometry.width
-        }
-
-        PropertyAnimation {
-            target: root
-            property: "height"
-            duration: root.duration
-            easing.type: Easing.OutCubic
-            from: root.fromGeometry.height
-            to: root.toGeometry.height
-        }
-
-        NumberAnimation {
-            target: blend
-            property: "progress"
-            duration: root.duration / 2
-            easing.type: Easing.Linear
-            from: 0.0
-            to: 1.0
-        }
+        target: root
+        property: "progress"
+        easing.type: Easing.OutCubic
 
         onFinished: {
             // Defer the signal emission to avoid deleting animation objects in the same callback stack.

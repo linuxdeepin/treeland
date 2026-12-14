@@ -132,6 +132,7 @@ Q_SIGNALS:
     void shortcutRegistered(const ShortcutController::Binding &binding);
     void shortcutUnregistered(const QString &name);
     void actionProgress(ShortcutAction action, qreal progress, const QString &name);
+    void swipeInterrupted();
     void actionFinished(ShortcutAction action, const QString &name, bool isTriggered);
 
 private:

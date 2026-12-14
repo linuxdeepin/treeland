@@ -37,6 +37,7 @@
 #include <QQuickWindow>
 #include <QScopeGuard>
 #include <QScopedValueRollback>
+#include <QTimer>
 #include <QVariant>
 
 #define OPEN_ANIMATION 1
@@ -287,6 +288,7 @@ void SurfaceWrapper::invalidate()
     if (m_session && !m_isProxy)
         m_session->unregisterWindow(this);
     m_wrapperAboutToRemove = true;
+    cancelMaximizeSwipe();
     Q_EMIT aboutToBeInvalidated();
 
     // Drop any pending window transition rect so it cannot be consumed later by
@@ -1412,6 +1414,7 @@ bool SurfaceWrapper::shouldUpdateNormalGeometry() const
 
 void SurfaceWrapper::requestSurfaceState(State newSurfaceState, bool animate)
 {
+    cancelMaximizeSwipe();
     if (!checkSetSurfaceState(newSurfaceState, animate)) {
         syncXWaylandShellState();
         return;
@@ -1492,6 +1495,11 @@ bool SurfaceWrapper::applySurfaceState()
 
 void SurfaceWrapper::abortGeometryAnimation()
 {
+    if (m_maximizeSwipe) {
+        disconnect(m_maximizeSwipe->restoreCommit);
+        restoreMaximizeSwipe();
+        m_maximizeSwipe.reset();
+    }
     if (m_geometryAnimation) {
         m_geometryAnimation->disconnect(this);
         m_geometryAnimation->deleteLater();
@@ -1802,6 +1810,7 @@ void SurfaceWrapper::retireAnimation(QPointer<QQuickItem> &animation)
 
 void SurfaceWrapper::suspendAnimations()
 {
+    cancelMaximizeSwipe();
     const bool geometryPending = m_geometryAnimation;
     const bool windowPending = isWindowAnimationRunning();
     retireAnimation(m_geometryAnimation);
@@ -2170,13 +2179,13 @@ void SurfaceWrapper::itemChange(ItemChange change, const ItemChangeData &data)
     return QQuickItem::itemChange(change, data);
 }
 
-void SurfaceWrapper::setSurfaceStateValue(State newSurfaceState)
+void SurfaceWrapper::setSurfaceStateValue(State newSurfaceState, std::optional<State> previous)
 {
     if (m_wrapperAboutToRemove)
         return;
 
     const TileMode previousEffectiveTileMode = tileMode();
-    m_previousSurfaceState.setValueBypassingBindings(m_surfaceState);
+    m_previousSurfaceState.setValueBypassingBindings(previous.value_or(surfaceState()));
     m_surfaceState.setValueBypassingBindings(newSurfaceState);
     m_previousSurfaceState.notify();
     m_surfaceState.notify();
@@ -2274,6 +2283,27 @@ void SurfaceWrapper::onAnimationReady()
 
 void SurfaceWrapper::onAnimationFinished()
 {
+    if (m_maximizeSwipe) {
+        const auto animation = m_geometryAnimation;
+        restoreMaximizeSwipe();
+        if (!m_maximizeSwipe || !animation || animation != m_geometryAnimation)
+            return;
+        auto *xdg = qobject_cast<WXdgToplevelSurface *>(m_shellSurface.data());
+        if (xdg && surface() && surface()->mapped() && xdg->handle()->base->configure_idle) {
+            // Keep the original snapshot over the maximized buffer until the
+            // client commits the restore configure, not just any pending frame.
+            m_maximizeSwipe->restoreSerial = xdg->handle()->base->scheduled_serial;
+            m_maximizeSwipe->restoreCommit = connect(surface(), &WSurface::commit,
+                                                     this, &SurfaceWrapper::onSwipeRestoreCommit);
+            QTimer::singleShot(250, this, [this, animation] {
+                if (animation && animation == m_geometryAnimation)
+                    abortGeometryAnimation();
+            });
+            return;
+        }
+        abortGeometryAnimation();
+        return;
+    }
     setXwaylandPositionFromSurface(true);
     Q_ASSERT(m_geometryAnimation);
     // The ready signal is driven by ShaderEffectSource's scheduled update.
@@ -2282,6 +2312,85 @@ void SurfaceWrapper::onAnimationFinished()
     // settles geometry that was retargeted after the ready frame.
     applySurfaceState();
     abortGeometryAnimation();
+}
+
+void SurfaceWrapper::restoreMaximizeSwipe()
+{
+    if (m_wrapperAboutToRemove || surfaceState() == m_maximizeSwipe->origin)
+        return;
+
+    m_tileMode = m_maximizeSwipe->tileMode;
+    setSurfaceStateValue(m_maximizeSwipe->origin, m_maximizeSwipe->previous);
+    setXwaylandPositionFromSurface(true);
+    if (m_appliedSurfaceState != m_surfaceState)
+        applySurfaceState();
+}
+
+void SurfaceWrapper::onSwipeRestoreCommit()
+{
+    auto *xdg = qobject_cast<WXdgToplevelSurface *>(m_shellSurface.data());
+    if (!xdg || !m_maximizeSwipe || !m_maximizeSwipe->restoreSerial)
+        return;
+
+    const quint32 serial = xdg->handle()->base->current.configure_serial;
+    if (qint32(serial - *m_maximizeSwipe->restoreSerial) >= 0)
+        abortGeometryAnimation();
+}
+
+bool SurfaceWrapper::beginMaximizeSwipe(bool maximize)
+{
+    cancelMaximizeSwipe();
+    const State target = maximize ? State::Maximized : State::Normal;
+    if (maximize ? (!isNormal() && !isTiling()) : !isMaximized())
+        return false;
+    if (maximize && !isMaximizable())
+        return false;
+    if (!isVisible() || isMinimized() || !m_renderingEnabled || m_sessionVisibilityChanging
+        || !surface() || !surface()->mapped() || isWindowAnimationRunning()
+        || !geometryAnimationEnabled(target) || !checkSetSurfaceState(target))
+        return false;
+
+    const QRectF to = targetGeometryForState(target);
+    if (!geometry().isValid() || !to.isValid() || !targetGeometryForState(surfaceState()).isValid())
+        return false;
+
+    m_maximizeSwipe = MaximizeSwipe{ surfaceState(), previousSurfaceState(), tileMode() };
+    if (!startStateChangeAnimation(to)) {
+        m_maximizeSwipe.reset();
+        return false;
+    }
+    setSurfaceStateValue(target);
+    return true;
+}
+
+void SurfaceWrapper::updateMaximizeSwipe(qreal progress)
+{
+    if (m_maximizeSwipe && m_geometryAnimation)
+        m_geometryAnimation->setProperty("progress", qBound(0.0, progress, 1.0));
+}
+
+void SurfaceWrapper::finishMaximizeSwipe(bool commit)
+{
+    if (!m_maximizeSwipe)
+        return;
+    if (!m_geometryAnimation || !isVisible() || isMinimized()) {
+        cancelMaximizeSwipe();
+        return;
+    }
+    if (commit) {
+        m_maximizeSwipe.reset();
+        QMetaObject::invokeMethod(m_geometryAnimation, "start");
+    } else {
+        // A late snapshot must not resize the client after the swipe was rejected.
+        disconnect(m_geometryAnimation, SIGNAL(ready()), this, SLOT(onAnimationReady()));
+        QMetaObject::invokeMethod(m_geometryAnimation, "rollback");
+    }
+}
+
+void SurfaceWrapper::cancelMaximizeSwipe()
+{
+    if (m_maximizeSwipe)
+        abortGeometryAnimation();
 }
 
 bool SurfaceWrapper::startStateChangeAnimation(const QRectF &targetGeometry)
@@ -2300,6 +2409,8 @@ bool SurfaceWrapper::startStateChangeAnimation(const QRectF &targetGeometry)
     Q_ASSERT(ok);
 
     setXwaylandPositionFromSurface(false);
+    if (m_maximizeSwipe)
+        return true;
     ok = QMetaObject::invokeMethod(m_geometryAnimation, "start");
     Q_ASSERT(ok);
     return ok;
@@ -3026,6 +3137,7 @@ void SurfaceWrapper::restorePlacement(Output *targetOutput,
 
 void SurfaceWrapper::applyTileMode(TileMode mode, Output *output)
 {
+    cancelMaximizeSwipe();
     if (mode == TileMode::None) {
         cancelTileMode();
         return;
@@ -3299,6 +3411,7 @@ void SurfaceWrapper::setContainer(SurfaceContainer *newContainer)
 {
     if (m_container == newContainer)
         return;
+    cancelMaximizeSwipe();
     m_container = newContainer;
     Q_EMIT containerChanged();
 }

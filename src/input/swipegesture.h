@@ -58,6 +58,7 @@ public:
     bool minimumDeltaReached(const QPointF &delta) const;
 
 Q_SIGNALS:
+    void interrupted();
     void progress(qreal);
     void deltaProgress(const QPointF &delta);
 
