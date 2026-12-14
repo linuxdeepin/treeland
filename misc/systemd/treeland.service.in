@@ -5,7 +5,12 @@ StartLimitIntervalSec=30
 StartLimitBurst=2
 
 Requires=dde-seatd.service
-After=dde-seatd.service
+# The compositor's global DConfig must be served before it initializes: the
+# global config initialization has no retry and waits forever, so on a cold
+# boot the daemon's config loading must not race it. Wants (not Requires)
+# avoids dragging treeland down when dde-dconfig-daemon is restarted.
+Wants=dde-dconfig-daemon.service
+After=dde-seatd.service dde-dconfig-daemon.service
 
 [Service]
 User=dde
