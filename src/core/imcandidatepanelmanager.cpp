@@ -32,8 +32,8 @@ IMCandidatePanelManager::IMCandidatePanelManager(
     QObject *parent)
     : QObject(parent)
     , m_shellHandler(shellHandler)
-    , m_inputMethodHelper(inputMethodHelper)
 {
+    setInputMethodHelper(inputMethodHelper);
     connect(m_shellHandler,
             &ShellHandler::surfaceWrapperAboutToRemove,
             this,
@@ -155,52 +155,38 @@ void IMCandidatePanelManager::applyIMCandidatePanel(SurfaceWrapper *wrapper)
     connect(wrapper,
             &SurfaceWrapper::normalGeometryChanged,
             this,
-            &IMCandidatePanelManager::onIMCandidatePanelGeometryChanged);
+            &IMCandidatePanelManager::repositionCandidatePanels);
 
-    applyInitialPositionAtCursor();
+    repositionCandidatePanels();
 }
 
 void IMCandidatePanelManager::setInputMethodHelper(WAYLIB_SERVER_NAMESPACE::WInputMethodHelper *helper)
 {
+    if (m_inputMethodHelper == helper)
+        return;
+
+    if (m_inputMethodHelper) {
+        disconnect(m_inputMethodHelper,
+                   &WAYLIB_SERVER_NAMESPACE::WInputMethodHelper::textInputCursorRectChanged,
+                   this,
+                   &IMCandidatePanelManager::repositionCandidatePanels);
+    }
     m_inputMethodHelper = helper;
-}
-
-void IMCandidatePanelManager::applyInitialPositionAtCursor()
-{
-    if (!m_inputMethodHelper)
-        return;
-    auto cursorRect = m_inputMethodHelper->textInputCursorRect();
-    if (cursorRect.isEmpty() || m_imCandidatePanels.isEmpty())
-        return;
-
-    auto *focusSurface = m_inputMethodHelper->textInputFocusSurface();
-    if (!focusSurface)
-        return;
-
-    auto *rootContainer = m_shellHandler->rootSurfaceContainer();
-    auto *focusWrapper = rootContainer->getSurface(focusSurface);
-    if (!focusWrapper)
-        return;
-
-    auto *output = focusWrapper->ownsOutput();
-    if (!output)
-        return;
-
-    QPointF pos;
-    auto wrapperPos = focusWrapper->mapToGlobal(QPointF(0, 0));
-    auto *shellSurface = focusWrapper->shellSurface();
-    const QPointF contentOffset = shellSurface
-        ? shellSurface->getContentGeometry().topLeft() : QPointF(0, 0);
-    pos.setX(wrapperPos.x() + cursorRect.x() - contentOffset.x());
-    pos.setY(wrapperPos.y() + cursorRect.y() - contentOffset.y()
-             + cursorRect.height() + focusWrapper->titlebarGeometry().height());
-
-    arrangeIMCandidatePanels(output, pos);
+    if (m_inputMethodHelper) {
+        connect(m_inputMethodHelper,
+                &WAYLIB_SERVER_NAMESPACE::WInputMethodHelper::textInputCursorRectChanged,
+                this,
+                &IMCandidatePanelManager::repositionCandidatePanels);
+        repositionCandidatePanels();
+    }
 }
 
 void IMCandidatePanelManager::arrangeIMCandidatePanels(Output *output, const QPointF &basePos)
 {
     for (auto *wrapper : m_imCandidatePanels) {
+        if (wrapper->ownsOutput() != output)
+            wrapper->setOwnsOutput(output);
+
         auto normalGeo = wrapper->normalGeometry();
         // Wait for geometry to be valid before arranging
         if (normalGeo.isEmpty())
@@ -212,7 +198,7 @@ void IMCandidatePanelManager::arrangeIMCandidatePanels(Output *output, const QPo
     }
 }
 
-void IMCandidatePanelManager::onIMCandidatePanelGeometryChanged()
+void IMCandidatePanelManager::repositionCandidatePanels()
 {
     if (m_imCandidatePanels.isEmpty() || !m_inputMethodHelper)
         return;
@@ -226,16 +212,9 @@ void IMCandidatePanelManager::onIMCandidatePanelGeometryChanged()
     if (!output)
         return;
 
-    QPointF pos;
-    auto wrapperPos = focusWrapper->mapToGlobal(QPointF(0, 0));
-    auto cursorRect = m_inputMethodHelper->textInputCursorRect();
-    auto *shellSurface = focusWrapper->shellSurface();
-    const QPointF contentOffset = shellSurface
-        ? shellSurface->getContentGeometry().topLeft() : QPointF(0, 0);
-    pos.setX(wrapperPos.x() + cursorRect.x() - contentOffset.x());
-    pos.setY(wrapperPos.y() + cursorRect.y() - contentOffset.y()
-             + cursorRect.height() + focusWrapper->titlebarGeometry().height());
-
+    const QRect cursorRect = m_inputMethodHelper->textInputCursorRect();
+    const QPointF surfacePoint(cursorRect.x(), cursorRect.y() + cursorRect.height());
+    const QPointF pos = focusWrapper->mapToGlobal(focusWrapper->mapFromSurface(surfacePoint));
     arrangeIMCandidatePanels(output, pos);
 }
 
