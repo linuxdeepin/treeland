@@ -77,6 +77,10 @@ public:
                                              int key,
                                              Qt::KeyboardModifiers modifiers) const;
 
+    // True while keyboard focus is inside the view, which hasActiveFocus() cannot
+    // report: Qt marks only focus scopes with active focus.
+    Q_INVOKABLE bool hasKeyboardFocus() const;
+
 Q_SIGNALS:
     void desktopChanged();
     void actionFinished();
@@ -84,6 +88,8 @@ Q_SIGNALS:
     void partialFactorChanged();
     void aboutToExit(); // Focus has been handled, waiting for exit
     void sameAppSwitchRequested(bool prev);
+    // Focus moved to a container that still contains the view, which stays open.
+    void keyboardFocusLostToContainer();
 
 public Q_SLOTS:
     void exit(SurfaceWrapper *surface = nullptr, bool immediately = false, bool restoreFocus = true);
@@ -93,6 +99,8 @@ private:
     // Exits the multitask view when keyboard focus moves to an item that is not
     // part of this view (for example another compositor overlay).
     void onActiveFocusItemChanged();
+    // Queued: the grid that lost the focus is still being destroyed when it is detected.
+    void notifyKeyboardFocusLostToContainer();
 
     QPointer<DesktopEnvironment> m_desktop;
     Status m_status;
@@ -111,6 +119,7 @@ class MultitaskviewSurfaceModel : public QAbstractListModel
     Q_PROPERTY(uint rows READ rows NOTIFY rowsChanged FINAL)
     Q_PROPERTY(qreal contentHeight READ contentHeight NOTIFY contentHeightChanged FINAL)
     Q_PROPERTY(Output *output READ output WRITE setOutput NOTIFY outputChanged FINAL)
+    Q_PROPERTY(bool active READ isActive WRITE setActive NOTIFY activeChanged FINAL)
     Q_PROPERTY(uint count READ count NOTIFY countChanged FINAL)
 
     struct SurfaceModelData
@@ -190,6 +199,9 @@ public:
     Output *output() const;
     void setOutput(Output *newOutput);
 
+    bool isActive() const;
+    void setActive(bool active);
+
     uint count() const;
 
 Q_SIGNALS:
@@ -200,6 +212,7 @@ Q_SIGNALS:
     void workspaceChanged();
     void contentHeightChanged();
     void outputChanged();
+    void activeChanged();
     void countChanged();
 
 private:
@@ -209,6 +222,7 @@ private:
     void doUpdateZOrder(const QList<ModelDataPtr> &rawData);
     std::pair<int, int> commitAndGetUpdateRange(const QList<ModelDataPtr> &rawData);
     void handleWrapperGeometryChanged();
+    void handleWrapperSizeChanged();
     void handleWrapperOutputChanged();
     void handleMinimizedChanged();
     void handleSurfaceMappedChanged();
@@ -230,6 +244,7 @@ private:
     qreal m_rowHeight{ 0 };
     qreal m_contentHeight{ 0 };
     bool m_modelReady{ false };
+    bool m_active{ false };
     QList<ModelDataPtr> m_toBeInserted;
     WorkspaceModel *m_workspace = nullptr;
     Output *m_output = nullptr;
