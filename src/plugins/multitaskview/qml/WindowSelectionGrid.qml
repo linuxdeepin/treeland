@@ -43,6 +43,7 @@ Item {
         id: surfaceModel
         workspace: root.workspace
         output: root.output
+        active: multitaskview.status === Multitaskview.Active
         layoutArea: root.mapToItem(output.outputItem, Qt.rect(surfaceGridView.x, surfaceGridView.y, surfaceGridView.width, surfaceGridView.height))
     }
 
@@ -54,6 +55,18 @@ Item {
         function onSameAppSwitchRequested(prev) {
             root.switchSameApp(prev)
         }
+        function onKeyboardFocusLostToContainer() {
+            root.regainKeyboardFocus()
+        }
+    }
+
+    function regainKeyboardFocus() {
+        if (!visible || multitaskview.status !== Multitaskview.Active)
+            return
+        // Of several surviving grids, the first to run takes the focus.
+        if (multitaskview.hasKeyboardFocus())
+            return
+        root.forceActiveFocus()
     }
 
     // Move the highlight to the next/previous window of the same application.

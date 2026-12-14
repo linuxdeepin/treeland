@@ -231,6 +231,17 @@ void Multitaskview::enter(ActiveReason reason)
     }
 }
 
+bool Multitaskview::hasKeyboardFocus() const
+{
+    auto *w = window();
+    auto *item = w ? w->activeFocusItem() : nullptr;
+    if (!item)
+        return false;
+
+    const auto *view = static_cast<const QQuickItem *>(this);
+    return item == view || view->isAncestorOf(item);
+}
+
 void Multitaskview::onActiveFocusItemChanged()
 {
     if (m_status != Active || !isVisible())
@@ -242,9 +253,27 @@ void Multitaskview::onActiveFocusItemChanged()
     if (!item || item == this || isAncestorOf(item))
         return;
 
+    // Unplugging an output destroys the grid that had the focus, and Qt then passes it
+    // to RootSurfaceContainer, an ancestor of this view. Another grid takes the focus
+    // back, so stay open: exiting here would swallow the next key press.
+    if (item->isAncestorOf(this)) {
+        qCDebug(lcTlPlugin) << "Multitask view lost keyboard focus to its container" << item
+                            << "- keeping the multitask view open";
+        QMetaObject::invokeMethod(this,
+                                  &Multitaskview::notifyKeyboardFocusLostToContainer,
+                                  Qt::QueuedConnection);
+        return;
+    }
+
     qCDebug(lcTlPlugin) << "Multitask view lost keyboard focus to" << item
                         << "- exiting the multitask view";
     exit(nullptr, /*immediately=*/false, /*restoreFocus=*/false);
+}
+
+void Multitaskview::notifyKeyboardFocusLostToContainer()
+{
+    if (m_status == Active && isVisible())
+        Q_EMIT keyboardFocusLostToContainer();
 }
 
 void Multitaskview::commitGesture(bool triggered)
@@ -285,6 +314,16 @@ void MultitaskviewSurfaceModel::initializeModel()
                         .translated(-layoutArea().topLeft()),
                     false,
                     surface->isMinimized()));
+                connect(surface,
+                        &QQuickItem::widthChanged,
+                        this,
+                        &MultitaskviewSurfaceModel::handleWrapperSizeChanged,
+                        Qt::UniqueConnection);
+                connect(surface,
+                        &QQuickItem::heightChanged,
+                        this,
+                        &MultitaskviewSurfaceModel::handleWrapperSizeChanged,
+                        Qt::UniqueConnection);
                 if (auto wsurface = surface->surface()) {
                     connect(wsurface,
                             &WSurface::mappedChanged,
@@ -649,6 +688,20 @@ void MultitaskviewSurfaceModel::handleWrapperGeometryChanged()
     }
 }
 
+void MultitaskviewSurfaceModel::handleWrapperSizeChanged()
+{
+    auto *wrapper = qobject_cast<SurfaceWrapper *>(sender());
+    Q_ASSERT(wrapper);
+    // Nothing to keep in sync while the view is closed: resizing windows then is ordinary work
+    // that must not pay for a layout of the thumbnails.
+    if (!m_active || !m_modelReady || !output() || m_layoutArea.isEmpty())
+        return;
+
+    // A thumbnail draws its image from the live window size while the rect around it is a
+    // snapshot, so a window resized under the open view has to be laid out again.
+    calcLayout();
+}
+
 void MultitaskviewSurfaceModel::handleWrapperOutputChanged()
 {
     auto wrapper = qobject_cast<SurfaceWrapper *>(sender());
@@ -763,6 +816,16 @@ void MultitaskviewSurfaceModel::addReadySurface(SurfaceWrapper *surface)
                &SurfaceWrapper::geometryChanged,
                this,
                &MultitaskviewSurfaceModel::handleWrapperGeometryChanged);
+    connect(surface,
+            &QQuickItem::widthChanged,
+            this,
+            &MultitaskviewSurfaceModel::handleWrapperSizeChanged,
+            Qt::UniqueConnection);
+    connect(surface,
+            &QQuickItem::heightChanged,
+            this,
+            &MultitaskviewSurfaceModel::handleWrapperSizeChanged,
+            Qt::UniqueConnection);
     if (auto wsurface = surface->surface()) {
         connect(wsurface,
                 &WSurface::mappedChanged,
@@ -876,6 +939,14 @@ void MultitaskviewSurfaceModel::disconnectSurface(SurfaceWrapper *surface)
                &SurfaceWrapper::geometryChanged,
                this,
                &MultitaskviewSurfaceModel::handleWrapperGeometryChanged);
+    disconnect(surface,
+               &QQuickItem::widthChanged,
+               this,
+               &MultitaskviewSurfaceModel::handleWrapperSizeChanged);
+    disconnect(surface,
+               &QQuickItem::heightChanged,
+               this,
+               &MultitaskviewSurfaceModel::handleWrapperSizeChanged);
 
     if (auto wsurface = surface->surface()) {
         disconnect(wsurface,
@@ -982,6 +1053,22 @@ void MultitaskviewSurfaceModel::setOutput(Output *newOutput)
     m_output = newOutput;
     initializeModel();
     Q_EMIT outputChanged();
+}
+
+bool MultitaskviewSurfaceModel::isActive() const
+{
+    return m_active;
+}
+
+void MultitaskviewSurfaceModel::setActive(bool active)
+{
+    if (m_active == active)
+        return;
+    m_active = active;
+    // The rects go stale while the view is closed, so lay out once on the way back in.
+    if (m_active && m_modelReady && output() && !m_layoutArea.isEmpty())
+        calcLayout();
+    Q_EMIT activeChanged();
 }
 
 uint MultitaskviewSurfaceModel::count() const
