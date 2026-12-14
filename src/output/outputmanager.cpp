@@ -437,6 +437,48 @@ OutputGroupMemberInfo OutputManager::memberInfoFor(OutputConfig *config) const
     return { uuid, config->groupName(), config->joinTime(), config->lastSetSourceTime() };
 }
 
+bool OutputManager::isEffectiveMirrorUuid(const QString &uuid) const
+{
+    if (uuid.isEmpty() || !m_outputGroupManager) {
+        return false;
+    }
+    const auto groups = m_outputGroupManager->effectiveGroups();
+    return std::any_of(groups.cbegin(), groups.cend(),
+                       [&uuid](const OutputGroupRuntime &group) {
+                           return group.mirrorUuids.contains(uuid);
+                       });
+}
+
+bool OutputManager::mirrorStateUnchanged(const WOutputState &state) const
+{
+    auto *handle = state.output->handle();
+    if (!handle) {
+        return false;
+    }
+
+    if (state.scale != handle->scale
+        || static_cast<wl_output_transform>(state.transform) != handle->transform
+        || state.adaptiveSyncEnabled
+               != (handle->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED)) {
+        return false;
+    }
+
+    if (state.mode) {
+        if (!handle->current_mode
+            || handle->current_mode != state.mode) {
+            return false;
+        }
+    } else if (state.customModeSize.width() > 0 && state.customModeSize.height() > 0) {
+        if (handle->current_mode
+            || handle->width != state.customModeSize.width()
+            || handle->height != state.customModeSize.height()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 Output *OutputManager::createAndRegisterNormalOutput(WAYLIB_SERVER_NAMESPACE::WOutput *output,
                                                      bool disabledForSingleOutput,
                                                      bool deferEnable)
@@ -1602,7 +1644,7 @@ void OutputManager::notifyOutputGroupsChanged()
 void OutputManager::deactivateGroupMirrors()
 {
     for (int i = 0; i < m_outputs.size(); ++i)
-        convertMirrorToNormal(i);
+        convertMirrorToNormal(i, /*addToLayout=*/false);
 }
 
 // Turns the mirror at INDEX back into a normal output. The replacement is
@@ -1611,7 +1653,7 @@ void OutputManager::deactivateGroupMirrors()
 // attached to it until the old object is gone, which makes waylib assert when
 // the new item re-attaches them. Disable first, so the layers are detached
 // while the mirror still owns the viewport.
-Output *OutputManager::convertMirrorToNormal(int index)
+Output *OutputManager::convertMirrorToNormal(int index, bool addToLayout)
 {
     if (index < 0 || index >= m_outputs.size()) {
         return nullptr;
@@ -1651,7 +1693,7 @@ Output *OutputManager::convertMirrorToNormal(int index)
 
     Output *replacement = createNormalOutput(woutput);
     m_outputs.insert(index, replacement);
-    m_rootContainer->addOutput(replacement);
+    m_rootContainer->addOutput(replacement, addToLayout);
     // Keep the enabled state the output had: an output switched off by DPMS or
     // by single-output display must not be woken up again by leaving copy mode.
     if (wasEnabled) {
@@ -2137,7 +2179,35 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
     m_pendingOutputConfig.config = config;
     m_pendingOutputConfig.protocol = protocol;
     m_pendingOutputConfig.owner = m_session;
+
+    // In copy mode a mirror head follows its source and is not independently
+    // configurable: changing only the source resolution must not tear the copy
+    // group down (and re-create it after the commit), because that transiently
+    // turns every mirror back into a normal output and lets it publish a
+    // wl_output global clients can race against. Mirror heads whose physical
+    // state (mode/scale/transform/adaptive-sync) is left untouched by this
+    // apply are therefore skipped below; the source is committed normally.
+    //
+    // The copy group is only torn down when a mirror head itself is being
+    // changed (enabled, mode, scale, transform): that is the client's way of
+    // leaving copy mode for that head, and it needs the head to become a real,
+    // independently configured output again.
+    QSet<WOutput *> transientMirrors;
+    if (m_mode == Mode::Copy) {
+        for (const auto &state : std::as_const(states)) {
+            Output *outputObject = outputFor(state.output);
+            if (!outputObject || outputObject->isSource()
+                || !isEffectiveMirrorUuid(outputObject->uuid())) {
+                continue;
+            }
+            if (state.enabled && mirrorStateUnchanged(state)) {
+                transientMirrors.insert(state.output);
+            }
+        }
+    }
+
     m_pendingOutputConfig.states = states;
+    m_pendingOutputConfig.skippedMirrors = transientMirrors;
     m_pendingOutputConfig.pendingCommits = 0;
     m_pendingOutputConfig.allSuccess = true;
 
@@ -2168,18 +2238,33 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
         }
     }
 
-    // The output-management protocol configures the outputs itself, so copy
-    // mode is torn down here and restored from the groups once the commit
-    // finished (see onOutputCommitFinished). The reconcile also runs on every
-    // error path below, so the protocol state can never claim a mirror that is
-    // not rendered anymore.
+    // The output-management protocol configures the outputs itself, so when any
+    // mirror is being reconfigured, copy mode is torn down here and restored
+    // from the groups once the commit finished (see onOutputCommitFinished).
+    // The reconcile also runs on every error path below, so the protocol state
+    // can never claim a mirror that is not rendered anymore.
     const QScopeGuard reconcileOnExit([this] { notifyOutputGroupsChanged(); });
 
-    deactivateGroupMirrors();
+    const bool teardownCopyMode = std::any_of(
+        states.cbegin(), states.cend(), [this, &transientMirrors](const auto &state) {
+            Output *outputObject = outputFor(state.output);
+            return outputObject && !outputObject->isSource()
+                && isEffectiveMirrorUuid(outputObject->uuid())
+                && !transientMirrors.contains(state.output);
+        });
+    if (teardownCopyMode) {
+        deactivateGroupMirrors();
+    }
 
     for (const auto &state : std::as_const(states)) {
         Output *outputObject = outputFor(state.output);
         if (!outputObject) {
+            continue;
+        }
+        if (transientMirrors.contains(state.output)) {
+            // A mirror whose head is not being changed stays a mirror; nothing
+            // to apply for this head. It is simply excluded from the commit
+            // set below.
             continue;
         }
         if (!state.enabled && state.output->isEnabled()) {
@@ -2194,6 +2279,10 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
                           [](const WOutputState &state) { return state.enabled; });
 
     for (const auto &state : std::as_const(orderedStates)) {
+        if (transientMirrors.contains(state.output)) {
+            continue;
+        }
+
         Output *output = outputFor(state.output);
         if (!output) {
             continue;
@@ -2355,10 +2444,22 @@ void OutputManager::handleOutputCommit(
     const bool lastInFlight = (--m_inFlightOutputCommits <= 0);
     if (committedState == extraState) {
         if (success && output) {
+            // An output the effective groups still claim as a mirror must not
+            // enter the layout while its copy group is torn down for this
+            // apply: adding it would transiently publish a wl_output global and
+            // let clients race requests against the global's destruction when
+            // applyOutputGroups() restores the copy group. The membership is
+            // evaluated on demand, not gated on the pending configuration
+            // still being the current one, because a hardware commit can finish
+            // after its request has already been superseded.
+            bool isTransientMirror = false;
+            if (auto *outputObject = outputFor(output))
+                isTransientMirror = isEffectiveMirrorUuid(outputObject->uuid());
             auto *layout = m_rootContainer->outputLayout();
-            if (layout && enabled && !layout->outputs().contains(output)) {
+            if (layout && enabled && !isTransientMirror
+                && !layout->outputs().contains(output)) {
                 layout->add(output, outputPosition);
-            } else if (layout && enabled
+            } else if (layout && enabled && !isTransientMirror
                        && layout->outputs().contains(output)) {
                 layout->move(output, outputPosition);
             } else if (layout && !enabled
@@ -2428,6 +2529,13 @@ void OutputManager::answerPendingConfiguration(bool ok)
             }
             if (state.enabled) {
                 onScreenEnabled(output);
+            }
+
+            // A skipped mirror was not actually reconfigured; its persisted
+            // config must keep the committed values instead of the submitted
+            // ones (which may re-assert a stale layout position).
+            if (m_pendingOutputConfig.skippedMirrors.contains(state.output)) {
+                continue;
             }
 
             auto *outputConfig = output->config();
