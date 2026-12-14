@@ -279,6 +279,7 @@ void WInputMethodHelper::setEnabledTextInput(WTextInput *ti)
         popup->setParentSurface(focus);
     if (ti && focus) {
         updateAllPopupSurfaces(ti->cursorRect());
+        Q_EMIT textInputCursorRectChanged(ti->cursorRect());
     }
 }
 
