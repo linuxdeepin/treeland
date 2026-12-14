@@ -137,7 +137,12 @@ private:
     // Converts every mirror output back to a normal output; used before the
     // output-management protocol reconfigures the outputs itself.
     void deactivateGroupMirrors();
-    Output *convertMirrorToNormal(int index);
+    // Converts the mirror at INDEX back to a normal output. When addToLayout is
+    // false the replacement stays out of m_outputLayout (no wl_output global is
+    // published) but is still registered in the root container. Copy mode is
+    // torn down this way before an output-management apply so a mirror is never
+    // transiently exposed while the commit is in flight.
+    Output *convertMirrorToNormal(int index, bool addToLayout = true);
     void notifyOutputGroupsChanged();
 
     Output *createNormalOutput(WAYLIB_SERVER_NAMESPACE::WOutput *output);
@@ -150,6 +155,17 @@ private:
     void connectOutputSignals(WAYLIB_SERVER_NAMESPACE::WOutput *output);
     OutputGroupMemberInfo memberInfoFor(OutputConfig *config) const;
     void updateModeFromGroups(const QList<OutputGroupRuntime> &groups);
+    // True when uuid is claimed as a mirror by any effective output group right
+    // now. Evaluated on demand (not from the pending-config snapshot) so the
+    // check stays correct even if the pending configuration was replaced while
+    // a hardware commit was still in flight.
+    bool isEffectiveMirrorUuid(const QString &uuid) const;
+    // True when the submitted state does not change the physical head of an
+    // output that is currently a mirror (mode/scale/transform/adaptive-sync all
+    // match the committed hardware state). Such heads are skipped by an
+    // output-management apply while copy mode stays active, so changing only the
+    // source resolution never tears the copy group down.
+    bool mirrorStateUnchanged(const WAYLIB_SERVER_NAMESPACE::WOutputState &state) const;
     bool ensureInRootContainer(Output *output);
     void removeFromRootContainer(Output *output);
     void removeFromRootContainer(WAYLIB_SERVER_NAMESPACE::WOutput *output);
@@ -250,6 +266,10 @@ private:
         QPointer<WAYLIB_SERVER_NAMESPACE::WOutputManagerV1> protocol;
         QPointer<Session> owner;
         QList<WAYLIB_SERVER_NAMESPACE::WOutputState> states;
+        // Mirror heads skipped by an apply while copy mode stays active: their
+        // physical state was not touched, so their persisted config must not be
+        // rewritten either.
+        QSet<WAYLIB_SERVER_NAMESPACE::WOutput *> skippedMirrors;
         int pendingCommits = 0;
         bool allSuccess = true;
         std::optional<PlacementInhibitor> placementInhibitor;
