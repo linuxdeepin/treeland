@@ -173,6 +173,11 @@ IME::Features WTextInputV3::features() const
     return IME::Features(handle()->current.features);
 }
 
+bool WTextInputV3::isEnabled() const
+{
+    return handle()->current_enabled;
+}
+
 wlr_text_input_v3 *WTextInputV3::handle() const
 {
     return d_func()->handle;

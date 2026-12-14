@@ -89,6 +89,7 @@ public:
     QRect cursorRect() const override;
     WSurface *focusedSurface() const override;
     IME::Features features() const override;
+    bool isEnabled() const override;
 
 Q_SIGNALS:
     void activate();

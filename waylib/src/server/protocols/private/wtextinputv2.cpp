@@ -399,6 +399,12 @@ IME::Features WTextInputV2::features() const
     return IME::Features(IME::F_SurroundingText | IME::F_ContentType | IME::F_CursorRect);
 }
 
+bool WTextInputV2::isEnabled() const
+{
+    W_DC(WTextInputV2);
+    return d->enabledSurface && d->enabledSurface == d->focusedSurface;
+}
+
 void WTextInputV2::sendEnter(WSurface *surface)
 {
     W_D(WTextInputV2);
