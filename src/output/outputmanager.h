@@ -166,6 +166,15 @@ private:
     // output-management apply while copy mode stays active, so changing only the
     // source resolution never tears the copy group down.
     bool mirrorStateUnchanged(const WAYLIB_SERVER_NAMESPACE::WOutputState &state) const;
+    // True when enabled/scale/transform/adaptive-sync are untouched but the
+    // mode differs from the committed one. A mirror in that case is still not
+    // torn down: only its framebuffer mode is committed (mode-only apply)
+    // while it keeps following its source.
+    bool mirrorModeOnlyChanged(const WAYLIB_SERVER_NAMESPACE::WOutputState &state) const;
+    // enabled/scale/transform/adaptive-sync compared against the committed
+    // hardware state; shared by mirrorStateUnchanged() and
+    // mirrorModeOnlyChanged().
+    bool mirrorAuxStateUnchanged(const WAYLIB_SERVER_NAMESPACE::WOutputState &state) const;
     bool ensureInRootContainer(Output *output);
     void removeFromRootContainer(Output *output);
     void removeFromRootContainer(WAYLIB_SERVER_NAMESPACE::WOutput *output);
@@ -192,7 +201,8 @@ private:
                             WAYLIB_SERVER_NAMESPACE::WOutputViewport *viewport,
                             QPointer<WAYLIB_SERVER_NAMESPACE::WOutput> output,
                             QPoint outputPosition,
-                            bool enabled);
+                            bool enabled,
+                            bool modeOnlyMirror = false);
     int indexOf(WAYLIB_SERVER_NAMESPACE::WOutput *output) const;
     Output *findOutputByName(const QString &name) const;
     Output *findOutputById(const QString &id) const;
@@ -270,6 +280,10 @@ private:
         // physical state was not touched, so their persisted config must not be
         // rewritten either.
         QSet<WAYLIB_SERVER_NAMESPACE::WOutput *> skippedMirrors;
+        // Mirror heads whose mode-only change is applied while copy mode stays
+        // active; their persisted config is rewritten (new mode) but position/
+        // scale/transform/adaptive-sync stay untouched.
+        QSet<WAYLIB_SERVER_NAMESPACE::WOutput *> modeOnlyMirrors;
         int pendingCommits = 0;
         bool allSuccess = true;
         std::optional<PlacementInhibitor> placementInhibitor;
