@@ -537,9 +537,43 @@ int protocol_test_run(const char *socket_name)
         goto failed;
     stage = 8;
 
+    // Regression: creating an input popup while no text input is enabled must
+    // still track the popup so it attaches and receives text_input_rectangle
+    // when a text input enables afterwards, and re-attaches cleanly across
+    // disable/re-enable even with an unchanged cursor rectangle.
+    popup_events = (struct popup_events){0};
+    popup_surface = wl_compositor_create_surface(im_compositor);
+    popup = popup_surface ? zwp_input_method_v2_get_input_popup_surface(first, popup_surface) : NULL;
+    if (!popup)
+        goto failed;
+    zwp_input_popup_surface_v2_add_listener(popup, &popup_listener, &popup_events);
+    if (wl_display_roundtrip(im_connection.display) < 0 || popup_events.text_input_rectangle != 0)
+        goto failed;
+
     zwp_text_input_v2_enable(text_input, toplevel.surface);
     if (wl_display_roundtrip(app.display) < 0 || wl_display_roundtrip(im_connection.display) < 0
-        || first_events.activate != 2 || first_events.deactivate != 1 || first_events.done != 3)
+        || first_events.activate != 2 || first_events.deactivate != 1 || first_events.done != 3
+        || popup_events.text_input_rectangle != 1
+        || popup_events.x != 11 || popup_events.y != 12
+        || popup_events.width != 13 || popup_events.height != 14)
+        goto failed;
+
+    zwp_text_input_v2_disable(text_input, toplevel.surface);
+    if (wl_display_roundtrip(app.display) < 0 || wl_display_roundtrip(im_connection.display) < 0
+        || first_events.deactivate != 2 || first_events.done != 4)
+        goto failed;
+    zwp_text_input_v2_enable(text_input, toplevel.surface);
+    if (wl_display_roundtrip(app.display) < 0 || wl_display_roundtrip(im_connection.display) < 0
+        || first_events.activate != 3 || first_events.deactivate != 2 || first_events.done != 5
+        || popup_events.text_input_rectangle != 2
+        || popup_events.x != 11 || popup_events.y != 12
+        || popup_events.width != 13 || popup_events.height != 14)
+        goto failed;
+    zwp_input_popup_surface_v2_destroy(popup);
+    popup = NULL;
+    wl_surface_destroy(popup_surface);
+    popup_surface = NULL;
+    if (wl_display_roundtrip(im_connection.display) < 0)
         goto failed;
     stage = 9;
 

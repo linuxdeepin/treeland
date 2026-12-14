@@ -138,6 +138,7 @@ private Q_SLOTS:
     void onInputPopupSurfaceV2Added(WAYLIB_SERVER_NAMESPACE::WInputPopupSurface *surface);
 
     void onInputPopupSurfaceV2Removed(WAYLIB_SERVER_NAMESPACE::WInputPopupSurface *surface);
+    void onInputPopupParentSurfaceChanged();
     void onWindowMenuClosed();
 
 private:
@@ -146,6 +147,8 @@ private:
     void updateSurfaceAcceptKeyboardFocus(SurfaceWrapper *wrapper, bool accept);
     void setupSurfaceWindowMenu(SurfaceWrapper *wrapper);
     void updateLayerSurfaceContainer(SurfaceWrapper *surface);
+    void updateInputPopupParent(SurfaceWrapper *wrapper,
+                                WAYLIB_SERVER_NAMESPACE::WInputPopupSurface *surface);
     void registerSurfaceToForeignToplevel(SurfaceWrapper *wrapper);
     bool checkAndApplySnapMask(SurfaceWrapper *wrapper);
     void handleDdeShellSurfaceAdded(WAYLIB_SERVER_NAMESPACE::WSurface *surface,

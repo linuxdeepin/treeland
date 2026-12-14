@@ -320,6 +320,8 @@ void SurfaceWrapper::invalidate()
     }
     for (auto subS : std::as_const(m_subSurfaces)) {
         subS->m_parentSurface = nullptr;
+        if (subS->m_type == Type::InputPopup)
+            subS->updateVisible();
     }
 
     updateHasActiveCapability(ActiveControlState::MappedOrSplash, false);
@@ -1870,8 +1872,10 @@ void SurfaceWrapper::updateVisible()
     // hiding this wrapper also hides that child, preventing later restoration.
     const bool splash = m_prelaunchSplash
         && (m_type == Type::SplashScreen || m_prelaunchSplash->isVisible());
+    const bool hasInputPopupParent = (m_type != Type::InputPopup || m_parentSurface != nullptr);
     bool isVisible = m_renderingEnabled && !m_hideByWorkspace && !isMinimized() && (mapped || splash)
-        && m_socketEnabled && m_hideByshowDesk && !m_confirmHideByLockScreen;
+        && m_socketEnabled && m_hideByshowDesk && !m_confirmHideByLockScreen
+        && hasInputPopupParent;
     setVisible(isVisible);
 }
 
@@ -3315,6 +3319,8 @@ void SurfaceWrapper::addSubSurface(SurfaceWrapper *surface)
     surface->updateStackingLayer();
     m_subSurfaces.append(surface);
     surface->ensureAboveParent();
+    if (surface->m_type == Type::InputPopup)
+        surface->updateVisible();
 }
 
 void SurfaceWrapper::removeSubSurface(SurfaceWrapper *surface)
@@ -3323,6 +3329,8 @@ void SurfaceWrapper::removeSubSurface(SurfaceWrapper *surface)
     surface->m_parentSurface = nullptr;
     surface->updateStackingLayer();
     m_subSurfaces.removeOne(surface);
+    if (surface->m_type == Type::InputPopup)
+        surface->updateVisible();
 }
 
 const QList<SurfaceWrapper *> &SurfaceWrapper::subSurfaces() const
