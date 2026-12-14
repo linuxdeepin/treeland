@@ -49,6 +49,7 @@ Item {
 
     ShaderEffectSource {
         id: backgroundEffect
+        visible: !blend.visible
 
         readonly property real xScale: root.width / surface.width
         readonly property real yScale: root.height / surface.height
@@ -65,6 +66,7 @@ Item {
 
     ShaderEffectSource {
         id: frontEffect
+        visible: false
 
         readonly property real xScale: root.width / fromGeometry.width
         readonly property real yScale: root.height / fromGeometry.height
@@ -83,6 +85,13 @@ Item {
         Component.onCompleted: {
             sourceRect = surface.boundingRect
         }
+    }
+
+    CrossFade {
+        id: blend
+        visible: GraphicsInfo.api !== GraphicsInfo.Software
+        fromSource: frontEffect
+        toSource: backgroundEffect
     }
 
     ParallelAnimation {
@@ -125,12 +134,13 @@ Item {
             to: root.toGeometry.height
         }
 
-        OpacityAnimator {
-            target: frontEffect
+        NumberAnimation {
+            target: blend
+            property: "progress"
             duration: root.duration / 2
             easing.type: Easing.Linear
-            from: 1.0
-            to: 0.0
+            from: 0.0
+            to: 1.0
         }
 
         onFinished: {

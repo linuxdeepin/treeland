@@ -341,6 +341,7 @@ qt_add_qml_module(libtreeland
         core/qml/WorkspaceSwitcher.qml
         core/qml/WorkspaceProxy.qml
         core/qml/FpsDisplay.qml
+        core/qml/Animations/CrossFade.qml
         core/qml/Animations/GeometryAnimation.qml
         core/qml/Animations/WindowTransition.qml
         core/qml/Animations/NewAnimation.qml
@@ -425,9 +426,7 @@ qt_add_shaders(libtreeland "treeland_wallpaper_luma_dim_shaders"
         ${PROJECT_RESOURCES_DIR}/shaders/wallpaper_luma_dim.frag
 )
 
-# Cross-fades the icon and the window content of a window transition in a
-# single pass, so the two layers never let the desktop through.
-qt_add_shaders(libtreeland "treeland_window_transition_shaders"
+qt_add_shaders(libtreeland "treeland_crossfade_shaders"
     PRECOMPILE
     OPTIMIZED
     PREFIX
@@ -435,7 +434,7 @@ qt_add_shaders(libtreeland "treeland_window_transition_shaders"
     BASE
         ${PROJECT_RESOURCES_DIR}/shaders
     FILES
-        ${PROJECT_RESOURCES_DIR}/shaders/window_transition.frag
+        ${PROJECT_RESOURCES_DIR}/shaders/crossfade.frag
 )
 
 set_source_files_properties(core/qml/overridable/InWindowBlur.qml
