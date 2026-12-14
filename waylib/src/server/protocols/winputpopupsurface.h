@@ -25,6 +25,7 @@ public:
     bool hasCapability(Capability cap) const override;
     bool isActivated() const override;
     WSurface *parentSurface() const override;
+    void setParentSurface(WSurface *parent);
 
     QRect cursorRect() const;
     void sendCursorRect(QRect rect);
@@ -34,6 +35,7 @@ Q_SIGNALS:
 public Q_SLOTS:
     bool checkNewSize(const QSize &size, QSize *clipedSize = nullptr) override;
 
-protected:
+private:
+    void clearParentSurface();
 };
 WAYLIB_SERVER_END_NAMESPACE

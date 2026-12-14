@@ -24,6 +24,7 @@
 | 输入法重启后只激活一次 | 文本框仍 enabled 且 focused 时销毁 fake IM，再在同一 seat 上重建 fake IM | 新 fake IM 只收到一次 `activate`（`surrounding_text`、`done` 也各 1 次），fake app 收到第二次 `enter`：`resendKeyboardFocus()` 里的 `sendEnter()` 已经通过 `enabled()` 完成激活，`handleNewIMV2()` 不得再补发一次，否则 v2 客户端会看到重复的 activate/surrounding_text/content_type/done 序列 | E |
 | 两个 text input 各激活一次 | 一个 fake app 在同一 surface 上启用两个 text input v2，再重建 fake IM | 新 fake IM 收到 2 次 `activate`（每个 text input 一次）：resend 期间已经发生过激活时不得再补发，否则会变成 3 次 | E |
 | active popup 定位 | fake IM 为 roleless surface 创建 popup | 收到生产 helper 按 text-input cursor rectangle 发出的 `text_input_rectangle(11,12,13,14)` | E |
+| inactive 时创建的 popup 延迟绑定与复用 | 在 text-input disabled 期间创建 `input_popup_surface_v2`，随后 enable、再 disable/re-enable（光标矩形不变） | popup 不被丢弃；首次激活与再次激活均收到 `text_input_rectangle(11,12,13,14)` | E |
 | keyboard grab 资源 | `grab_keyboard` 后 roundtrip，再 `release` | 子资源可创建并按 release 生命周期销毁 | P |
 | 每 seat 唯一 input method | 同一 `wl_seat` 再次 `get_input_method` | 第二对象只收到一次 `unavailable`，没有其他 event | P |
 | manager 与子对象生命周期分离 | `zwp_input_method_manager_v2.destroy` 后继续向第一个 IM 提交并 roundtrip | 已创建的 IM 未被 manager destroy 连带销毁，也没有协议错误 | P |

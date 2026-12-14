@@ -15,9 +15,8 @@ class Q_DECL_HIDDEN WInputPopupSurfacePrivate : public WToplevelSurfacePrivate
 {
 public:
     W_DECLARE_PUBLIC(WInputPopupSurface)
-    explicit WInputPopupSurfacePrivate(wlr_input_popup_surface_v2 *surface, WSurface *parentSurface, WInputPopupSurface *qq)
+    explicit WInputPopupSurfacePrivate(wlr_input_popup_surface_v2 *surface, WInputPopupSurface *qq)
         : WToplevelSurfacePrivate(qq)
-        , parent(parentSurface)
         , cursorRect()
     {
         Q_ASSERT(surface);
@@ -28,8 +27,9 @@ public:
         return handle->resource->client;
     }
 
-    WSurface *const parent;
+    QPointer<WSurface> parent;
     QRect cursorRect;
+    bool hasCursorRect = false;
 
     // The input-method owner destroys this handle after notifying the
     // wrapper. Keep the address stable through that callback.
@@ -43,8 +43,10 @@ private:
 };
 
 WInputPopupSurface::WInputPopupSurface(wlr_input_popup_surface_v2 *surface, WSurface *parentSurface)
-    : WToplevelSurface(*new WInputPopupSurfacePrivate(surface, parentSurface, this))
-{ }
+    : WToplevelSurface(*new WInputPopupSurfacePrivate(surface, this))
+{
+    setParentSurface(parentSurface);
+}
 
 WInputPopupSurface::~WInputPopupSurface()
 {
@@ -116,6 +118,29 @@ WSurface *WInputPopupSurface::parentSurface() const
     return d->parent;
 }
 
+void WInputPopupSurface::setParentSurface(WSurface *parent)
+{
+    W_D(WInputPopupSurface);
+    if (d->parent == parent)
+        return;
+    if (d->parent)
+        QObject::disconnect(d->parent, &WSurface::beforeDestroy, this, &WInputPopupSurface::clearParentSurface);
+    d->parent = parent;
+    // Reset cached rect so the next sendCursorRect() always delivers a fresh
+    // text_input_rectangle (including when the new rect is (0, 0, 0, 0)).
+    d->hasCursorRect = false;
+    if (d->parent) {
+        QObject::connect(d->parent, &WSurface::beforeDestroy,
+                         this, &WInputPopupSurface::clearParentSurface);
+    }
+    Q_EMIT parentSurfaceChanged();
+}
+
+void WInputPopupSurface::clearParentSurface()
+{
+    setParentSurface(nullptr);
+}
+
 bool WInputPopupSurface::checkNewSize(const QSize &, QSize *)
 {
     return false;
@@ -131,8 +156,9 @@ QRect WInputPopupSurface::cursorRect() const
 void WInputPopupSurface::sendCursorRect(QRect rect)
 {
     W_D(WInputPopupSurface);
-    if (d->cursorRect == rect)
+    if (d->hasCursorRect && d->cursorRect == rect)
         return;
+    d->hasCursorRect = true;
     d->cursorRect = rect;
     wlr_box box{rect.x(), rect.y(), rect.width(), rect.height()};
     wlr_input_popup_surface_v2_send_text_input_rectangle(handle(), &box);

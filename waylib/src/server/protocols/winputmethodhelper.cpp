@@ -224,6 +224,7 @@ WInputMethodHelper::~WInputMethodHelper()
     d->popupSurfaces.clear();
     for (auto *popup : popupSurfaces) {
         popup->removeListeners(this);
+        Q_EMIT inputPopupSurfaceV2Removed(popup);
         delete popup;
     }
 
@@ -272,8 +273,12 @@ void WInputMethodHelper::setEnabledTextInput(WTextInput *ti)
     if (d->enabledTextInput == ti)
         return;
     d->enabledTextInput = ti;
-    if (ti) {
-        updateAllPopupSurfaces(ti->cursorRect()); // Note: if this is necessary
+    WSurface *focus = ti ? ti->focusedSurface() : nullptr;
+    const auto popups = d->popupSurfaces;
+    for (auto *popup : popups)
+        popup->setParentSurface(focus);
+    if (ti && focus) {
+        updateAllPopupSurfaces(ti->cursorRect());
     }
 }
 
@@ -410,28 +415,24 @@ void WInputMethodHelper::handleNewKGV2(wlr_input_method_keyboard_grab_v2 *kgv2)
 void WInputMethodHelper::handleNewIPSV2(wlr_input_popup_surface_v2 *ipsv2)
 {
     W_D(WInputMethodHelper);
-
-    auto createPopupSurface = [this, d] (WSurface *focus, QRect cursorRect, wlr_input_popup_surface_v2 *popupSurface){
-        auto surface = new WInputPopupSurface(popupSurface, focus);
-        d->popupSurfaces.append(surface);
-        updatePopupSurface(surface, cursorRect);
-        Q_EMIT inputPopupSurfaceV2Added(surface);
-        auto *listeners = surface->listeners(this);
-        listeners->add(&popupSurface->events.destroy, this,
-            [this, d, surface] (void *) {
-            d->popupSurfaces.removeAll(surface);
-            Q_EMIT inputPopupSurfaceV2Removed(surface);
-            // Safe to destroy the wrapper from inside its own destroy
-            // callback: the listener closure is reference-counted, and
-            // ~WInputPopupSurface clears the reverse mapping while the
-            // native popup storage is still valid.
-            delete surface;
-        });
-    };
-    auto ti = enabledTextInput();
-    if (ti && ti->focusedSurface()) {
-        createPopupSurface(ti->focusedSurface(), ti->cursorRect(), ipsv2);
-    }
+    auto *ti = enabledTextInput();
+    WSurface *focus = ti ? ti->focusedSurface() : nullptr;
+    auto *surface = new WInputPopupSurface(ipsv2, focus);
+    d->popupSurfaces.append(surface);
+    if (ti && focus)
+        updatePopupSurface(surface, ti->cursorRect());
+    Q_EMIT inputPopupSurfaceV2Added(surface);
+    auto *listeners = surface->listeners(this);
+    listeners->add(&ipsv2->events.destroy, this,
+        [this, d, surface] (void *) {
+        d->popupSurfaces.removeAll(surface);
+        Q_EMIT inputPopupSurfaceV2Removed(surface);
+        // Safe to destroy the wrapper from inside its own destroy
+        // callback: the listener closure is reference-counted, and
+        // ~WInputPopupSurface clears the reverse mapping while the
+        // native popup storage is still valid.
+        delete surface;
+    });
 }
 
 void WInputMethodHelper::handleNewVKV1(wlr_virtual_keyboard_v1 *vkv1)
