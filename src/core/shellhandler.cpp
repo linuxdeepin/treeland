@@ -1182,26 +1182,54 @@ void ShellHandler::updateLayerSurfaceContainer(SurfaceWrapper *surface)
     }
 }
 
+void ShellHandler::updateInputPopupParent(SurfaceWrapper *wrapper, WInputPopupSurface *surface)
+{
+    if (!wrapper || !surface)
+        return;
+    if (auto *oldParent = wrapper->parentSurface())
+        oldParent->removeSubSurface(wrapper);
+
+    auto *parent = surface->parentSurface();
+    auto *parentWrapper = parent ? m_rootSurfaceContainer->getSurface(parent) : nullptr;
+    if (!parentWrapper) {
+        wrapper->setOwnsOutput(nullptr);
+        return;
+    }
+    parentWrapper->addSubSurface(wrapper);
+    wrapper->setOwnsOutput(parentWrapper->ownsOutput());
+}
+
+void ShellHandler::onInputPopupParentSurfaceChanged()
+{
+    auto *surface = qobject_cast<WInputPopupSurface *>(sender());
+    if (!surface)
+        return;
+    updateInputPopupParent(m_rootSurfaceContainer->getSurface(surface), surface);
+}
+
 void ShellHandler::onInputPopupSurfaceV2Added(WInputPopupSurface *surface)
 {
     auto wrapper = new SurfaceWrapper(WaylandServer::instance()->qmlEngine(),
                                       surface,
                                       SurfaceWrapper::Type::InputPopup);
-    auto parent = surface->parentSurface();
-    auto parentWrapper = m_rootSurfaceContainer->getSurface(parent);
-    parentWrapper->addSubSurface(wrapper);
     m_popupContainer->addSurface(wrapper);
     // m_popupContainer is a simple SurfaceContainer, so input popups need the
     // same explicit initialization marker as xdg popups for their first layout.
     wrapper->setHasInitializeContainer(true);
-    wrapper->setOwnsOutput(parentWrapper->ownsOutput());
+    updateInputPopupParent(wrapper, surface);
+    connect(surface, &WInputPopupSurface::parentSurfaceChanged,
+            this, &ShellHandler::onInputPopupParentSurfaceChanged);
     Q_ASSERT(wrapper->parentItem());
     Q_EMIT surfaceWrapperAdded(wrapper);
 }
 
 void ShellHandler::onInputPopupSurfaceV2Removed(WInputPopupSurface *surface)
 {
-    auto wrapper = m_rootSurfaceContainer->getSurface(surface->surface());
+    auto *wrapper = m_rootSurfaceContainer->getSurface(surface);
+    if (!wrapper)
+        return;
+    disconnect(surface, &WInputPopupSurface::parentSurfaceChanged,
+               this, &ShellHandler::onInputPopupParentSurfaceChanged);
     Q_EMIT surfaceWrapperAboutToRemove(wrapper);
     wrapper->setHasInitializeContainer(false);
     m_rootSurfaceContainer->destroyForSurface(wrapper);

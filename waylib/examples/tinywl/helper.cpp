@@ -424,15 +424,27 @@ void Helper::init()
 
     connect(m_inputMethodHelper, &WInputMethodHelper::inputPopupSurfaceV2Added, this, [this](WInputPopupSurface *inputPopup) {
         auto wrapper = new SurfaceWrapper(qmlEngine(), inputPopup, SurfaceWrapper::Type::InputPopup);
-        auto parent = inputPopup->parentSurface();;
-        auto parentWrapper = m_surfaceContainer->getSurface(parent);
-        parentWrapper->addSubSurface(wrapper);
         m_popupContainer->addSurface(wrapper);
-        wrapper->setOwnsOutput(parentWrapper->ownsOutput());
+        auto updateInputPopupParent = [this, wrapper, inputPopup] {
+            if (auto *oldParent = wrapper->parentSurface())
+                oldParent->removeSubSurface(wrapper);
+            auto *parent = inputPopup->parentSurface();
+            auto *parentWrapper = parent ? m_surfaceContainer->getSurface(parent) : nullptr;
+            if (!parentWrapper) {
+                wrapper->setOwnsOutput(nullptr);
+                return;
+            }
+            parentWrapper->addSubSurface(wrapper);
+            wrapper->setOwnsOutput(parentWrapper->ownsOutput());
+        };
+        updateInputPopupParent();
+        connect(inputPopup, &WInputPopupSurface::parentSurfaceChanged, wrapper, updateInputPopupParent);
         Q_ASSERT(wrapper->parentItem());
     });
 
     connect(m_inputMethodHelper, &WInputMethodHelper::inputPopupSurfaceV2Removed, this, [this](WInputPopupSurface *inputPopup) {
+        if (auto *wrapper = m_surfaceContainer->getSurface(inputPopup))
+            inputPopup->disconnect(wrapper);
         m_surfaceContainer->destroyForSurface(inputPopup->surface());
     });
 
