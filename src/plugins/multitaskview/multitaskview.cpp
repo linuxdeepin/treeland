@@ -898,11 +898,7 @@ bool MultitaskviewSurfaceModel::surfaceReady(SurfaceWrapper *surface)
 
 QRectF MultitaskviewSurfaceModel::surfaceGeometry(SurfaceWrapper *surface)
 {
-    if (surface->isMinimized()) {
-        return surface->normalGeometry();
-    } else {
-        return surface->geometry();
-    }
+    return surface->geometry();
 }
 
 bool MultitaskviewSurfaceModel::laterActiveThan(SurfaceWrapper *a, SurfaceWrapper *b)
