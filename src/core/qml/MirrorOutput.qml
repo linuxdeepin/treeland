@@ -55,7 +55,7 @@ OutputItem {
             id: proxy
             sourceItem: sourceScreenViewport
             anchors.centerIn: parent
-            rotation: targetOutputItem.keepAllOutputRotation ? 0 : sourceScreenViewport.rotation
+            rotation: sourceScreenViewport.rotation
 
             width: sourcePixelSize.width
             height: sourcePixelSize.height
@@ -104,68 +104,6 @@ OutputItem {
         devicePixelRatio: outputItem.devicePixelRatio
         input: content
         output: outputItem.output
-
-        RotationAnimation {
-            id: rotationAnimator
-            target: viewport
-            duration: 200
-            alwaysRunToEnd: true
-        }
-
-        Timer {
-            id: transformTimer
-            property var scheduleTransform
-            onTriggered: treelandOutput.setTransform(scheduleTransform)
-            interval: rotationAnimator.duration / 2
-        }
-
-        // Rotation requests (protocol or menu) go through
-        // Output::rotationOutput(); this handler provides the animation.
-        Component.onCompleted: {
-            treelandOutput.rotationOutputHandler = function(transform) {
-                viewport.rotationOutput(transform)
-            }
-        }
-
-        function rotationAngle(orientation) {
-            switch(orientation) {
-            case WaylandOutput.R90:
-                return 90
-            case WaylandOutput.R180:
-                return 180
-            case WaylandOutput.R270:
-                return -90
-            default:
-                return 0
-            }
-        }
-
-        function rotationOutput(orientation) {
-            transformTimer.stop()
-
-            if (!(WaylandServer.config?.animationMirrorOutputRotation ?? true)) {
-                // Apply the visual value and the real transform together instead
-                // of waiting for the half-way timer.
-                rotationAnimator.complete()
-                rotation = rotationAngle(orientation)
-                treelandOutput.setTransform(orientation)
-                return
-            }
-
-            transformTimer.scheduleTransform = orientation
-            transformTimer.start()
-            rotationAnimator.to = rotationAngle(orientation)
-            rotationAnimator.from = rotation
-            rotationAnimator.start()
-        }
-    }
-
-    function setTransform(transform) {
-        treelandOutput.rotationOutput(transform)
-    }
-
-    function setScale(scale) {
-        WaylandServer.setOutputScale(outputItem.output, scale)
     }
 
     function invalidate() {

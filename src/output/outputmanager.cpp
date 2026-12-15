@@ -449,63 +449,73 @@ bool OutputManager::isEffectiveMirrorUuid(const QString &uuid) const
                        });
 }
 
-bool OutputManager::mirrorAuxStateUnchanged(const WOutputState &state) const
+bool OutputManager::mirrorStatelessState(const WOutputState &state,
+                                         WOutputHelper::ExtraState &extraState) const
 {
     auto *handle = state.output->handle();
     if (!handle) {
         return false;
     }
 
-    return state.enabled == handle->enabled
-        && state.scale == handle->scale
-        && static_cast<wl_output_transform>(state.transform) == handle->transform
-        && state.adaptiveSyncEnabled
-               == (handle->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED);
-}
+    if (!state.enabled) {
+        // Disabling a mirror head is how a client leaves copy mode for that one
+        // head; the group reconcile turns just this head into a normal output
+        // once the commit lands. Only the enabled flag is staged: a disable
+        // state carries no meaningful mode/scale/transform.
+        if (!handle->enabled) {
+            return false;
+        }
+        wlr_output_state_set_enabled(extraState.get(), false);
+        return true;
+    }
 
-bool OutputManager::mirrorStateUnchanged(const WOutputState &state) const
-{
-    auto *handle = state.output->handle();
-    if (!handle || !mirrorAuxStateUnchanged(state)) {
-        return false;
+    // Only stage the fields the client actually changed. A field that is not
+    // staged keeps the committed value, which is what the mirror had before.
+    bool changed = false;
+
+    // The head may have been switched off by DPMS and has to be woken up.
+    if (!handle->enabled) {
+        wlr_output_state_set_enabled(extraState.get(), true);
+        changed = true;
     }
 
     if (state.mode) {
-        if (!handle->current_mode
-            || handle->current_mode != state.mode) {
-            return false;
+        if (handle->current_mode != state.mode) {
+            wlr_output_state_set_mode(extraState.get(), state.mode);
+            changed = true;
         }
     } else if (state.customModeSize.width() > 0 && state.customModeSize.height() > 0) {
         if (handle->current_mode
             || handle->width != state.customModeSize.width()
             || handle->height != state.customModeSize.height()) {
-            return false;
+            wlr_output_state_set_custom_mode(extraState.get(),
+                                             state.customModeSize.width(),
+                                             state.customModeSize.height(),
+                                             state.customModeRefresh);
+            changed = true;
         }
     }
-    // Neither a fixed mode nor a custom mode was specified: the mode is left
-    // unchanged, so this head is still a transient mirror.
 
-    return true;
-}
-
-bool OutputManager::mirrorModeOnlyChanged(const WOutputState &state) const
-{
-    auto *handle = state.output->handle();
-    if (!handle || !mirrorAuxStateUnchanged(state)) {
-        return false;
+    if (state.scale != handle->scale) {
+        wlr_output_state_set_scale(extraState.get(), state.scale);
+        changed = true;
     }
 
-    if (state.mode) {
-        return handle->current_mode != state.mode;
+    if (static_cast<wl_output_transform>(state.transform) != handle->transform) {
+        wlr_output_state_set_transform(extraState.get(),
+                                       static_cast<wl_output_transform>(state.transform));
+        changed = true;
     }
-    if (state.customModeSize.width() > 0 && state.customModeSize.height() > 0) {
-        return handle->current_mode
-            || handle->width != state.customModeSize.width()
-            || handle->height != state.customModeSize.height();
+
+    const bool adaptivesyncEnabled =
+        handle->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+    if (state.adaptiveSyncEnabled != adaptivesyncEnabled) {
+        wlr_output_state_set_adaptive_sync_enabled(extraState.get(),
+                                                  state.adaptiveSyncEnabled);
+        changed = true;
     }
-    // Neither a fixed mode nor a custom mode was specified: the mode is left
-    // unchanged, so this is not a mode-only change.
-    return false;
+
+    return changed;
 }
 
 Output *OutputManager::createAndRegisterNormalOutput(WAYLIB_SERVER_NAMESPACE::WOutput *output,
@@ -1670,19 +1680,13 @@ void OutputManager::notifyOutputGroupsChanged()
         Qt::QueuedConnection);
 }
 
-void OutputManager::deactivateGroupMirrors()
-{
-    for (int i = 0; i < m_outputs.size(); ++i)
-        convertMirrorToNormal(i, /*addToLayout=*/false);
-}
-
 // Turns the mirror at INDEX back into a normal output. The replacement is
 // created synchronously (not deleteLater) on purpose: the mirror and its
 // replacement share one WOutputViewport, and the mirror's hardware layers stay
 // attached to it until the old object is gone, which makes waylib assert when
 // the new item re-attaches them. Disable first, so the layers are detached
 // while the mirror still owns the viewport.
-Output *OutputManager::convertMirrorToNormal(int index, bool addToLayout)
+Output *OutputManager::convertMirrorToNormal(int index)
 {
     if (index < 0 || index >= m_outputs.size()) {
         return nullptr;
@@ -1722,7 +1726,11 @@ Output *OutputManager::convertMirrorToNormal(int index, bool addToLayout)
 
     Output *replacement = createNormalOutput(woutput);
     m_outputs.insert(index, replacement);
-    m_rootContainer->addOutput(replacement, addToLayout);
+    // Only an enabled output enters the layout, matching what the
+    // output-management apply does for a disabled head: a disabled output must
+    // not publish a wl_output global (layout membership drives it) nor take
+    // part in the workspace geometry.
+    m_rootContainer->addOutput(replacement, wasEnabled);
     // Keep the enabled state the output had: an output switched off by DPMS or
     // by single-output display must not be woken up again by leaving copy mode.
     if (wasEnabled) {
@@ -2209,26 +2217,15 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
     m_pendingOutputConfig.protocol = protocol;
     m_pendingOutputConfig.owner = m_session;
 
-    // In copy mode a mirror head follows its source and is not independently
-    // configurable: changing only the source resolution (or only the mirror's
-    // framebuffer mode) must not tear the copy group down and re-create it
-    // after the commit, because that transiently turns every mirror back into
-    // a normal output and lets it publish a wl_output global clients can race
-    // against. Two classes of mirror heads are therefore handled without a
-    // teardown below:
-    //
-    //  - transientMirrors: physical state (mode/scale/transform/adaptive-sync)
-    //    left untouched; the head is simply skipped, the source is committed
-    //    normally.
-    //  - modeOnlyMirrors: only the mode changed while scale/transform/
-    //    adaptive-sync match; the head keeps following its source, only its
-    //    framebuffer mode is committed (mode-only apply).
-    //
-    // The copy group is only torn down when a mirror head is changed in a way
-    // that makes it a real, independently configured output again (enabled,
-    // scale, transform, adaptive-sync).
-    QSet<WOutput *> transientMirrors;
-    QSet<WOutput *> modeOnlyMirrors;
+    // In copy mode a mirror head follows its source and is not an independent
+    // extension output: changing the source resolution or any per-head setting
+    // of a mirror (mode/scale/transform/adaptive-sync, or disabling it) must
+    // not tear the whole copy group down and re-create it after the commit.
+    // Every effective mirror head is therefore applied in place below
+    // (stateless apply): only the fields that actually changed are committed,
+    // the head never enters the layout, and a disabled mirror is turned into a
+    // normal output for that one head by the group reconcile that follows.
+    QSet<WOutput *> statelessMirrors;
     if (m_mode == Mode::Copy) {
         for (const auto &state : std::as_const(states)) {
             Output *outputObject = outputFor(state.output);
@@ -2236,24 +2233,12 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
                 || !isEffectiveMirrorUuid(outputObject->uuid())) {
                 continue;
             }
-            // Both predicates require the submitted scale/transform/adaptive-
-            // sync to match the committed hardware state. The explicit
-            // state.enabled check is not redundant: a head the client wants
-            // disabled is how it leaves copy mode, so it must fall through to
-            // the teardown path even when the hardware already has it disabled
-            // (e.g. switched off by DPMS), which would otherwise make the
-            // predicates match.
-            if (state.enabled && mirrorStateUnchanged(state)) {
-                transientMirrors.insert(state.output);
-            } else if (state.enabled && mirrorModeOnlyChanged(state)) {
-                modeOnlyMirrors.insert(state.output);
-            }
+            statelessMirrors.insert(state.output);
         }
     }
 
     m_pendingOutputConfig.states = states;
-    m_pendingOutputConfig.skippedMirrors = transientMirrors;
-    m_pendingOutputConfig.modeOnlyMirrors = modeOnlyMirrors;
+    m_pendingOutputConfig.statelessMirrors = statelessMirrors;
     m_pendingOutputConfig.pendingCommits = 0;
     m_pendingOutputConfig.allSuccess = true;
 
@@ -2263,8 +2248,8 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
     // client while later heads still have no job, swallowing their failures.
     QList<WOutputViewport *> viewportsToRender;
 
-    // Inhibit placement before enableAllOutputs() / deactivateGroupMirrors() so
-    // intermediate layout transitions never trigger spurious restores. Construct
+    // Inhibit placement before enableAllOutputs() so intermediate layout
+    // transitions never trigger spurious restores. Construct
     // the new guard before moving into m_pendingOutputConfig so an existing
     // in-flight inhibitor keeps the inhibit depth >= 1 without firing early.
     PlacementInhibitor next(this);
@@ -2284,34 +2269,15 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
         }
     }
 
-    // The output-management protocol configures the outputs itself, so when any
-    // mirror is being reconfigured, copy mode is torn down here and restored
-    // from the groups once the commit finished (see onOutputCommitFinished).
-    // The reconcile also runs on every error path below, so the protocol state
-    // can never claim a mirror that is not rendered anymore.
+    // The reconcile runs on every exit path below, so the protocol state can
+    // never claim a mirror that is not rendered anymore: a mirror head the
+    // client just disabled leaves the effective groups and is turned back into a
+    // normal output on its own.
     const QScopeGuard reconcileOnExit([this] { notifyOutputGroupsChanged(); });
-
-    const bool teardownCopyMode = std::any_of(
-        states.cbegin(), states.cend(), [this, &transientMirrors, &modeOnlyMirrors](const auto &state) {
-            Output *outputObject = outputFor(state.output);
-            return outputObject && !outputObject->isSource()
-                && isEffectiveMirrorUuid(outputObject->uuid())
-                && !transientMirrors.contains(state.output)
-                && !modeOnlyMirrors.contains(state.output);
-        });
-    if (teardownCopyMode) {
-        deactivateGroupMirrors();
-    }
 
     for (const auto &state : std::as_const(states)) {
         Output *outputObject = outputFor(state.output);
         if (!outputObject) {
-            continue;
-        }
-        if (transientMirrors.contains(state.output)) {
-            // A mirror whose head is not being changed stays a mirror; nothing
-            // to apply for this head. It is simply excluded from the commit
-            // set below.
             continue;
         }
         if (!state.enabled && state.output->isEnabled()) {
@@ -2326,15 +2292,23 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
                           [](const WOutputState &state) { return state.enabled; });
 
     for (const auto &state : std::as_const(orderedStates)) {
-        if (transientMirrors.contains(state.output)) {
-            continue;
-        }
-
-        const bool modeOnlyMirror = modeOnlyMirrors.contains(state.output);
+        const bool statelessMirror = statelessMirrors.contains(state.output);
 
         Output *output = outputFor(state.output);
         if (!output) {
             continue;
+        }
+
+        WOutputHelper::ExtraState extraState;
+        if (statelessMirror) {
+            // A mirror that stays a mirror: commit only the fields the client
+            // actually changed (mode/scale/transform/adaptive-sync), so the
+            // head keeps rendering the source without leaving copy mode.
+            if (!mirrorStatelessState(state, extraState)) {
+                // Nothing actually changed for this mirror head: no commit
+                // needed (also covers a mirror whose handle is already gone).
+                continue;
+            }
         }
 
         WOutputViewport *viewport = ownOutputViewport(state.output);
@@ -2350,7 +2324,7 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
             return;
         }
 
-        if (state.enabled && !modeOnlyMirror) {
+        if (state.enabled && !statelessMirror) {
             auto *layout = m_rootContainer->outputLayout();
             if (!layout || !m_rootContainer->outputs().contains(output)) {
                 qCWarning(lcTlCore)
@@ -2368,21 +2342,7 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
             return;
         }
 
-        WOutputHelper::ExtraState extraState;
-        if (modeOnlyMirror) {
-            // A mirror that stays a mirror while only its framebuffer mode
-            // changes: commit the mode and nothing else. enabled/scale/
-            // transform/adaptive-sync keep following the source semantics.
-            if (state.mode) {
-                wlr_output_state_set_mode(extraState.get(), state.mode);
-            } else {
-                wlr_output_state_set_custom_mode(
-                    extraState.get(),
-                    state.customModeSize.width(),
-                    state.customModeSize.height(),
-                    state.customModeRefresh);
-            }
-        } else {
+        if (!statelessMirror) {
             wlr_output_state_set_enabled(extraState.get(), state.enabled);
             if (state.enabled) {
                 if (state.mode) {
@@ -2409,7 +2369,7 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
             return;
         }
 
-        if (!modeOnlyMirror) {
+        if (!statelessMirror) {
             if (state.enabled) {
                 // Resize the QML item/viewport now; the rotation animation
                 // stages the transform and rotates the viewport at its halfway
@@ -2420,12 +2380,14 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
                 output->applyPendingGeometry();
             }
         } else {
-            // Resize the QML item/viewport to the staged mode without touching
-            // the viewport rotation (the transform is unchanged). Besides
-            // keeping the frame that commits the new mode at the right size,
-            // this records the new mapping in the Output, which the placement
-            // tracker relies on to decide whether restore rects must migrate.
-            output->applyPendingGeometry(false);
+            // Resize the QML item/viewport to the staged mode/scale/transform
+            // without the rotation animation (a mirror has no rotation
+            // animation; its transform is a panel orientation applied at
+            // once). Besides keeping the frame that commits the new state at
+            // the right size, this records the new mapping in the Output,
+            // which the placement tracker relies on to decide whether restore
+            // rects must migrate.
+            output->applyPendingGeometry();
         }
 
         auto pendingConfig = m_pendingOutputConfig.config;
@@ -2442,7 +2404,7 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
              output = QPointer<WOutput>(state.output),
              outputPosition,
              enabled,
-             modeOnlyMirror](bool success, WOutputHelper::ExtraState committedState) {
+             statelessMirror](bool success, WOutputHelper::ExtraState committedState) {
                 if (self) {
                     self->handleOutputCommit(success,
                                              committedState,
@@ -2454,7 +2416,7 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
                                              output,
                                              outputPosition,
                                              enabled,
-                                             modeOnlyMirror);
+                                             statelessMirror);
                 }
             },
             WOutputHelper::AfterCommitStage);
@@ -2510,7 +2472,7 @@ void OutputManager::handleOutputCommit(
     QPointer<WAYLIB_SERVER_NAMESPACE::WOutput> output,
     QPoint outputPosition,
     bool enabled,
-    bool modeOnlyMirror)
+    bool statelessMirror)
 {
     const bool currentRequest = m_sessionGeneration == generation
         && m_pendingOutputConfig.config == pendingConfig
@@ -2526,9 +2488,9 @@ void OutputManager::handleOutputCommit(
             // when the copy group is restored. The membership is evaluated on
             // demand, not gated on the pending configuration still being the
             // current one, because a hardware commit can finish after its
-            // request has already been superseded. A mode-only mirror commit
+            // request has already been superseded. A stateless mirror commit
             // also never changes layout membership, so it is skipped entirely.
-            bool isTransientMirror = modeOnlyMirror;
+            bool isTransientMirror = statelessMirror;
             if (!isTransientMirror) {
                 if (auto *outputObject = outputFor(output))
                     isTransientMirror = isEffectiveMirrorUuid(outputObject->uuid());
@@ -2611,39 +2573,38 @@ void OutputManager::answerPendingConfiguration(bool ok)
                 onScreenEnabled(output);
             }
 
-            // A skipped mirror was not actually reconfigured; its persisted
-            // config must keep the committed values instead of the submitted
-            // ones (which may re-assert a stale layout position).
-            if (m_pendingOutputConfig.skippedMirrors.contains(state.output)) {
-                continue;
-            }
-
             auto *outputConfig = output->config();
-            const bool modeOnlyMirror =
-                m_pendingOutputConfig.modeOnlyMirrors.contains(state.output);
+            const bool statelessMirror =
+                m_pendingOutputConfig.statelessMirrors.contains(state.output);
             const bool preservePosition = state.enabled && enabledOutputCount == 1;
             if (!state.enabled || !outputConfig) {
                 continue;
             }
-            if (!preservePosition && !modeOnlyMirror) {
+            // A stateless mirror is not in the layout, so its position is
+            // meaningless and must not be persisted from the submitted state.
+            if (!preservePosition && !statelessMirror) {
                 outputConfig->setX(state.x);
                 outputConfig->setY(state.y);
             }
-            outputConfig->setWidth(
-                state.mode ? state.mode->width : state.customModeSize.width());
-            outputConfig->setHeight(
-                state.mode ? state.mode->height : state.customModeSize.height());
-            const int refresh = state.mode
-                ? state.mode->refresh
-                : (state.customModeRefresh > 0
-                       ? state.customModeRefresh
-                       : output->output()->handle()->refresh);
-            outputConfig->setRefresh(refresh);
-            if (!modeOnlyMirror) {
-                outputConfig->setTransform(static_cast<int>(state.transform));
-                outputConfig->setScale(state.scale);
-                outputConfig->setAdaptiveSyncEnabled(state.adaptiveSyncEnabled);
+            // A pending state may omit the mode (meaning "leave it alone");
+            // never persist a zero size in that case.
+            if (state.mode
+                || (state.customModeSize.width() > 0
+                    && state.customModeSize.height() > 0)) {
+                outputConfig->setWidth(
+                    state.mode ? state.mode->width : state.customModeSize.width());
+                outputConfig->setHeight(
+                    state.mode ? state.mode->height : state.customModeSize.height());
+                const int refresh = state.mode
+                    ? state.mode->refresh
+                    : (state.customModeRefresh > 0
+                           ? state.customModeRefresh
+                           : output->output()->handle()->refresh);
+                outputConfig->setRefresh(refresh);
             }
+            outputConfig->setTransform(static_cast<int>(state.transform));
+            outputConfig->setScale(state.scale);
+            outputConfig->setAdaptiveSyncEnabled(state.adaptiveSyncEnabled);
         }
     }
 
