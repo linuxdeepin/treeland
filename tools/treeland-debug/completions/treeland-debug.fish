@@ -51,7 +51,8 @@ complete -c treeland-debug -n '__fish_seen_subcommand_from debug' -a 'on off sta
 # too (the other three implementations drop it there): the condition has to stay a
 # plain `__fish_seen_subcommand_from` for testCompletionScriptsMatchCommandTable()
 # to read the words back, and a wrong word is rejected by command parsing anyway.
-complete -c treeland-debug -f -n '__fish_seen_subcommand_from log' -a 'reset'
+complete -c treeland-debug -f -n '__fish_seen_subcommand_from log' -a 'reset show'
+complete -c treeland-debug -f -n '__fish_seen_subcommand_from log' -a '(__treeland_debug_log_show_categories)'
 complete -c treeland-debug -f -n '__fish_seen_subcommand_from log' -a '(__treeland_debug_log_categories)'
 complete -c treeland-debug -f -n '__fish_seen_subcommand_from log' -a '(__treeland_debug_log_rule_candidates)'
 complete -c treeland-debug -f -n '__fish_seen_subcommand_from log' -a '(__treeland_debug_log_levels)'
@@ -67,6 +68,18 @@ set -g __treeland_debug_categories_file (dirname (status -f))/treeland-debug-cat
 # category already on the line means the next word is its level.
 function __treeland_debug_log_categories
     test (count (commandline -opc)) -eq 2; or return
+    test -r $__treeland_debug_categories_file; or return
+    grep -v '^#' $__treeland_debug_categories_file
+end
+
+# Categories offered as `log show <category>` — the third word on the line
+# must be `show`, so the category list is offered only there, not at the
+# `log <category> <level>` position.
+function __treeland_debug_log_show_categories
+    set -l words (commandline -opc)
+    test (count $words) -eq 3; or return
+    test "$words[2]" = log; or return
+    test "$words[3]" = show; or return
     test -r $__treeland_debug_categories_file; or return
     grep -v '^#' $__treeland_debug_categories_file
 end
@@ -102,7 +115,7 @@ function __treeland_debug_log_levels
     set -l words (commandline -opc)
     test (count $words) -eq 3; or return
     switch $words[3]
-        case reset
+        case reset show
             return
     end
     echo error warning warn info debug

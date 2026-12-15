@@ -269,6 +269,7 @@ name; a rule list or a wildcard replaces the whole set.
 | `log` | `<rule>` | `ok` / `failed`; one Qt rule, applied to the category it names. Other categories keep their rules. |
 | `log` | `<rules>` | `ok` / `failed`; Qt logging rules, `;`-separated, one per argument, or with a `*` — a whole set that replaces the previous one. |
 | `log reset` | _(none)_ | `ok` / `failed` (back to the startup rules). |
+| `log show` | `<category>` | Streams log messages of the category in real time. Temporarily enables it at debug level; Ctrl+C restores the original rules and exits. |
 
 #### Interactive
 
