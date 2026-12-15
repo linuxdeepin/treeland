@@ -50,6 +50,7 @@ class Output : public SurfaceListModel
     Q_PROPERTY(SurfaceListModel* minimizedSurfaces READ minimizedSurfaces NOTIFY minimizedSurfacesChanged FINAL)
     Q_PROPERTY(WOutputViewport* screenViewport MEMBER m_outputViewport CONSTANT)
     Q_PROPERTY(OutputConfig* config READ config NOTIFY configChanged FINAL)
+    Q_PROPERTY(bool source READ isSource CONSTANT FINAL)
 
 public:
     enum class Type

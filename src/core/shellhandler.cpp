@@ -115,6 +115,8 @@ ShellHandler::ShellHandler(RootSurfaceContainer *rootContainer, [[maybe_unused]]
             this,
             [this] {
                 for (auto *output : m_rootSurfaceContainer->outputs()) {
+                    if (!output->isSource())
+                        continue;
                     watchXWaylandDesktopOutput(output);
                 }
                 updateXWaylandDesktopProperties();
@@ -187,6 +189,8 @@ void ShellHandler::updateXWaylandDesktopProperties()
         QRect geometry;
         QRect workarea;
         for (auto *output : m_rootSurfaceContainer->outputs()) {
+            if (!output->isSource())
+                continue;
             auto *state = session->outputManager()->outputState(output);
             const auto logical = state->geometry();
             const auto valid = state->validGeometry();
@@ -411,6 +415,8 @@ WXWayland *ShellHandler::createXWayland(WServer *server,
         xwayland->setAtomSupported(atomNoTitlebar, true);
 
         for (auto *output : m_rootSurfaceContainer->outputs()) {
+            if (!output->isSource())
+                continue;
             watchXWaylandDesktopOutput(output);
         }
         updateXWaylandDesktopProperties();
