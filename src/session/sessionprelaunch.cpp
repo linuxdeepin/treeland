@@ -109,7 +109,7 @@ void SessionPrelaunch::create(const QString &appId, const QString &instanceId, q
     session()->workspace()->addSurface(wrapper);
     Q_EMIT splashCreated(wrapper);
     connect(wrapper, &SurfaceWrapper::splashCloseRequested, this,
-            [this, wrapper] { discard(wrapper, true); });
+            [this, wrapper] { discard(wrapper, false); });
     const auto timeout = m_runtime->globalConfig()->prelaunchSplashTimeoutMs();
     if (timeout > 0) {
         QTimer::singleShot(static_cast<int>(qMin<qlonglong>(timeout, 60000)), this,
