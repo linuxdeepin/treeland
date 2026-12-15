@@ -196,6 +196,7 @@ void MpvVideoController::init()
     setProperty(QByteArrayView("ad-lavc-threads"), 0);
     // render to fbo
     setProperty(QByteArrayView("vo"), QStringLiteral("libmpv"));
+    setProperty(QByteArrayView("audio"), QStringLiteral("no"));
 }
 
 void MpvVideoController::observeProperty(const QByteArrayView &property, mpv_format format, uint64_t id)
