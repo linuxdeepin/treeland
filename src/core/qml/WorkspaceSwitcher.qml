@@ -27,6 +27,7 @@ Item {
             y: output.outputItem.y
             width: output.outputItem.width
             height: output.outputItem.height
+            visible: output.source
 
             Row {
                 x: - root.workspaceManager.animationController.viewportPos * animationDelegate.localAnimationScaleFactor

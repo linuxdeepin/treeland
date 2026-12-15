@@ -91,6 +91,8 @@ qreal SessionOutputManager::effectiveScale() const
 {
     qreal scale = 1.0;
     for (auto *output : m_hardware->outputs()) {
+        if (!output->isSource())
+            continue;
         auto *native = output->output();
         if (native && native->isEnabled())
             scale = qMax(scale, qreal(native->scale()));
@@ -102,6 +104,8 @@ qreal SessionOutputManager::effectiveScale() const
 qreal SessionOutputManager::scaleAt(const QPointF &position)
 {
     for (auto *output : m_hardware->outputs()) {
+        if (!output->isSource())
+            continue;
         auto *native = output->output();
         if (native && outputState(output)->geometry().contains(position))
             return native->scale();
@@ -114,6 +118,8 @@ QPointF SessionOutputManager::defaultPosition(Output *target)
 {
     qreal x = 0;
     for (auto *output : m_hardware->outputs()) {
+        if (!output->isSource())
+            continue;
         if (output == target)
             break;
 
