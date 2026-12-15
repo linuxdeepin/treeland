@@ -199,6 +199,7 @@ private Q_SLOTS:
 
     // --- parseCommand: log (runtime logging rules) ---
     void testParseLogShow();
+    void testParseLogShowCategory();
     void testParseLogSet();
     void testParseLogSetSeveralArgs();
     void testParseLogSetNoRules();
@@ -582,7 +583,8 @@ void TreelandDebugTest::testCompletionFirstArgument()
     // `log` adds the compositor's category list to its own word.
     QVERIFY(!logCategoryCandidates().isEmpty());
     QCOMPARE(completionCandidates({ QStringLiteral("log"), QString() }),
-             QStringList{ QStringLiteral("reset") } + logCategoryCandidates());
+             (QStringList{ QStringLiteral("reset"), QStringLiteral("show") }
+              + logCategoryCandidates()));
 }
 
 void TreelandDebugTest::testCompletionFirstArgumentPrefix()
@@ -2381,6 +2383,18 @@ void TreelandDebugTest::testParseLogShow()
     QVERIFY(r.ok);
     QCOMPARE(r.command, DebugCommand::Log);
     QCOMPARE(r.action, QStringLiteral("show"));
+}
+
+void TreelandDebugTest::testParseLogShowCategory()
+{
+    // `log show <category>` — live streaming.
+    const auto r = parseCommand(QStringLiteral("log"),
+                                {QStringLiteral("show"),
+                                 QStringLiteral("treeland.input")});
+    QVERIFY(r.ok);
+    QCOMPARE(r.command, DebugCommand::Log);
+    QCOMPARE(r.action, QStringLiteral("stream"));
+    QCOMPARE(r.target, QStringLiteral("treeland.input"));
 }
 
 void TreelandDebugTest::testParseLogSet()

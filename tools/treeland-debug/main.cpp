@@ -635,6 +635,10 @@ QString helpText()
         "                             instead of being dropped\n"
         "  log reset                  Drop the rules and go back to the compositor's\n"
         "                             startup rules (QT_LOGGING_RULES, QT_LOGGING_CONF)\n"
+        "  log show <category>        Stream log messages of a category in real time,\n"
+        "                             temporarily enabling it at debug level if needed.\n"
+        "                             Ctrl+C restores the original logging rules and exits.\n"
+        "                             e.g. `log show treeland.input`\n"
         "\n"
 #ifdef TREELAND_DEBUG_LISTEN
         "Server:\n"
@@ -829,6 +833,8 @@ static int runEvents(Session &session, int timeoutMs, int intervalMs);
 
 // `watch` monitors a single window's changes.
 static int runWatch(Session &session, int timeoutMs, qint64 id, int intervalMs);
+// `log show <category>` streams compositor log messages of a category.
+static int runLogShow(Session &session, int timeoutMs, const QString &category);
 // `shell` reads commands from stdin.
 static int runShell(Session &session, int timeoutMs, bool json, int previewOpt,
                     const QString &connectedUrl, const QStringList &candidateUrls);
@@ -1830,10 +1836,13 @@ static bool dispatchLiveCommand(Session &session, int timeoutMs,
 {
     const ParseResult parsed = parseCommand(command, commandArgs);
 
-    // Only the live commands (top/events/watch) are handled here; everything
-    // else falls through to runCommand().
+    // Only the live commands (top/events/watch/log show) are handled here;
+    // everything else falls through to runCommand(). `log show <category>`
+    // streams until Ctrl+C and must restore logging rules on exit.
+    const bool isLogStream = parsed.command == DebugCommand::Log
+                             && parsed.action == QLatin1String("stream");
     if (parsed.command != DebugCommand::Top && parsed.command != DebugCommand::Events
-        && parsed.command != DebugCommand::Watch) {
+        && parsed.command != DebugCommand::Watch && !isLogStream) {
         return false;
     }
 
@@ -1859,6 +1868,9 @@ static bool dispatchLiveCommand(Session &session, int timeoutMs,
         *rc = runWatch(session, timeoutMs, id, parsed.intervalMs);
         return true;
     }
+    case DebugCommand::Log:
+        *rc = runLogShow(session, timeoutMs, parsed.target);
+        return true;
     default:
         return false;
     }
@@ -2080,5 +2092,76 @@ static int runWatch(Session &session, int timeoutMs, qint64 id, int intervalMs)
     timer.start();
 
     QCoreApplication::exec();
+    return rc;
+}
+
+static int runLogShow(Session &session, int timeoutMs, const QString &category)
+{
+    QTextStream out(stdout);
+    out << "treeland-debug log show " << category << " — streaming (Ctrl+C to quit)\n\n";
+    out.flush();
+
+    auto *replica = session.replica;
+
+    // Save the current rules so they can be restored on exit.
+    QString originalRules;
+    if (!waitSlot(replica->getLogRules(), timeoutMs, &originalRules))
+        return fail(QStringLiteral("getLogRules() failed"));
+
+    // Merge a debug-level rule for the requested category into the current
+    // rules, so only that category is affected and the rest are preserved.
+    const QString debugRule = loggingRulesForLevel(category, QStringLiteral("debug"));
+    const QString mergedRules = mergeLogRules(originalRules, debugRule);
+    bool setResult = false;
+    if (!waitSlot(replica->setLogRules(mergedRules), timeoutMs, &setResult))
+        return fail(QStringLiteral("setLogRules() failed"));
+    if (!setResult)
+        return fail(QStringLiteral("the compositor rejected the logging rules"));
+
+    int rc = EXIT_SUCCESS;
+    QObject context;
+
+    // Print each incoming log message to stdout.
+    QObject::connect(replica, &WindowTreeRemoteReplica::logMessage, &context,
+                     [&out](const QString &cat, int type, const QString &msg,
+                                  quint64 timestampMs) {
+                         const QString time = QDateTime::fromMSecsSinceEpoch(timestampMs)
+                                                  .toString("HH:mm:ss.zzz");
+                         const char *typeName = "debug";
+                         switch (type) {
+                         case 0: typeName = "debug"; break;
+                         case 1: typeName = "info"; break;
+                         case 2: typeName = "warning"; break;
+                         case 3: typeName = "critical"; break;
+                         case 4: typeName = "fatal"; break;
+                        }
+                        out << time << "  " << QString(typeName).leftJustified(8)
+                                  << "  " << cat << ": " << msg << "\n";
+                        out.flush();
+                     });
+
+    // Start streaming from the compositor. The compositor installs a message
+    // handler that chains to the previous one and emits logMessage for
+    // messages whose category matches the filter.
+    replica->startLogStream(category);
+
+    // Install the SIGINT guard so Ctrl+C routes to QCoreApplication::quit()
+    // instead of terminating — we need the event loop to exit cleanly so the
+    // cleanup below runs.
+    SigIntInterrupt guard;
+    guard.install();
+
+    QCoreApplication::exec();
+
+    // Restore: stop the stream, then restore the original logging rules.
+    replica->stopLogStream();
+
+    bool restoreResult = false;
+    if (!waitSlot(replica->setLogRules(originalRules), timeoutMs, &restoreResult)
+        || !restoreResult) {
+        QTextStream(stderr) << "treeland-debug: warning: failed to restore logging rules\n";
+        rc = EXIT_FAILURE;
+    }
+
     return rc;
 }

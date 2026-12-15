@@ -74,6 +74,14 @@ public:
     void captureOutput(QString outputName) override;
     void captureWindow(qint64 id) override;
 
+    // ---- live log streaming ----
+    // Installs a Qt message handler that chains to the previous one and
+    // emits logMessage() for messages whose category matches the filter.
+    // stopLogStream() restores the previous handler. The handler is
+    // process-global, so statics track the active source and filter.
+    void startLogStream(QString categoryFilter) override;
+    void stopLogStream() override;
+
     // ---- real-time monitoring ----
     QList<DebugEvent> getEvents(quint64 afterSeq) override;
     // ---- shortcut registry ----
@@ -105,6 +113,10 @@ private Q_SLOTS:
     void onShortcutFinished(ShortcutAction action, const QString &name, bool isTriggered);
 
 private:
+    // Static callback installed by startLogStream(): chains to the
+    // previous handler, then emits logMessage() on the active source when
+    // the message category matches the filter.
+    static void logStreamMessageHandler(QtMsgType type, const QMessageLogContext &context, const QString &msg);
     void collectSurfaceInfos(QList<WindowInfo> &infos,
                              SurfaceWrapper *surface,
                              int layer,
@@ -163,6 +175,17 @@ private:
     // capture is armed (null when capture is off). Guarded: the source can
     // outlive the manager's controller when remoteDebug is toggled.
     QPointer<ShortcutController> m_shortcutController;
+    // Active log-stream state (process-global, since qInstallMessageHandler
+    // is process-wide). s_logStreamSource is the source that receives the
+    // logMessage signal; s_logStreamFilter is its category filter; the
+    // previous handler is saved so DTK's journal/console appender is restored.
+    // Thread-safety: qInstallMessageHandler's callback can run on any thread,
+    // but the compositor is effectively single-threaded in practice; these
+    // statics are accessed from the event-loop thread (start/stop) and from
+    // logStreamMessageHandler (which Qt may call from worker threads).
+    static QtMessageHandler s_previousMessageHandler;
+    static QString s_logStreamFilter;
+    static TreelandRemoteSource *s_logStreamSource;
     // Held for the lifetime of the QRemoteObjectHost so the socket name
     // claimed in the constructor stays ours (Wayland-style flock lock file,
     // see TreelandDebugSocketLock).

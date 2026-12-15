@@ -104,6 +104,7 @@ _treeland_debug()
         if [[ $first_argument == log ]]; then
             case $log_argument in
             reset) return 0 ;;
+            show) compadd -- ${=log_categories}; return 0 ;;
             esac
             if [[ $position -gt 3 ]]; then
                 _values 'log level' error warning warn info debug
@@ -117,7 +118,7 @@ _treeland_debug()
         event) _values 'event' motion button scroll key ;;
         screenshot) _values 'screenshot target' output window ;;
         debug) _values 'debug action' on off status ;;
-        log) compadd -- reset ${=log_categories} ;;
+        log) compadd -- reset show ${=log_categories} ;;
         listen) _arguments '--port[port to bind]:port' '--host[address to bind]:address' ;;
         *) _files ;;
         esac
