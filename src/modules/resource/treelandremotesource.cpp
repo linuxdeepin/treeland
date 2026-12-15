@@ -109,6 +109,82 @@ bool loggingRulesAreAcceptable(const QString &rules)
     return true;
 }
 
+bool applyLogRules(QString rules)
+{
+    rules.replace(QLatin1Char(';'), QLatin1Char('\n'));
+    rules = rules.trimmed();
+    if (!loggingRulesAreAcceptable(rules))
+        return false;
+    QLoggingCategory::setFilterRules(rules);
+    g_logRules = rules;
+    return true;
+}
+
+QStringList logRuleLines(const QString &rules)
+{
+    QStringList lines;
+    const auto parts = rules.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (const QString &part : parts) {
+        const QString line = part.trimmed();
+        if (!line.isEmpty() && !line.startsWith(QLatin1Char('#')))
+            lines.append(line);
+    }
+    return lines;
+}
+
+QString logRuleCategory(const QString &rule)
+{
+    const QString name = rule.section(QLatin1Char('='), 0, 0).trimmed();
+    const qsizetype dot = name.lastIndexOf(QLatin1Char('.'));
+    const QString tail = dot > 0 ? name.mid(dot + 1) : QString();
+    if (tail == QLatin1String("debug") || tail == QLatin1String("info")
+        || tail == QLatin1String("warning") || tail == QLatin1String("critical")) {
+        return name.left(dot);
+    }
+    return name;
+}
+
+QString logStreamRulesForCategory(const QString &category)
+{
+    if (category.trimmed().isEmpty())
+        return {};
+    const QString name = category.trimmed();
+    QStringList categories{name};
+    // The stream forwards the category's subtree too, both in the server
+    // filter and in the temporary Qt logging rules. Qt matches rules exactly,
+    // so a descendant needs its own wildcard rule.
+    if (!name.contains(QLatin1Char('*')))
+        categories.append(name + QStringLiteral(".*"));
+
+    QStringList lines;
+    static constexpr const char *types[] = {"debug", "info", "warning", "critical"};
+    for (const QString &cat : std::as_const(categories)) {
+        for (const char *type : types) {
+            lines.append(QStringLiteral("%1.%2=true")
+                             .arg(cat, QLatin1String(type)));
+        }
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+QString mergeLogRules(const QString &current, const QString &added)
+{
+    const QStringList addedLines = logRuleLines(added);
+    QStringList touched;
+    for (const QString &line : addedLines) {
+        const QString category = logRuleCategory(line);
+        if (!category.isEmpty() && !touched.contains(category))
+            touched.append(category);
+    }
+    QStringList merged;
+    for (const QString &line : logRuleLines(current)) {
+        if (!touched.contains(logRuleCategory(line)))
+            merged.append(line);
+    }
+    merged += addedLines;
+    return merged.join(QLatin1Char('\n'));
+}
+
 QString executableForPid(int pid)
 {
     if (pid <= 0)
@@ -327,6 +403,16 @@ int qtKeyToEvdev(int qtKey, wlr_keyboard *keyboard)
 
 } // namespace
 
+// Process-global log-stream state: qInstallMessageHandler is process-wide, so
+// the active source, category filter, owner token and previous handler are
+// tracked here under s_logStreamMutex. The message handler can run on any
+// thread; it queues delivery onto the source's thread.
+QMutex TreelandRemoteSource::s_logStreamMutex;
+QtMessageHandler TreelandRemoteSource::s_previousMessageHandler = nullptr;
+QString TreelandRemoteSource::s_logStreamFilter;
+QString TreelandRemoteSource::s_logStreamToken;
+TreelandRemoteSource *TreelandRemoteSource::s_logStreamSource = nullptr;
+
 TreelandRemoteSource::TreelandRemoteSource(QObject *parent)
     : WindowTreeRemoteSource(parent)
 {
@@ -396,6 +482,7 @@ TreelandRemoteSource::TreelandRemoteSource(QObject *parent)
 
 TreelandRemoteSource::~TreelandRemoteSource()
 {
+    endLogStream(false);
     stopEventCapture();
     clearDamageRecording();
     // The window may still be open (remoteDebug turned off, or shutdown): seal it
@@ -941,20 +1028,172 @@ bool TreelandRemoteSource::setLogRules(QString rules)
     // to a newline before parsing; accept the same spelling here so a rule list
     // copied from QT_LOGGING_RULES works, instead of making the caller know that
     // setFilterRules() itself is line-based.
-    rules.replace(QLatin1Char(';'), QLatin1Char('\n'));
-    rules = rules.trimmed();
-    if (!loggingRulesAreAcceptable(rules)) {
+    if (!applyLogRules(rules)) {
         qCWarning(lcTlDebug) << "Rejected logging rules" << rules;
         return false;
     }
-    // setFilterRules() replaces the previous rule set, and an empty string drops
-    // it altogether: Qt then re-applies the environment rules, which is exactly
-    // the state the compositor started in.
-    QLoggingCategory::setFilterRules(rules);
-    g_logRules = rules;
     qCInfo(lcTlDebug) << "Compositor logging rules set to"
-                      << (rules.isEmpty() ? QStringLiteral("(startup rules)") : rules);
+                      << (g_logRules.isEmpty() ? QStringLiteral("(startup rules)") : g_logRules);
     return true;
+}
+
+void TreelandRemoteSource::logStreamMessageHandler(QtMsgType type,
+                                                   const QMessageLogContext &context,
+                                                   const QString &msg)
+{
+    QtMessageHandler previous = nullptr;
+    {
+        QMutexLocker locker(&s_logStreamMutex);
+        previous = s_previousMessageHandler;
+    }
+    // Chain to the previous handler (DTK's journal/console appender) so
+    // existing log output is unaffected.
+    if (previous)
+        previous(type, context, msg);
+
+    const QString category = QString::fromLatin1(context.category ? context.category : "");
+    const quint64 timestampMs = QDateTime::currentMSecsSinceEpoch();
+
+    int typeInt = 0;
+    switch (type) {
+    case QtDebugMsg:     typeInt = 0; break;
+    case QtInfoMsg:      typeInt = 1; break;
+    case QtWarningMsg:   typeInt = 2; break;
+    case QtCriticalMsg:  typeInt = 3; break;
+    case QtFatalMsg:     typeInt = 4; break;
+    }
+
+    // Match and queue while holding the same mutex the source uses to clear
+    // itself. invokeMethod posts only a queued event, so it neither runs the
+    // lambda here nor dereferences the source on this thread. Once the source
+    // starts destroying it clears the pointer under the mutex; queued events
+    // still posted on it are dropped by QObject's destructor.
+    QMutexLocker locker(&s_logStreamMutex);
+    TreelandRemoteSource *source = s_logStreamSource;
+    if (!source)
+        return;
+    const QString filter = s_logStreamFilter;
+    const bool match = filter.isEmpty()
+        || category == filter
+        || category.startsWith(filter + QLatin1Char('.'));
+    if (!match)
+        return;
+    const QString token = s_logStreamToken;
+    QMetaObject::invokeMethod(source, [source, token, category, typeInt, msg, timestampMs] {
+        Q_EMIT source->logMessage(token, category, typeInt, msg, timestampMs);
+    }, Qt::QueuedConnection);
+}
+
+bool TreelandRemoteSource::startLogStream(QString token, QString categoryFilter)
+{
+    noteActivity();
+    if (token.isEmpty())
+        return false;
+    if (m_logStreamActive && m_logStreamToken != token)
+        return false;
+
+    const QString streamRules = logStreamRulesForCategory(categoryFilter);
+    if (streamRules.isEmpty())
+        return false;
+
+    const QString savedRules = m_logStreamActive ? m_logStreamSavedRules : g_logRules;
+    const QString mergedRules = mergeLogRules(savedRules, streamRules);
+    if (!applyLogRules(mergedRules))
+        return false;
+
+    if (!m_logStreamActive) {
+        m_logStreamSavedRules = savedRules;
+        m_logStreamActive = true;
+    }
+    m_logStreamToken = token;
+    if (!m_logStreamIdleTimer) {
+        m_logStreamIdleTimer = new QTimer(this);
+        m_logStreamIdleTimer->setSingleShot(true);
+        connect(m_logStreamIdleTimer, &QTimer::timeout,
+                this, &TreelandRemoteSource::onLogStreamIdleTimeout);
+    }
+    m_logStreamIdleTimer->start(5000);
+
+    {
+        QMutexLocker locker(&s_logStreamMutex);
+        if (!s_logStreamSource) {
+            s_previousMessageHandler = qInstallMessageHandler(logStreamMessageHandler);
+            s_logStreamSource = this;
+        } else if (s_logStreamSource != this) {
+            // Only one published source exists at a time; keep the handler
+            // pointed at the current source if it was replaced.
+            s_logStreamSource = this;
+        }
+        s_logStreamToken = token;
+        s_logStreamFilter = categoryFilter;
+    }
+    qCInfo(lcTlDebug) << "Log stream started for category" << categoryFilter;
+    return true;
+}
+
+void TreelandRemoteSource::keepLogStreamAlive(QString token)
+{
+    noteActivity();
+    if (m_logStreamActive && m_logStreamToken == token && m_logStreamIdleTimer)
+        m_logStreamIdleTimer->start(5000);
+}
+
+bool TreelandRemoteSource::stopLogStream(QString token)
+{
+    noteActivity();
+    if (!m_logStreamActive)
+        return true;
+    if (m_logStreamToken != token)
+        return false;
+    endLogStream(true);
+    return true;
+}
+
+void TreelandRemoteSource::onLogStreamIdleTimeout()
+{
+    if (!m_logStreamActive)
+        return;
+    qCWarning(lcTlDebug) << "Log stream lease expired for token" << m_logStreamToken;
+    endLogStream(true);
+}
+
+void TreelandRemoteSource::endLogStream(bool notifyClient)
+{
+    if (!m_logStreamActive)
+        return;
+    const QString token = m_logStreamToken;
+    const QString savedRules = m_logStreamSavedRules;
+    m_logStreamActive = false;
+    m_logStreamToken.clear();
+    m_logStreamSavedRules.clear();
+    if (m_logStreamIdleTimer)
+        m_logStreamIdleTimer->stop();
+
+    QtMessageHandler restoreHandler = nullptr;
+    bool restoreMessageHandler = false;
+    {
+        QMutexLocker locker(&s_logStreamMutex);
+        if (s_logStreamSource == this) {
+            restoreHandler = s_previousMessageHandler;
+            s_previousMessageHandler = nullptr;
+            s_logStreamSource = nullptr;
+            s_logStreamToken.clear();
+            s_logStreamFilter.clear();
+            restoreMessageHandler = true;
+        }
+    }
+    // qInstallMessageHandler(nullptr) restores Qt's default handler, so call it
+    // even when the compositor had no previous handler installed.
+    if (restoreMessageHandler)
+        qInstallMessageHandler(restoreHandler);
+
+    // The stream owns the temporary logging rules: restore the rules that
+    // were in effect when it started, even if the client vanished.
+    if (!applyLogRules(savedRules))
+        qCWarning(lcTlDebug) << "Failed to restore logging rules" << savedRules;
+    qCInfo(lcTlDebug) << "Log stream stopped";
+    if (notifyClient)
+        Q_EMIT logStreamStopped(token);
 }
 
 QList<ClientInfo> TreelandRemoteSource::getClients()

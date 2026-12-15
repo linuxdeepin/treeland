@@ -459,7 +459,7 @@ QStringList firstArgumentCandidates(const QString &command)
     if (command == QLatin1String("debug"))
         return { QStringLiteral("on"), QStringLiteral("off"), QStringLiteral("status") };
     if (command == QLatin1String("log"))
-        return { QStringLiteral("reset") };
+        return { QStringLiteral("reset"), QStringLiteral("show") };
     if (command == QLatin1String("listen"))
         return { QStringLiteral("--port"), QStringLiteral("--host") };
     return {};
@@ -483,7 +483,11 @@ QStringList completionCandidates(const QStringList &words)
             source += logRuleCandidates(prefix);
         }
     } else if (words.size() == 3 && words.first() == QLatin1String("log")
-               && words.at(1) != QLatin1String("reset")) {
+               && words.at(1) == QLatin1String("show")) {
+        // `log show <category>` — offer categories as the second argument.
+        source = logCategoryCandidates();
+    } else if (words.size() == 3 && words.first() == QLatin1String("log")
+               && words.at(1) != QLatin1String("reset") && words.at(1) != QLatin1String("show")) {
         // `log <category> ` takes a level; after `reset` comes no argument at all.
         source = logLevelCandidates();
     }
@@ -978,6 +982,24 @@ ParseResult parseCommand(const QString &command, const QStringList &args)
             r.ok = true;
             r.command = DebugCommand::Log;
             r.action = QStringLiteral("show");
+            return r;
+        }
+        if (args.first() == QLatin1String("show")) {
+            // `log show <category>` — live streaming: continuously prints
+            // log messages of the category, temporarily enabling it at debug
+            // level if needed and restoring the original rules on exit.
+            if (args.size() != 2) {
+                r.error = QStringLiteral("log show: requires exactly one category argument");
+                return r;
+            }
+            if (args[1].trimmed().isEmpty()) {
+                r.error = QStringLiteral("log show: category must not be empty");
+                return r;
+            }
+            r.ok = true;
+            r.command = DebugCommand::Log;
+            r.action = QStringLiteral("stream");
+            r.target = args[1];
             return r;
         }
         if (args.first() == QLatin1String("reset")) {

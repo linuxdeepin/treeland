@@ -25,7 +25,7 @@ _treeland_debug_first_arg()
     event) echo 'motion button scroll key' ;;
     screenshot) echo 'output window' ;;
     debug) echo 'on off status' ;;
-    log) echo 'reset' ;;
+    log) echo 'reset show' ;;
     listen) echo '--port --host' ;;
     esac
 }
@@ -83,6 +83,7 @@ _treeland_debug()
         else
             case ${COMP_WORDS[2]} in
             reset) ;;
+            show) COMPREPLY=($(compgen -W "$(_treeland_debug_categories)" -- "$cur")) ;;
             *) COMPREPLY=($(compgen -W "$_treeland_debug_levels" -- "$cur")) ;;
             esac
         fi

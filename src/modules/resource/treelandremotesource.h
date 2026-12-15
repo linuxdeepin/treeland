@@ -11,6 +11,7 @@
 
 #include <QPointF>
 #include <QPointer>
+#include <QMutex>
 #include <QTimer>
 #include <QElapsedTimer>
 
@@ -91,6 +92,15 @@ public:
     bool setDamageTrackingEnabled(bool enabled) override;
     bool dumpBufferNodes(QString directory, qint64 windowId, QString item) override;
 
+    // ---- live log streaming ----
+    // Installs a Qt message handler that chains to the previous one and
+    // emits logMessage() for messages whose category matches the filter.
+    // The source saves and restores the logging rules and leases the stream
+    // to the token owner; a missing keepalive expires it automatically.
+    bool startLogStream(QString token, QString categoryFilter) override;
+    void keepLogStreamAlive(QString token) override;
+    bool stopLogStream(QString token) override;
+
     // ---- real-time monitoring ----
     QList<DebugEvent> getEvents(quint64 afterSeq) override;
     // ---- shortcut registry ----
@@ -122,6 +132,12 @@ private Q_SLOTS:
     void onShortcutFinished(ShortcutAction action, const QString &name, bool isTriggered);
 
 private:
+    // Static callback installed by startLogStream(): chains to the
+    // previous handler, then queues logMessage() onto the active source's
+    // thread when the message category matches the filter.
+    static void logStreamMessageHandler(QtMsgType type, const QMessageLogContext &context, const QString &msg);
+    void endLogStream(bool notifyClient);
+    void onLogStreamIdleTimeout();
     void collectSurfaceInfos(QList<WindowInfo> &infos,
                              SurfaceWrapper *surface,
                              int layer,
@@ -181,6 +197,19 @@ private:
     // capture is armed (null when capture is off). Guarded: the source can
     // outlive the manager's controller when remoteDebug is toggled.
     QPointer<ShortcutController> m_shortcutController;
+    // Active log-stream state (process-global, since qInstallMessageHandler
+    // is process-wide and the callback can run on worker threads). The mutex
+    // guards the pointer/filter/token snapshots shared with the message
+    // handler; source thread access also clears it before the object dies.
+    static QMutex s_logStreamMutex;
+    static QtMessageHandler s_previousMessageHandler;
+    static QString s_logStreamFilter;
+    static QString s_logStreamToken;
+    static TreelandRemoteSource *s_logStreamSource;
+    bool m_logStreamActive = false;
+    QString m_logStreamToken;
+    QString m_logStreamSavedRules;
+    QTimer *m_logStreamIdleTimer = nullptr;
     // Held for the lifetime of the QRemoteObjectHost so the socket name
     // claimed in the constructor stays ours (Wayland-style flock lock file,
     // see TreelandDebugSocketLock).

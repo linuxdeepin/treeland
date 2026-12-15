@@ -212,6 +212,25 @@ class WindowTreeRemote {
     // idle timeout), so a recording client can leave instead of waiting
     // for frames that will never arrive.
     SIGNAL(damageRecordingStopped(QString outputName));
+    // Starts forwarding compositor log messages whose Qt logging category
+    // matches @p categoryFilter to the client owning @p token. An empty filter
+    // matches every message; a non-empty filter matches a category that equals
+    // it or starts with it + ".". The source saves the current logging rules,
+    // temporarily enables debug logging for the category and its subtree, and
+    // owns restoring them. A second client cannot take over an active stream;
+    // the owner must call keepLogStreamAlive() to refresh the lease.
+    SLOT(bool startLogStream(QString token, QString categoryFilter));
+    SLOT(void keepLogStreamAlive(QString token));
+    SLOT(bool stopLogStream(QString token));
+    // One forwarded log message while a stream is active. token identifies
+    // the stream owner. type: 0=debug 1=info 2=warning 3=critical 4=fatal.
+    // category is the Qt logging category name (empty for un-categorised
+    // messages); message is the formatted text; timestampMs is the message
+    // time in ms since epoch.
+    SIGNAL(logMessage(QString token, QString category, int type, QString message, quint64 timestampMs));
+    // Emitted when the stream stops for any reason (explicit stop, lease
+    // timeout, or source teardown), so the owner can leave the event loop.
+    SIGNAL(logStreamStopped(QString token));
     SLOT(QList<DebugEvent> getEvents(quint64 afterSeq));
     SLOT(qint64 focusedWindowId());
     SLOT(qint64 windowUnderCursor());
