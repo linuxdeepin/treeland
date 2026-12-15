@@ -134,15 +134,10 @@ private:
     bool restoreConfiguredSingleOutput(const QList<SurfaceWrapper *> &surfaces, bool updatePrimaryOutputConfig = false);
     void storeSingleOutputConfig();
     void clearSingleOutputConfig();
-    // Converts every mirror output back to a normal output; used before the
-    // output-management protocol reconfigures the outputs itself.
-    void deactivateGroupMirrors();
-    // Converts the mirror at INDEX back to a normal output. When addToLayout is
-    // false the replacement stays out of m_outputLayout (no wl_output global is
-    // published) but is still registered in the root container. Copy mode is
-    // torn down this way before an output-management apply so a mirror is never
-    // transiently exposed while the commit is in flight.
-    Output *convertMirrorToNormal(int index, bool addToLayout = true);
+    // Converts the mirror at INDEX back to a normal output. The replacement only
+    // enters the layout when the output is enabled, so a disabled output never
+    // publishes a wl_output global.
+    Output *convertMirrorToNormal(int index);
     void notifyOutputGroupsChanged();
 
     Output *createNormalOutput(WAYLIB_SERVER_NAMESPACE::WOutput *output);
@@ -160,21 +155,14 @@ private:
     // check stays correct even if the pending configuration was replaced while
     // a hardware commit was still in flight.
     bool isEffectiveMirrorUuid(const QString &uuid) const;
-    // True when the submitted state does not change the physical head of an
-    // output that is currently a mirror (mode/scale/transform/adaptive-sync all
-    // match the committed hardware state). Such heads are skipped by an
-    // output-management apply while copy mode stays active, so changing only the
-    // source resolution never tears the copy group down.
-    bool mirrorStateUnchanged(const WAYLIB_SERVER_NAMESPACE::WOutputState &state) const;
-    // True when enabled/scale/transform/adaptive-sync are untouched but the
-    // mode differs from the committed one. A mirror in that case is still not
-    // torn down: only its framebuffer mode is committed (mode-only apply)
-    // while it keeps following its source.
-    bool mirrorModeOnlyChanged(const WAYLIB_SERVER_NAMESPACE::WOutputState &state) const;
-    // enabled/scale/transform/adaptive-sync compared against the committed
-    // hardware state; shared by mirrorStateUnchanged() and
-    // mirrorModeOnlyChanged().
-    bool mirrorAuxStateUnchanged(const WAYLIB_SERVER_NAMESPACE::WOutputState &state) const;
+    // Stages into extraState only the fields the submitted state actually
+    // changes on a mirror head: mode/scale/transform/adaptive-sync, or the
+    // enabled flag when the head is being switched off. Returns true when
+    // anything was staged; an unchanged state stages nothing and the head is
+    // skipped. The head keeps following its source until the group reconcile
+    // reacts to it.
+    bool mirrorStatelessState(const WAYLIB_SERVER_NAMESPACE::WOutputState &state,
+                              WAYLIB_SERVER_NAMESPACE::WOutputHelper::ExtraState &extraState) const;
     bool ensureInRootContainer(Output *output);
     void removeFromRootContainer(Output *output);
     void removeFromRootContainer(WAYLIB_SERVER_NAMESPACE::WOutput *output);
@@ -202,7 +190,7 @@ private:
                             QPointer<WAYLIB_SERVER_NAMESPACE::WOutput> output,
                             QPoint outputPosition,
                             bool enabled,
-                            bool modeOnlyMirror = false);
+                            bool statelessMirror = false);
     int indexOf(WAYLIB_SERVER_NAMESPACE::WOutput *output) const;
     Output *findOutputByName(const QString &name) const;
     Output *findOutputById(const QString &id) const;
@@ -276,14 +264,11 @@ private:
         QPointer<WAYLIB_SERVER_NAMESPACE::WOutputManagerV1> protocol;
         QPointer<Session> owner;
         QList<WAYLIB_SERVER_NAMESPACE::WOutputState> states;
-        // Mirror heads skipped by an apply while copy mode stays active: their
-        // physical state was not touched, so their persisted config must not be
-        // rewritten either.
-        QSet<WAYLIB_SERVER_NAMESPACE::WOutput *> skippedMirrors;
-        // Mirror heads whose mode-only change is applied while copy mode stays
-        // active; their persisted config is rewritten (new mode) but position/
-        // scale/transform/adaptive-sync stay untouched.
-        QSet<WAYLIB_SERVER_NAMESPACE::WOutput *> modeOnlyMirrors;
+        // Mirror heads whose per-head settings are applied in place while copy
+        // mode stays active (stateless apply); their persisted config is
+        // rewritten (new mode/scale/transform/adaptive-sync) but the position
+        // stays untouched because a mirror is not in the layout.
+        QSet<WAYLIB_SERVER_NAMESPACE::WOutput *> statelessMirrors;
         int pendingCommits = 0;
         bool allSuccess = true;
         std::optional<PlacementInhibitor> placementInhibitor;
