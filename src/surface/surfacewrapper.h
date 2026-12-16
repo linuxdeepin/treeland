@@ -534,6 +534,7 @@ public:
 public Q_SLOTS:
     void minimize(bool onAnimation = true);
     void restoreFromMinimized(bool onAnimation = true);
+    void restoreFromMinimizedSilently(bool onAnimation = true);
     void maximize();
     void unmaximize();
     void toggleMaximized();
@@ -697,6 +698,8 @@ private:
     bool isEffectEnabled(EffectLevel::Feature feature) const;
     bool windowAnimationEnabled(uint direction) const;
     bool geometryAnimationEnabled(State state) const;
+    void doRestoreMinimized(bool onAnimation, bool requestActivation);
+    void setActiveCapabilitySilently(ActiveControlState state, bool value);
     void updateHasActiveCapability(ActiveControlState state, bool value);
     void updateFocusControlState(FocusControlState state, bool value);
     void updateActivateCapability();
