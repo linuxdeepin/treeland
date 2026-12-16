@@ -81,40 +81,30 @@ void WXWaylandSurfacePrivate::init()
             Q_EMIT q->requestConfigure(lastRequestConfigureGeometry, lastRequestConfigureFlags);
         }
     });
-    q->listeners()->add(&m_handle->events.request_fullscreen, this, [this, q] (void *) {
-        if (handle()->fullscreen) {
-            Q_EMIT q->requestFullscreen(nullptr);
-        } else {
-            Q_EMIT q->requestCancelFullscreen();
-        }
-    });
-    q->listeners()->add(&m_handle->events.request_maximize, this, [this, q] (void *) {
-        if (handle()->maximized_horz && handle()->maximized_vert) {
-            Q_EMIT q->requestMaximize();
-        } else {
-            Q_EMIT q->requestCancelMaximize();
-        }
-    });
+    q->listeners()->add(&m_handle->events.request_fullscreen, this,
+                        &WXWaylandSurfacePrivate::handleRequestFullscreen);
+    q->listeners()->add(&m_handle->events.request_maximize, this,
+                        &WXWaylandSurfacePrivate::handleRequestMaximize);
     q->listeners()->add(&m_handle->events.request_minimize, this,
-                     [q] (wlr_xwayland_minimize_event *event) {
-        if (event->minimize) {
-            Q_EMIT q->requestMinimize();
-        } else {
-            Q_EMIT q->requestCancelMinimize();
-        }
-    });
+                        &WXWaylandSurfacePrivate::handleRequestMinimize);
     q->listeners()->add(&m_handle->events.request_move, this, [this, q] (void *) {
+        if (!isActionAllowed(ActionMove))
+            return;
         Q_EMIT q->requestMove(xwayland->seat(), 0);
     });
     q->listeners()->add(&m_handle->events.request_resize, this,
                      [this, q] (wlr_xwayland_resize_event *event) {
+        if (!isActionAllowed(ActionResize))
+            return;
         Q_EMIT q->requestResize(xwayland->seat(), WTools::toQtEdge(event->edges), 0);
     });
-    q->listeners()->add(&m_handle->events.request_above, this, [this, q] (void *) {
-        Q_EMIT q->aboveChanged(handle()->above);
-    });
-    q->listeners()->add(&m_handle->events.request_below, this, [this, q] (void *) {
-        Q_EMIT q->belowChanged(handle()->below);
+    q->listeners()->add(&m_handle->events.request_above, this,
+                        &WXWaylandSurfacePrivate::handleRequestAbove);
+    q->listeners()->add(&m_handle->events.request_below, this,
+                        &WXWaylandSurfacePrivate::handleRequestBelow);
+    q->listeners()->add(&m_handle->events.request_close, this, [this, q] (void *) {
+        if (isActionAllowed(ActionClose))
+            q->close();
     });
     q->listeners()->add(&m_handle->events.set_override_redirect, q, &WXWaylandSurface::bypassManagerChanged);
     q->listeners()->add(&m_handle->events.set_override_redirect, this,
@@ -137,6 +127,53 @@ void WXWaylandSurfacePrivate::init()
     updateWindowTypes();
     updateClipShape();
     updateAllowedActions();
+}
+
+void WXWaylandSurfacePrivate::handleRequestFullscreen()
+{
+    if (!isActionAllowed(ActionFullscreen)) {
+        rejectDisallowedAction(ActionFullscreen);
+        return;
+    }
+    updateAllowedActions();
+    if (handle()->fullscreen)
+        Q_EMIT q_func()->requestFullscreen(nullptr);
+    else
+        Q_EMIT q_func()->requestCancelFullscreen();
+}
+
+void WXWaylandSurfacePrivate::handleRequestMaximize()
+{
+    if (!isActionAllowed(ActionMaximize)) {
+        rejectDisallowedAction(ActionMaximize);
+        return;
+    }
+    if (handle()->maximized_horz && handle()->maximized_vert)
+        Q_EMIT q_func()->requestMaximize();
+    else
+        Q_EMIT q_func()->requestCancelMaximize();
+}
+
+void WXWaylandSurfacePrivate::handleRequestMinimize(wlr_xwayland_minimize_event *event)
+{
+    if (!isActionAllowed(ActionMinimize)) {
+        rejectDisallowedAction(ActionMinimize);
+        return;
+    }
+    if (event->minimize)
+        Q_EMIT q_func()->requestMinimize();
+    else
+        Q_EMIT q_func()->requestCancelMinimize();
+}
+
+void WXWaylandSurfacePrivate::handleRequestAbove()
+{
+    Q_EMIT q_func()->aboveChanged(handle()->above);
+}
+
+void WXWaylandSurfacePrivate::handleRequestBelow()
+{
+    Q_EMIT q_func()->belowChanged(handle()->below);
 }
 
 void WXWaylandSurfacePrivate::updateSizeHints()
@@ -378,6 +415,28 @@ uint32_t WXWaylandSurfacePrivate::allowedActions()
     if (isCloseable())
         actions |= ActionClose;
     return actions;
+}
+
+bool WXWaylandSurfacePrivate::isActionAllowed(WindowAction action)
+{
+    return allowedActions() & action;
+}
+
+void WXWaylandSurfacePrivate::rejectDisallowedAction(WindowAction action)
+{
+    switch (action) {
+    case ActionMaximize:
+        wlr_xwayland_surface_set_maximized(handle(), false, false);
+        break;
+    case ActionFullscreen:
+        wlr_xwayland_surface_set_fullscreen(handle(), false);
+        break;
+    case ActionMinimize:
+        wlr_xwayland_surface_set_minimized(handle(), false);
+        break;
+    default:
+        break;
+    }
 }
 
 void WXWaylandSurfacePrivate::updateAllowedActions()

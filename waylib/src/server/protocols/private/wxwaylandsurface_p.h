@@ -67,6 +67,14 @@ public:
     };
 
     uint32_t allowedActions();
+    bool isActionAllowed(WindowAction action);
+    void rejectDisallowedAction(WindowAction action);
+
+    void handleRequestFullscreen();
+    void handleRequestMaximize();
+    void handleRequestMinimize(wlr_xwayland_minimize_event *event);
+    void handleRequestAbove();
+    void handleRequestBelow();
     // Called by the owner (WXWayland) while the native parent surface is
     // being destroyed, before the parent wrapper is deleted: the child's
     // QPointer to the parent wrapper would otherwise be cleared by the
