@@ -92,6 +92,11 @@ public:
 
     WSurface *pointerFocusSurface() const;
 
+    // Explicit compositor routing, before QtQuick hit testing. Coordinates are
+    // in the target's surface space and may lie outside its input region.
+    bool redirectPointerEvent(WSurface *target, const QPointF &localPosition, QInputEvent *event);
+    void clearPointerFocus();
+
     void setKeyboardFocusSurface(WSurface *surface);
     WSurface *keyboardFocusSurface() const;
     void clearKeyboardFocusSurface();
