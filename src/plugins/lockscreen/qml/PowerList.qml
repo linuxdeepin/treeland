@@ -109,7 +109,7 @@ FocusScope {
 
                 ShutdownButton {
                     id: powerOffBtn
-                    enabled: GreeterProxy.canPowerOff
+                    available: GreeterProxy.canPowerOff
                     Keys.forwardTo: [root]
                     text: qsTr("Shut Down")
                     icon.name: "login_shutdown"
@@ -118,7 +118,7 @@ FocusScope {
 
                 ShutdownButton {
                     id: rebootBtn
-                    enabled: GreeterProxy.canReboot
+                    available: GreeterProxy.canReboot
                     Keys.forwardTo: [root]
                     text: qsTr("Reboot")
                     icon.name: "login_reboot"
@@ -127,7 +127,7 @@ FocusScope {
 
                 ShutdownButton {
                     id: suspendBtn
-                    enabled: GreeterProxy.canSuspend
+                    available: GreeterProxy.canSuspend
                     Keys.forwardTo: [root]
                     text: qsTr("Suspend")
                     icon.name: "login_suspend"
@@ -138,7 +138,7 @@ FocusScope {
 
                 ShutdownButton {
                     id: hibernateBtn
-                    enabled: GreeterProxy.canHibernate
+                    available: GreeterProxy.canHibernate
                     Keys.forwardTo: [root]
                     text: qsTr("Hibernate")
                     icon.name: "login_hibernate"

@@ -60,6 +60,7 @@ public Q_SLOTS:
     void onAnimationPlayed();
     void onAnimationPlayFinished();
     void onHideAnimationFinished();
+    void onSwitchUserRequested();
 #ifdef EXT_SESSION_LOCK_V1
     void onExternalLock(WSessionLock *lock);
 
@@ -81,6 +82,7 @@ public:
     void removeOutput(Output *output) override;
 
 private:
+    void onLockChanged(bool locked);
     void onLoginViewVisibleChanged();
     void createLoginView();
     void destroyLoginView();

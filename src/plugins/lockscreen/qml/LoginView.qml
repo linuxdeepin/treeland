@@ -20,27 +20,11 @@ FocusScope {
     LockView {
         id: lockView
         anchors.fill: parent
+        // Keep the field out of focus while the greeter's menu is up.
+        enabled: !GreeterProxy.showShutdownView || GreeterProxy.isLocked
         onAnimationPlayFinished: function () {
             if (lockView.state === LoginAnimation.Hide) {
                 root.animationPlayFinished()
-            }
-        }
-    }
-
-    Loader {
-        id: shutdownViewLoader
-        anchors.fill: parent
-        active: GreeterProxy.showShutdownView
-        sourceComponent: shutdownViewComponent
-    }
-
-    Component {
-        id: shutdownViewComponent
-        ShutdownView {
-            id: shutdownView
-            anchors.fill: parent
-            onSwitchUser: {
-                root.switchUser()
             }
         }
     }
