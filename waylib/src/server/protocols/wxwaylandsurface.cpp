@@ -270,6 +270,84 @@ void WXWaylandSurfacePrivate::updateWindowTypes()
     Q_EMIT q_func()->windowTypesChanged();
 }
 
+bool WXWaylandSurfacePrivate::isSpecialWindow() const
+{
+    return windowTypes.testAnyFlags(WXWaylandSurface::NET_WM_WINDOW_TYPE_DESKTOP
+                                    | WXWaylandSurface::NET_WM_WINDOW_TYPE_DOCK
+                                    | WXWaylandSurface::NET_WM_WINDOW_TYPE_SPLASH
+                                    | WXWaylandSurface::NET_WM_WINDOW_TYPE_TOOLBAR
+                                    | WXWaylandSurface::NET_WM_WINDOW_TYPE_NOTIFICATION);
+}
+
+bool WXWaylandSurfacePrivate::isNormalOrDialog() const
+{
+    if (windowTypes.testAnyFlags(WXWaylandSurface::NET_WM_WINDOW_TYPE_MENU
+                                 | WXWaylandSurface::NET_WM_WINDOW_TYPE_UTILITY))
+        return false;
+    return !isSpecialWindow();
+}
+
+bool WXWaylandSurfacePrivate::isTransient() const
+{
+    return handle()->parent != nullptr;
+}
+
+bool WXWaylandSurfacePrivate::isMovable() const
+{
+    if (handle()->override_redirect || handle()->fullscreen)
+        return false;
+    if (isSpecialWindow()
+        && !windowTypes.testAnyFlags(WXWaylandSurface::NET_WM_WINDOW_TYPE_SPLASH
+                                     | WXWaylandSurface::NET_WM_WINDOW_TYPE_TOOLBAR))
+        return false;
+    return true;
+}
+
+bool WXWaylandSurfacePrivate::isResizable() const
+{
+    if (handle()->override_redirect || handle()->fullscreen)
+        return false;
+    if (isSpecialWindow())
+        return false;
+    return minimumSize.width() < maximumSize.width()
+        || minimumSize.height() < maximumSize.height();
+}
+
+bool WXWaylandSurfacePrivate::isMinimizable() const
+{
+    if (handle()->override_redirect)
+        return false;
+    if (isSpecialWindow() && !isTransient()
+        && !windowTypes.testFlag(WXWaylandSurface::NET_WM_WINDOW_TYPE_SPLASH))
+        return false;
+    return windowTypes.testFlag(WXWaylandSurface::NET_WM_WINDOW_TYPE_SPLASH)
+        || isNormalOrDialog();
+}
+
+bool WXWaylandSurfacePrivate::isMaximizable() const
+{
+    if (handle()->override_redirect)
+        return false;
+    return isResizable();
+}
+
+bool WXWaylandSurfacePrivate::isFullScreenable() const
+{
+    if (handle()->override_redirect)
+        return false;
+    if (!isNormalOrDialog())
+        return false;
+    return minimumSize.width() < maximumSize.width()
+        || minimumSize.height() < maximumSize.height();
+}
+
+bool WXWaylandSurfacePrivate::isCloseable() const
+{
+    if (handle()->override_redirect)
+        return false;
+    return !isSpecialWindow();
+}
+
 WXWaylandSurface::WXWaylandSurface(wlr_xwayland_surface *handle, WXWayland *xwayland)
     : WToplevelSurface(*new WXWaylandSurfacePrivate(this, handle, xwayland))
 {
@@ -402,18 +480,9 @@ bool WXWaylandSurface::hasCapability(Capability cap) const
     switch (cap) {
         using enum Capability;
     case Resize:
-        return !isBypassManager() && (minSize().width() < maxSize().width()
-                                      || minSize().height() < maxSize().height());
+        return d->isResizable();
     case Maximized:
-        if (isBypassManager()) {
-            return false;
-        }
-        return (minSize().width() < maxSize().width() && minSize().height() < maxSize().height())
-            && !(d->windowTypes
-                 & (NET_WM_WINDOW_TYPE_UTILITY | NET_WM_WINDOW_TYPE_TOOLTIP | NET_WM_WINDOW_TYPE_DND
-                    | NET_WM_WINDOW_TYPE_DROPDOWN_MENU | NET_WM_WINDOW_TYPE_POPUP_MENU
-                    | NET_WM_WINDOW_TYPE_COMBO | NET_WM_WINDOW_TYPE_MENU
-                    | NET_WM_WINDOW_TYPE_NOTIFICATION | NET_WM_WINDOW_TYPE_SPLASH));
+        return d->isMaximizable();
     // TODO(xwayland): To implement ICCCM focus model, refer to
     // https://github.com/labwc/labwc/blob/9ba3303246b1b1bf4dbf13793faa62ec74872e3b/src/xwayland.c#L108
     case Activate: [[fallthrough]];
@@ -422,7 +491,7 @@ bool WXWaylandSurface::hasCapability(Capability cap) const
             && wlr_xwayland_surface_override_redirect_wants_focus(d->handle())
             && wlr_xwayland_surface_icccm_input_model(d->handle()) != WLR_ICCCM_INPUT_MODEL_NONE;
     case FullScreen:
-        return !isBypassManager();
+        return d->isFullScreenable();
     default:
         break;
     }

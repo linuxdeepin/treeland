@@ -511,6 +511,9 @@ void SurfaceWrapper::setup()
         QObject::connect(m_shellSurface, &WToplevelSurface::maximumSizeChanged,
                                     this,
                                     &SurfaceWrapper::updateSizeCapabilities);
+        QObject::connect(m_shellSurface, &WToplevelSurface::fullscreenChanged,
+                                    this,
+                                    &SurfaceWrapper::updateSizeCapabilities);
     }
     updateSizeCapabilities();
 
