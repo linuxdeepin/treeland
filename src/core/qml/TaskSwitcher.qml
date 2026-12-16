@@ -531,11 +531,11 @@ Item {
         }
     }
 
-    function prejudgment() {
+    function prejudgment(sameApp) {
         cancelExitAnimation()
 
         if (switchView.count <= 1) {
-            if (switchView.count === 1) {
+            if (switchView.count === 1 && sameApp !== true) {
                 previewContext.sourceSurface = switchView.currentItem.surface
                 if (!previewContext.sourceComponent && root.enableAnimation)
                     previewContext.sourceComponent = previewContext.previewComponent
@@ -557,7 +557,7 @@ Item {
 
     function previous(sameApp) {
         applyAppFilter(sameApp)
-        if (!prejudgment())
+        if (!prejudgment(sameApp))
             return;
 
         var nextIndex = (switchView.currentIndex - 1 + switchView.count) % switchView.count
@@ -568,7 +568,7 @@ Item {
 
     function next(sameApp) {
         applyAppFilter(sameApp)
-        if (!prejudgment())
+        if (!prejudgment(sameApp))
             return;
 
         var nextIndex = (switchView.currentIndex + 1) % switchView.count
