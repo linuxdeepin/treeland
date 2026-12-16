@@ -332,6 +332,7 @@ public:
     IdleManager *idleManager() const { return m_idleManager; }
     void restoreFromShowDesktop(SurfaceWrapper *activeSurface = nullptr);
     void restoreShowDesktopFocus();
+    void focusDesktopSurface();
 
 #ifndef DISABLE_XWAYLAND
     bool setXWindowPositionRelative(uint wid, WSurface *anchor, wl_fixed_t dx, wl_fixed_t dy) const;

@@ -26,6 +26,7 @@ public:
     void cancelShowDesktop(SurfaceWrapper *excludeSurface = nullptr);
     void restoreFromShowDesktop(SurfaceWrapper *activeSurface = nullptr);
     void restoreShowDesktopFocus();
+    void focusDesktopSurface();
 
 Q_SIGNALS:
     void stateChanged();

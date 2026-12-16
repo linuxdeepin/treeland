@@ -1281,6 +1281,11 @@ void WaylandServer::restoreShowDesktopFocus()
     m_showDesktop->restoreShowDesktopFocus();
 }
 
+void WaylandServer::focusDesktopSurface()
+{
+    m_showDesktop->focusDesktopSurface();
+}
+
 void WaylandServer::setShowDesktopState(ShowDesktop::State state)
 {
     m_showDesktop->setState(state);
@@ -1318,6 +1323,11 @@ void WaylandServer::finishLockScreenTransition()
 #ifdef EXT_SESSION_LOCK_V1
     setNoAnimation(false);
 #endif
+    if (showDesktopState() == ShowDesktop::State::Show) {
+        // Re-apply desktop focus instead of activating a hidden window.
+        focusDesktopSurface();
+        return;
+    }
     if (auto *surface = activatedSurface()) {
         if (surface->hasFocusCapability())
             requestKeyboardFocus(surface, Qt::NoFocusReason);

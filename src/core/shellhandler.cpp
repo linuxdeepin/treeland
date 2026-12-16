@@ -971,6 +971,17 @@ void ShellHandler::onSurfaceInactivationRequested(SurfaceWrapper *wrapper)
     const auto seats = seatManager->seats();
     auto *container = server->rootSurfaceContainer();
 
+    // Preserve activated surface for ShowDesktop restore after unlock.
+    if (server->currentMode() == WaylandServer::CurrentMode::LockScreen
+        && server->showDesktopState() == ShowDesktop::State::Show) {
+        for (auto *seat : seats) {
+            auto *seatContainer = container->getSeatContainer(seat);
+            if (seatContainer && seatContainer->keyboardFocusSurface() == wrapper)
+                server->requestKeyboardFocus(nullptr, Qt::OtherFocusReason, seat);
+        }
+        return;
+    }
+
     for (auto *seat : seats) {
         auto *seatContainer = container->getSeatContainer(seat);
         const bool isKeyboardFocusOwner = seatContainer->keyboardFocusSurface() == wrapper;

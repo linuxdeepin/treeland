@@ -41,32 +41,7 @@ void ShowDesktop::setState(State state)
     }
 
     if (state == State::Show) {
-        // Find the desktop background surface first
-        SurfaceWrapper *desktopSurface = nullptr;
-        const auto &backgroundSurfaces = m_server->shellHandler()->backgroundContainer()->surfaces();
-        for (SurfaceWrapper *w : backgroundSurfaces) {
-            if (w->isDesktop()) {
-                desktopSurface = w;
-                break;
-            }
-        }
-
-        const auto &seats = m_server->seatManager()->seats();
-        for (auto *seat : seats) {
-            auto *seatContainer = m_server->rootContainer()->getSeatContainer(seat);
-            // Seat may be in transition (hotplug); requestKeyboardFocus asserts
-            // on a missing seat container.
-            if (!seatContainer)
-                continue;
-
-            // Dismiss any popup keyboard grab: the grab would redirect keyboard
-            // focus back to the popup and defeat the desktop-surface transfer.
-            seatContainer->dismissPopups();
-            // Move keyboard focus to the desktop surface (or drop it when the
-            // desktop surface is unavailable) so layer-shell windows that close
-            // on focus loss exit.
-            m_server->requestKeyboardFocus(desktopSurface, Qt::OtherFocusReason, seat);
-        }
+        focusDesktopSurface();
     } else {
         restoreShowDesktopFocus();
     }
@@ -78,6 +53,36 @@ void ShowDesktop::restoreShowDesktopFocus()
     for (auto *seat : seats) {
         if (auto *seatContainer = m_server->rootContainer()->getSeatContainer(seat))
             seatContainer->restoreShowDesktopFocus();
+    }
+}
+
+void ShowDesktop::focusDesktopSurface()
+{
+    // Find the desktop background surface first
+    SurfaceWrapper *desktopSurface = nullptr;
+    const auto &backgroundSurfaces = m_server->shellHandler()->backgroundContainer()->surfaces();
+    for (SurfaceWrapper *w : backgroundSurfaces) {
+        if (w->isDesktop()) {
+            desktopSurface = w;
+            break;
+        }
+    }
+
+    const auto &seats = m_server->seatManager()->seats();
+    for (auto *seat : seats) {
+        auto *seatContainer = m_server->rootContainer()->getSeatContainer(seat);
+        // Seat may be in transition (hotplug); requestKeyboardFocus asserts
+        // on a missing seat container.
+        if (!seatContainer)
+            continue;
+
+        // Dismiss any popup keyboard grab: the grab would redirect keyboard
+        // focus back to the popup and defeat the desktop-surface transfer.
+        seatContainer->dismissPopups();
+        // Move keyboard focus to the desktop surface (or drop it when the
+        // desktop surface is unavailable) so layer-shell windows that close
+        // on focus loss exit.
+        m_server->requestKeyboardFocus(desktopSurface, Qt::OtherFocusReason, seat);
     }
 }
 
