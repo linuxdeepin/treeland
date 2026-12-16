@@ -33,7 +33,10 @@ void WPointerGesturesV1::destroy(WServer *)
 
 wl_global *WPointerGesturesV1::global() const
 {
-    return handle() ? handle()->global : nullptr;
+    if (!m_handle)
+        return nullptr;
+
+    return handle()->global;
 }
 
 WAYLIB_SERVER_END_NAMESPACE

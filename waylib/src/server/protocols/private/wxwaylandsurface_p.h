@@ -27,14 +27,6 @@ public:
         return q->d_func();
     }
 
-    inline wlr_xwayland_surface *handle() const {
-        return m_handle;
-    }
-
-    inline bool isMaximized() const {
-        return handle()->maximized_horz && handle()->maximized_vert;
-    }
-
     wl_client *waylandClient() const override {
         return surface->handle()->resource->client;
     }

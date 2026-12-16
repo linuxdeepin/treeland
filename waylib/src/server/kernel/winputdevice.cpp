@@ -84,17 +84,13 @@ QString DeviceInfoParser::getPhysicalPath(const QString& deviceName)
 class Q_DECL_HIDDEN WInputDevicePrivate : public WObjectPrivate
 {
 public:
-    WInputDevicePrivate(WInputDevice *qq, wlr_input_device *handle, bool _isVirtual)
+    WInputDevicePrivate(WInputDevice *qq, wlr_input_device *_handle, bool _isVirtual)
         : WObjectPrivate(qq)
         , isVirtual(_isVirtual)
-        , m_handle(handle)
+        , handle(_handle)
     {
         Q_ASSERT(handle);
         handle->data = qq;
-    }
-
-    inline wlr_input_device *handle() const {
-        return m_handle;
     }
 
     W_DECLARE_PUBLIC(WInputDevice)
@@ -107,7 +103,7 @@ public:
 private:
     // The backend owns this handle and destroys it after notifying the
     // wrapper. Keep the address stable through that callback.
-    wlr_input_device *m_handle = nullptr;
+    wlr_input_device *handle = nullptr;
 };
 
 WInputDevice::WInputDevice(wlr_input_device *handle, bool isVirtual)
@@ -123,8 +119,8 @@ WInputDevice::~WInputDevice()
     // Clear the reverse fromHandle() mapping while the native handle is
     // still alive (owner teardown deletes this wrapper before the native
     // device is destroyed, or from its destroy callback).
-    if (d->m_handle && d->m_handle->data == this)
-        d->m_handle->data = nullptr;
+    if (d->handle && d->handle->data == this)
+        d->handle->data = nullptr;
     // Detach from the seat this device was attached to (owner teardown;
     // the native handle is still alive here).
     if (d->seat)
@@ -134,7 +130,7 @@ WInputDevice::~WInputDevice()
 wlr_input_device *WInputDevice::handle() const
 {
     W_DC(WInputDevice);
-    return d->handle();
+    return d->handle;
 }
 
 WInputDevice *WInputDevice::fromHandle(wlr_input_device *handle)
@@ -153,9 +149,7 @@ WInputDevice *WInputDevice::from(const QInputDevice *device)
 
 WInputDevice::Type WInputDevice::type() const
 {
-    W_DC(WInputDevice);
-
-    switch (d->handle()->type) {
+    switch (handle()->type) {
     case WLR_INPUT_DEVICE_KEYBOARD: return Type::Keyboard;
     case WLR_INPUT_DEVICE_POINTER: return Type::Pointer;
     case WLR_INPUT_DEVICE_TOUCH: return Type::Touch;
@@ -164,8 +158,8 @@ WInputDevice::Type WInputDevice::type() const
     case WLR_INPUT_DEVICE_SWITCH: return Type::Switch;
     }
 
-    qCWarning(lcWlInput) << "Unknown input device type:" << d->handle()->type
-                          << "from device:" << QString::fromUtf8(d->handle()->name);
+    qCWarning(lcWlInput) << "Unknown input device type:" << handle()->type
+                          << "from device:" << QString::fromUtf8(handle()->name);
     return Type::Unknow;
 }
 
@@ -173,8 +167,8 @@ QString WInputDevice::name() const
 {
     W_DC(WInputDevice);
 
-    if (d->handle() && d->handle()->name) {
-        return QString::fromUtf8(d->handle()->name);
+    if (handle() && handle()->name) {
+        return QString::fromUtf8(handle()->name);
     }
 
     if (d->qtDevice) {
@@ -188,7 +182,7 @@ void WInputDevice::setSeat(WSeat *seat)
 {
     W_D(WInputDevice);
     if (d->seat != seat) {
-        qCDebug(lcWlInput) << "Input device" << QString::fromUtf8(d->handle()->name)
+        qCDebug(lcWlInput) << "Input device" << QString::fromUtf8(handle()->name)
                             << "assigned to seat:" << (seat ? seat->name() : QString("(null)"));
         d->seat = seat;
     }
@@ -206,7 +200,7 @@ void WInputDevice::setQtDevice(QInputDevice *device)
     if (d->qtDevice != device) {
         qCDebug(lcWlInput) << "Qt device" << (device ? device->name() : QString("(null)"))
                             << "associated with input device:" 
-                            << QString::fromUtf8(d->handle()->name);
+                            << QString::fromUtf8(handle()->name);
         d->qtDevice = device;
     }
 }
@@ -220,8 +214,8 @@ QInputDevice *WInputDevice::qtDevice() const
 QString WInputDevice::devicePath() const
 {
     W_DC(WInputDevice);
-    if (d->handle() && wlr_input_device_is_libinput(d->handle())) {
-        if (auto libinputDevice = wlr_libinput_get_device_handle(d->handle())) {
+    if (handle() && wlr_input_device_is_libinput(handle())) {
+        if (auto libinputDevice = wlr_libinput_get_device_handle(handle())) {
             if (auto udevDevice = libinput_device_get_udev_device(libinputDevice)) {
                 auto deviceGuard = qScopeGuard([udevDevice] { udev_device_unref(udevDevice); });
 
@@ -292,7 +286,7 @@ void WInputDevice::setExclusiveGrabber(QObject *grabber)
     }
     auto firstPoint = dd->activePoints.values().first();
     qCDebug(lcWlInput) << "Setting exclusive grabber" << grabber 
-                         << "for device:" << QString::fromUtf8(d->handle()->name);
+                         << "for device:" << QString::fromUtf8(handle()->name);
     dd->setExclusiveGrabber(nullptr, firstPoint.eventPoint, grabber);
 }
 

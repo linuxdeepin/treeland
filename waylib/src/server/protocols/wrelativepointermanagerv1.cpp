@@ -34,7 +34,7 @@ WRelativePointerManagerV1::WRelativePointerManagerV1()
 
 wlr_relative_pointer_manager_v1 *WRelativePointerManagerV1::handle() const
 {
-    return reinterpret_cast<wlr_relative_pointer_manager_v1 *>(m_handle);
+    return nativeInterface<wlr_relative_pointer_manager_v1>();
 }
 
 void WRelativePointerManagerV1::sendRelativeMotion(WSeat *seat, uint32_t timeMsec,

@@ -136,7 +136,7 @@ QByteArrayView WExtForeignToplevelListV1::interfaceName() const
 
 wlr_ext_foreign_toplevel_list_v1 *WExtForeignToplevelListV1::handle() const
 {
-    return reinterpret_cast<wlr_ext_foreign_toplevel_list_v1*>(m_handle);
+    return nativeInterface<wlr_ext_foreign_toplevel_list_v1>();
 }
 
 void WExtForeignToplevelListV1::create(WServer *server)
@@ -156,7 +156,8 @@ wl_global *WExtForeignToplevelListV1::global() const
 {
     if (!m_handle)
         return nullptr;
-    return reinterpret_cast<wlr_ext_foreign_toplevel_list_v1*>(m_handle)->global;
+
+    return handle()->global;
 }
 
 WAYLIB_SERVER_END_NAMESPACE

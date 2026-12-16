@@ -124,7 +124,7 @@ QByteArrayView WXdgDialogManagerV1::interfaceName() const
 
 wlr_xdg_wm_dialog_v1 *WXdgDialogManagerV1::handle() const
 {
-    return reinterpret_cast<wlr_xdg_wm_dialog_v1*>(m_handle);
+    return nativeInterface<wlr_xdg_wm_dialog_v1>();
 }
 
 void WXdgDialogManagerV1::create(WServer *server)
@@ -154,8 +154,9 @@ void WXdgDialogManagerV1::destroy([[maybe_unused]] WServer *server)
 wl_global *WXdgDialogManagerV1::global() const
 {
     W_DC(WXdgDialogManagerV1);
-    if (!d->handle())
+    if (!m_handle)
         return nullptr;
+
     return d->handle()->global;
 }
 

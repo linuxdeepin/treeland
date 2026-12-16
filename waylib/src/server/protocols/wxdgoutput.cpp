@@ -465,8 +465,11 @@ void WXdgOutputManager::destroy([[maybe_unused]] WServer *server)
 
 wl_global *WXdgOutputManager::global() const
 {
+    if (!m_handle)
+        return nullptr;
+
     auto handle = nativeInterface<way_xdg_output_manager_v1>();
-    return handle ? handle->global : nullptr;
+    return handle->global;
 }
 
 void WXdgOutputManager::create([[maybe_unused]] WServer *wserver)

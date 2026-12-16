@@ -602,9 +602,10 @@ void WXWayland::destroy([[maybe_unused]] WServer *server)
 
 wl_global *WXWayland::global() const
 {
-    if (auto *h = handle())
-        return h->shell_v1 ? h->shell_v1->global : nullptr;
-    return nullptr;
+    if (!m_handle)
+        return nullptr;
+
+    return handle()->shell_v1 ? handle()->shell_v1->global : nullptr;
 }
 
 QByteArray WXWayland::windowProperty(xcb_window_t window,

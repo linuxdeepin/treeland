@@ -187,10 +187,10 @@ wl_global *WXdgDecorationManager::global() const
 {
     W_D(const WXdgDecorationManager);
 
-    if (m_handle)
-        return d->handle()->global;
+    if (!m_handle)
+        return nullptr;
 
-    return nullptr;
+    return d->handle()->global;
 }
 
 WXdgDecorationManager::DecorationMode WXdgDecorationManager::preferredMode() const
@@ -263,7 +263,7 @@ QByteArrayView WXdgDecorationManager::interfaceName() const
 
 wlr_xdg_decoration_manager_v1 *WXdgDecorationManager::handle() const
 {
-    return reinterpret_cast<wlr_xdg_decoration_manager_v1*>(m_handle);
+    return nativeInterface<wlr_xdg_decoration_manager_v1>();
 }
 
 WAYLIB_SERVER_END_NAMESPACE

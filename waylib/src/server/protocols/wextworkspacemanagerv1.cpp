@@ -61,7 +61,10 @@ void WExtWorkspaceManagerV1::onCommit(wlr_ext_workspace_v1_commit_event *event)
 
 wl_global *WExtWorkspaceManagerV1::global() const
 {
-    return handle() ? handle()->global : nullptr;
+    if (!m_handle)
+        return nullptr;
+
+    return handle()->global;
 }
 
 wlr_ext_workspace_group_handle_v1 *WExtWorkspaceManagerV1::createGroup(uint32_t capabilities)

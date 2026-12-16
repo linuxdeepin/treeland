@@ -11,12 +11,8 @@ WAYLIB_SERVER_BEGIN_NAMESPACE
 class Q_DECL_HIDDEN WOutputLayoutPrivate : public WObjectPrivate
 {
 public:
-    WOutputLayoutPrivate(WOutputLayout *qq);
+    WOutputLayoutPrivate(WOutputLayout *qq, WServer *server);
     ~WOutputLayoutPrivate();
-
-    inline wlr_output_layout *handle() const {
-        return m_handle;
-    }
 
     void doAdd(WOutput *output);
 
@@ -30,7 +26,7 @@ public:
     int implicitHeight { 0 };
 
 private:
-    wlr_output_layout *m_handle = nullptr;
+    wlr_output_layout *handle = nullptr;
 };
 
 WAYLIB_SERVER_END_NAMESPACE

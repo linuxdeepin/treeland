@@ -544,7 +544,10 @@ void WSecurityContextManager::destroy([[maybe_unused]] WServer *server)
 wl_global *WSecurityContextManager::global() const
 {
     W_D(const WSecurityContextManager);
-    return d->handle() ? d->handle()->global : nullptr;
+    if (!m_handle)
+        return nullptr;
+
+    return d->handle()->global;
 }
 
 WAYLIB_SERVER_END_NAMESPACE

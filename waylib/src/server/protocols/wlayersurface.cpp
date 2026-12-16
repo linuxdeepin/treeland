@@ -20,12 +20,8 @@ public:
     WLayerSurfacePrivate(WLayerSurface *qq, wlr_layer_surface_v1 *handle);
     ~WLayerSurfacePrivate();
 
-    inline wlr_layer_surface_v1 *handle() const {
-        return m_handle;
-    }
-
     wl_client *waylandClient() const override {
-        return handle()->resource->client;
+        return handle->resource->client;
     }
 
     // begin slot function
@@ -59,10 +55,9 @@ public:
     WLayerSurface::KeyboardInteractivity keyboardInteractivity = WLayerSurface::KeyboardInteractivity::None;
     WOutput *output = nullptr;
 
-private:
     // The layer-shell owner destroys this handle after notifying the
     // wrapper. Keep the address stable through that callback.
-    wlr_layer_surface_v1 *m_handle = nullptr;
+    wlr_layer_surface_v1 *handle = nullptr;
 };
 
 WLayerSurfacePrivate::WLayerSurfacePrivate(WLayerSurface *qq, wlr_layer_surface_v1 *hh)
@@ -70,7 +65,7 @@ WLayerSurfacePrivate::WLayerSurfacePrivate(WLayerSurface *qq, wlr_layer_surface_
 {
     Q_ASSERT(hh);
     hh->data = qq;
-    m_handle = hh;
+    handle = hh;
 }
 
 WLayerSurfacePrivate::~WLayerSurfacePrivate()
@@ -82,10 +77,10 @@ void WLayerSurfacePrivate::init()
 {
     W_Q(WLayerSurface);
     Q_ASSERT(!q->surface());
-    surface = new WSurface(m_handle->surface);
+    surface = new WSurface(handle->surface);
     surface->setAttachedData<WLayerSurface>(q);
     updateLayerProperty();
-    output = handle()->output ? WOutput::fromHandle(handle()->output) : nullptr;
+    output = handle->output ? WOutput::fromHandle(handle->output) : nullptr;
 
     connect();
 }
@@ -93,7 +88,7 @@ void WLayerSurfacePrivate::init()
 void WLayerSurfacePrivate::connect()
 {
     W_Q(WLayerSurface);
-    q->listeners()->add(&m_handle->surface->events.commit, this,
+    q->listeners()->add(&handle->surface->events.commit, this,
                         &WLayerSurfacePrivate::updateLayerProperty);
 }
 
@@ -252,8 +247,8 @@ WLayerSurface::~WLayerSurface()
     // Clear the reverse fromHandle() mapping. The shell destroys this
     // wrapper from the layer surface's destroy callback (or while the
     // native handle is still alive), so the handle is valid here.
-    if (d->m_handle && d->m_handle->data == this)
-        d->m_handle->data = nullptr;
+    if (d->handle && d->handle->data == this)
+        d->handle->data = nullptr;
     delete d->surface;
 }
 
@@ -285,15 +280,15 @@ WSurface *WLayerSurface::surface() const
 wlr_layer_surface_v1 *WLayerSurface::handle() const
 {
     W_DC(WLayerSurface);
-    return d->handle();
+
+    return d->handle;
 }
 
 wlr_surface *WLayerSurface::inputTargetAt(QPointF &localPos) const
 {
-    W_DC(WLayerSurface);
     // find a wlr_suface object who can receive the events
     const QPointF pos = localPos;
-    auto sur = wlr_layer_surface_v1_surface_at(d->handle(), pos.x(), pos.y(), &localPos.rx(), &localPos.ry());
+    auto sur = wlr_layer_surface_v1_surface_at(handle(), pos.x(), pos.y(), &localPos.rx(), &localPos.ry());
     return sur;
 }
 

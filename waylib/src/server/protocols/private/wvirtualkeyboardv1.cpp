@@ -35,7 +35,7 @@ QByteArrayView WVirtualKeyboardManagerV1::interfaceName() const
 
 wlr_virtual_keyboard_manager_v1 *WVirtualKeyboardManagerV1::handle() const
 {
-    return reinterpret_cast<wlr_virtual_keyboard_manager_v1*>(m_handle);
+    return nativeInterface<wlr_virtual_keyboard_manager_v1>();
 }
 
 void WVirtualKeyboardManagerV1::create(WServer *server)
@@ -60,7 +60,8 @@ wl_global *WVirtualKeyboardManagerV1::global() const
 {
     if (!m_handle)
         return nullptr;
-    return reinterpret_cast<wlr_virtual_keyboard_manager_v1*>(m_handle)->global;
+
+    return handle()->global;
 }
 
 WAYLIB_SERVER_END_NAMESPACE

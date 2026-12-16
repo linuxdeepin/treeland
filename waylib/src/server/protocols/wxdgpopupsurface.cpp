@@ -14,12 +14,8 @@ public:
     WXdgPopupSurfacePrivate(WXdgPopupSurface *qq, wlr_xdg_popup *handle);
     ~WXdgPopupSurfacePrivate();
 
-    inline wlr_xdg_popup *handle() const {
-        return m_handle;
-    }
-
     wl_client *waylandClient() const override {
-        return handle()->base->client->client;
+        return handle->base->client->client;
     }
 
     void init();
@@ -30,10 +26,9 @@ public:
     WSurface *surface = nullptr;
     QPointF position;
 
-private:
     // The xdg owner destroys this handle after notifying the wrapper.
     // Keep the address stable through that callback.
-    wlr_xdg_popup *m_handle = nullptr;
+    wlr_xdg_popup *handle = nullptr;
 };
 
 WXdgPopupSurfacePrivate::WXdgPopupSurfacePrivate(WXdgPopupSurface *qq, wlr_xdg_popup *hh)
@@ -42,7 +37,7 @@ WXdgPopupSurfacePrivate::WXdgPopupSurfacePrivate(WXdgPopupSurface *qq, wlr_xdg_p
     Q_ASSERT(hh);
     // wlr_xdg_popup has no data field; store on the xdg_surface instead.
     hh->base->data = qq;
-    m_handle = hh;
+    handle = hh;
 }
 
 WXdgPopupSurfacePrivate::~WXdgPopupSurfacePrivate()
@@ -54,7 +49,7 @@ void WXdgPopupSurfacePrivate::init()
 {
     W_Q(WXdgPopupSurface);
     Q_ASSERT(!q->surface());
-    surface = new WSurface(m_handle->base->surface);
+    surface = new WSurface(handle->base->surface);
     surface->setAttachedData<WXdgPopupSurface>(q);
 
     connect();
@@ -63,7 +58,7 @@ void WXdgPopupSurfacePrivate::init()
 void WXdgPopupSurfacePrivate::connect()
 {
     W_Q(WXdgPopupSurface);
-    q->listeners()->add(&m_handle->events.reposition, q, &WXdgPopupSurface::reposition);
+    q->listeners()->add(&handle->events.reposition, q, &WXdgPopupSurface::reposition);
 }
 
 WXdgPopupSurface::WXdgPopupSurface(wlr_xdg_popup *handle)
@@ -83,8 +78,8 @@ WXdgPopupSurface::~WXdgPopupSurface()
     // Clear the reverse fromHandle() mapping. The shell destroys this
     // wrapper from the popup's destroy callback (or while the native handle
     // is still alive), so the handle is valid here.
-    if (d->m_handle && d->m_handle->base->data == this)
-        d->m_handle->base->data = nullptr;
+    if (d->handle && d->handle->base->data == this)
+        d->handle->base->data = nullptr;
     delete d->surface;
 }
 
@@ -114,7 +109,7 @@ WSurface *WXdgPopupSurface::surface() const
 wlr_xdg_popup *WXdgPopupSurface::handle() const
 {
     W_DC(WXdgPopupSurface);
-    return d->handle();
+    return d->handle;
 }
 
 wlr_surface *WXdgPopupSurface::inputTargetAt(QPointF &localPos) const
@@ -163,20 +158,17 @@ bool WXdgPopupSurface::checkNewSize(const QSize &size, [[maybe_unused]] QSize *c
 
 bool WXdgPopupSurface::isInitialized() const
 {
-    W_DC(WXdgPopupSurface);
-    return d->handle()->base->initialized;
+    return handle()->base->initialized;
 }
 
 bool WXdgPopupSurface::isInitialCommit() const
 {
-    W_DC(WXdgPopupSurface);
-    return d->handle()->base->initial_commit;
+    return handle()->base->initial_commit;
 }
 
 WSurface *WXdgPopupSurface::parentSurface() const
 {
-    W_DC(WXdgPopupSurface);
-    auto parent = d->handle()->parent;
+    auto parent = handle()->parent;
     Q_ASSERT(parent);
     return WSurface::fromHandle(parent);
 }
@@ -201,21 +193,19 @@ QPointF WXdgPopupSurface::getPopupPosition() const
 
 QPointF WXdgPopupSurface::getToplevelAnchorPoint() const
 {
-    W_DC(WXdgPopupSurface);
-    auto *wpopup = d->handle();
-    Q_ASSERT(wpopup);
+    Q_ASSERT(handle());
 
     // Reuse wlroots's positioner evaluation with zero size so gravity is a
     // no-op and anchorBox.{x,y} equals the canonical anchor + offset point.
-    wlr_xdg_positioner_rules anchorRules = wpopup->scheduled.rules;
+    wlr_xdg_positioner_rules anchorRules = handle()->scheduled.rules;
     anchorRules.size = { 0, 0 };
     wlr_box anchorBox {};
     wlr_xdg_positioner_rules_get_geometry(&anchorRules, &anchorBox);
 
     // wlr_xdg_popup_get_toplevel_coords() asserts every popup in the ancestor
     // chain has a non-null parent.
-    bool validChain = wpopup->parent != nullptr;
-    for (wlr_surface *cur = wpopup->parent; cur; ) {
+    bool validChain = handle()->parent != nullptr;
+    for (wlr_surface *cur = handle()->parent; cur; ) {
         auto *xdg = wlr_xdg_surface_try_from_wlr_surface(cur);
         if (!xdg || xdg->role != WLR_XDG_SURFACE_ROLE_POPUP || !xdg->popup)
             break;
@@ -229,16 +219,14 @@ QPointF WXdgPopupSurface::getToplevelAnchorPoint() const
     int toplevelX = anchorBox.x;
     int toplevelY = anchorBox.y;
     if (validChain)
-        wlr_xdg_popup_get_toplevel_coords(wpopup, anchorBox.x, anchorBox.y, &toplevelX, &toplevelY);
+        wlr_xdg_popup_get_toplevel_coords(handle(), anchorBox.x, anchorBox.y, &toplevelX, &toplevelY);
     return QPointF(toplevelX, toplevelY);
 }
 
 void WXdgPopupSurface::unconstrainFromBox(const QRect &box)
 {
-    W_D(WXdgPopupSurface);
-    auto *wpopup = d->handle();
-    Q_ASSERT(wpopup);
-    if (!wpopup->base->initialized)
+    Q_ASSERT(handle());
+    if (!handle()->base->initialized)
         return;
 
     const wlr_box wlrBox {
@@ -247,7 +235,7 @@ void WXdgPopupSurface::unconstrainFromBox(const QRect &box)
         .width = box.width(),
         .height = box.height(),
     };
-    wlr_xdg_popup_unconstrain_from_box(wpopup, &wlrBox);
+    wlr_xdg_popup_unconstrain_from_box(handle(), &wlrBox);
 }
 
 WAYLIB_SERVER_END_NAMESPACE

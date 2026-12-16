@@ -18,7 +18,7 @@ class Q_DECL_HIDDEN WSessionLockPrivate : public WObjectPrivate
 public:
     WSessionLockPrivate(WSessionLock *qq, wlr_session_lock_v1 *handle)
         : WObjectPrivate(qq)
-        , m_handle(handle)
+        , handle(handle)
     {
         Q_ASSERT(handle);
         handle->data = qq;
@@ -34,19 +34,14 @@ public:
     void lock();
     void finish();
 
-    inline wlr_session_lock_v1 *handle() const {
-        return m_handle;
-    }
-
     W_DECLARE_PUBLIC(WSessionLock)
 
     QVector<WSessionLockSurface*> surfaceList;
     WSessionLock::LockState m_status{WSessionLock::LockState::Created};
 
-private:
     // The session-lock owner destroys this handle after notifying the
     // wrapper. Keep the address stable through that callback.
-    wlr_session_lock_v1 *m_handle = nullptr;
+    wlr_session_lock_v1 *handle = nullptr;
 };
 
 void WSessionLockPrivate::onNewSurface(wlr_session_lock_surface_v1 *surface)
@@ -89,7 +84,7 @@ void WSessionLockPrivate::lock()
 {
     W_Q(WSessionLock);
     Q_ASSERT(m_status == WSessionLock::LockState::Created);
-    wlr_session_lock_v1_send_locked(m_handle);
+    wlr_session_lock_v1_send_locked(handle);
     m_status = WSessionLock::LockState::Locked;
     Q_EMIT q->locked();
 }
@@ -107,7 +102,6 @@ void WSessionLockPrivate::finish()
     // finished() is a synchronous Qt signal: a receiver may delete this
     // wrapper inside the slot. Save the native handle and guard the wrapper
     // before emitting so the destroy below never touches freed members.
-    auto *handle = m_handle;
     QPointer<WSessionLock> guard(q);
     Q_EMIT q->finished();
     if (!guard)
@@ -147,7 +141,7 @@ WSessionLock::WSessionLock(wlr_session_lock_v1 *handle)
                 break;
         }
     });
-    d->m_handle = handle;
+    d->handle = handle;
 }
 
 WSessionLock::~WSessionLock()
@@ -157,8 +151,8 @@ WSessionLock::~WSessionLock()
     // Clear the reverse fromHandle() mapping. The manager destroys this
     // wrapper from the lock's destroy callback (or while the native handle
     // is still alive), so the handle is valid here.
-    if (d->m_handle && d->m_handle->data == this)
-        d->m_handle->data = nullptr;
+    if (d->handle && d->handle->data == this)
+        d->handle->data = nullptr;
     // Owner rule: this object created the WSessionLockSurface wrappers,
     // release any that are still alive (each surface's listeners are
     // released by its own ~WObject).
@@ -180,7 +174,8 @@ WSessionLock *WSessionLock::fromHandle(wlr_session_lock_v1 *handle)
 wlr_session_lock_v1 *WSessionLock::handle() const
 {
     W_DC(WSessionLock);
-    return d->handle();
+
+    return d->handle;
 }
 
 QVector<WSessionLockSurface*> WSessionLock::surfaceList() const

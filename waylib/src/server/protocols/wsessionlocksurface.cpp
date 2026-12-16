@@ -19,12 +19,8 @@ public:
     WSessionLockSurfacePrivate(WSessionLockSurface *qq, wlr_session_lock_surface_v1 *handle);
     ~WSessionLockSurfacePrivate();
 
-    inline wlr_session_lock_surface_v1 *handle() const {
-        return m_handle;
-    }
-
     wl_client *waylandClient() const override {
-        return handle()->resource->client;
+        return handle->resource->client;
     }
 
     // begin slot function
@@ -37,18 +33,17 @@ public:
     WSurface *surface = nullptr;
     WOutput *output = nullptr;
 
-private:
     // The session-lock owner destroys this handle after notifying the
     // wrapper. Keep the address stable through that callback.
-    wlr_session_lock_surface_v1 *m_handle = nullptr;
+    wlr_session_lock_surface_v1 *handle = nullptr;
 };
 
 WSessionLockSurfacePrivate::WSessionLockSurfacePrivate(WSessionLockSurface *qq, wlr_session_lock_surface_v1 *handle)
     : WToplevelSurfacePrivate(qq)
+    , handle(handle)
 {
     Q_ASSERT(handle);
     handle->data = qq;
-    m_handle = handle;
 }
 
 WSessionLockSurfacePrivate::~WSessionLockSurfacePrivate()
@@ -59,10 +54,10 @@ WSessionLockSurfacePrivate::~WSessionLockSurfacePrivate()
 void WSessionLockSurfacePrivate::init() {
     W_Q(WSessionLockSurface);
     Q_ASSERT(!q->surface());
-    surface = new WSurface(m_handle->surface);
+    surface = new WSurface(handle->surface);
     surface->setAttachedData<WSessionLockSurface>(q);
 
-    output = handle()->output ? WOutput::fromHandle(handle()->output) : nullptr;
+    output = handle->output ? WOutput::fromHandle(handle->output) : nullptr;
 }
 
 WSessionLockSurface::WSessionLockSurface(wlr_session_lock_surface_v1 *handle)
@@ -82,8 +77,8 @@ WSessionLockSurface::~WSessionLockSurface()
     // Clear the reverse fromHandle() mapping. The lock destroys this wrapper
     // from the lock surface's destroy callback (or while the native handle
     // is still alive), so the handle is valid here.
-    if (d->m_handle && d->m_handle->data == this)
-        d->m_handle->data = nullptr;
+    if (d->handle && d->handle->data == this)
+        d->handle->data = nullptr;
     delete d->surface;
 }
 
@@ -107,7 +102,8 @@ bool WSessionLockSurface::hasCapability(Capability cap) const
 wlr_session_lock_surface_v1 *WSessionLockSurface::handle() const
 {
     W_DC(WSessionLockSurface);
-    return d->handle();
+
+    return d->handle;
 }
 
 WSessionLockSurface *WSessionLockSurface::fromHandle(wlr_session_lock_surface_v1 *handle)
@@ -159,8 +155,7 @@ bool WSessionLockSurface::checkNewSize(const QSize &size, QSize *clippedSize)
 
 QRect WSessionLockSurface::getContentGeometry() const
 {
-    W_DC(WSessionLockSurface);
-    return QRect(0, 0, d->handle()->current.width, d->handle()->current.height);
+    return QRect(0, 0, handle()->current.width, handle()->current.height);
 }
 
 WAYLIB_SERVER_END_NAMESPACE

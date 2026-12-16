@@ -27,25 +27,12 @@ WAYLIB_SERVER_BEGIN_NAMESPACE
 class Q_DECL_HIDDEN WOutputPrivate : public WObjectPrivate
 {
 public:
-    WOutputPrivate(WOutput *qq, wlr_output *handle)
+    WOutputPrivate(WOutput *qq, wlr_output *_handle)
         : WObjectPrivate(qq)
-        , m_handle(handle)
+        , handle(_handle)
     {
         Q_ASSERT(handle);
         handle->data = qq;
-    }
-
-    inline wlr_output *handle() const {
-        return m_handle;
-    }
-
-    inline QSize size() const {
-        Q_ASSERT(handle());
-        return QSize(handle()->width, handle()->height);
-    }
-
-    inline WOutput::Transform orientation() const {
-        return static_cast<WOutput::Transform>(handle()->transform);
     }
 
     W_DECLARE_PUBLIC(WOutput)
@@ -57,10 +44,9 @@ public:
     WBackend *backend = nullptr;
     WOutputLayout *layout = nullptr;
 
-private:
     // The backend owns this handle and destroys it after notifying the
     // wrapper. Keep the address stable through that callback.
-    wlr_output *m_handle = nullptr;
+    wlr_output *handle = nullptr;
 };
 
 WOutput::WOutput(wlr_output *handle, WBackend *backend)
@@ -107,8 +93,8 @@ WOutput::~WOutput()
     // Clear the reverse fromHandle() mapping while the native handle is
     // still alive (owner teardown deletes this wrapper before the native
     // output is destroyed, or from its destroy callback).
-    if (d->m_handle && d->m_handle->data == this)
-        d->m_handle->data = nullptr;
+    if (d->handle && d->handle->data == this)
+        d->handle->data = nullptr;
     // Drop from the layout (owner teardown with a live handle included).
     if (d->layout)
         d->layout->remove(this);
@@ -128,20 +114,17 @@ WServer *WOutput::server() const
 
 wlr_renderer *WOutput::renderer() const
 {
-    W_DC(WOutput);
-    return d->handle()->renderer;
+    return handle()->renderer;
 }
 
 wlr_swapchain *WOutput::swapchain() const
 {
-    W_DC(WOutput);
-    return d->handle()->swapchain;
+    return handle()->swapchain;
 }
 
 wlr_allocator *WOutput::allocator() const
 {
-    W_DC(WOutput);
-    return d->handle()->allocator;
+    return handle()->allocator;
 }
 
 // Copy from wlroots
@@ -410,10 +393,9 @@ static bool output_pick_cursor_format(struct wlr_output *output,
 bool WOutput::configurePrimarySwapchain(const QSize &size, uint32_t format,
                                         wlr_swapchain **swapchain, bool doTest)
 {
-    W_D(WOutput);
     Q_ASSERT(!size.isEmpty());
     wlr_swapchain *sc = *swapchain;
-    bool ok = wlr_output_configure_primary_swapchain(d->handle(), size.width(), size.height(),
+    bool ok = wlr_output_configure_primary_swapchain(handle(), size.width(), size.height(),
                                                      format, &sc, doTest);
     if (!ok)
         return false;
@@ -423,12 +405,11 @@ bool WOutput::configurePrimarySwapchain(const QSize &size, uint32_t format,
 
 bool WOutput::configureCursorSwapchain(const QSize &size, uint32_t drmFormat, wlr_swapchain **swapchain)
 {
-    W_D(WOutput);
     Q_ASSERT(!size.isEmpty());
     auto sc = *swapchain;
     if (!sc || sc->width != size.width() || sc->height != size.height()) {
         WDrmFormat format;
-        if (!output_pick_cursor_format(d->handle(), format.get(), drmFormat)) {
+        if (!output_pick_cursor_format(handle(), format.get(), drmFormat)) {
             qCDebug(lcWlOutputDrm) << "Failed to select compatible cursor format";
             return false;
         }
@@ -448,7 +429,8 @@ bool WOutput::configureCursorSwapchain(const QSize &size, uint32_t drmFormat, wl
 wlr_output *WOutput::handle() const
 {
     W_DC(WOutput);
-    return d->handle();
+
+    return d->handle;
 }
 
 WOutput *WOutput::fromHandle(wlr_output *handle)
@@ -477,14 +459,12 @@ QWlrootsScreen *WOutput::screen() const
 
 QString WOutput::name() const
 {
-    W_DC(WOutput);
-    return QString::fromUtf8(d->handle()->name);
+    return QString::fromUtf8(handle()->name);
 }
 
 bool WOutput::isEnabled() const
 {
-    W_DC(WOutput);
-    return d->handle()->enabled;
+    return handle()->enabled;
 }
 
 QPoint WOutput::position() const
@@ -496,7 +476,7 @@ QPoint WOutput::position() const
     if (Q_UNLIKELY(!d->layout))
         return p;
 
-    auto l_output = wlr_output_layout_get(d->layout->handle(), d->handle());
+    auto l_output = wlr_output_layout_get(d->layout->handle(), handle());
 
     if (Q_UNLIKELY(!l_output))
         return p;
@@ -508,23 +488,20 @@ QSize WOutput::size() const
 {
     W_DC(WOutput);
 
-    return d->size();
+    return QSize(handle()->width, handle()->height);
 }
 
 QSize WOutput::transformedSize() const
 {
-    W_DC(WOutput);
     int width, height;
-    wlr_output_transformed_resolution(d->handle(), &width, &height);
+    wlr_output_transformed_resolution(handle(), &width, &height);
     return QSize( width, height );
 }
 
 QSize WOutput::effectiveSize() const
 {
-    W_DC(WOutput);
-
     int width, height;
-    wlr_output_effective_resolution(d->handle(), &width, &height);
+    wlr_output_effective_resolution(handle(), &width, &height);
     return QSize( width, height );
 }
 
@@ -532,14 +509,12 @@ WOutput::Transform WOutput::orientation() const
 {
     W_DC(WOutput);
 
-    return d->orientation();
+    return static_cast<WOutput::Transform>(handle()->transform);
 }
 
 float WOutput::scale() const
 {
-    W_DC(WOutput);
-
-    return d->handle()->scale;
+    return handle()->scale;
 }
 
 void WOutput::attach(QQuickWindow *window)
@@ -602,7 +577,7 @@ void WOutput::setForceSoftwareCursor(bool on)
     if (d->forceSoftwareCursor == on)
         return;
     d->forceSoftwareCursor = on;
-    wlr_output_lock_software_cursors(d->handle(), on);
+    wlr_output_lock_software_cursors(handle(), on);
 
     Q_EMIT forceSoftwareCursorChanged();
 }
