@@ -45,6 +45,16 @@ public:
     void updateSizeHints();
     void updateWindowTypes();
     void updateClipShape();
+
+    bool isSpecialWindow() const;
+    bool isNormalOrDialog() const;
+    bool isTransient() const;
+    bool isMovable() const;
+    bool isResizable() const;
+    bool isMinimizable() const;
+    bool isMaximizable() const;
+    bool isFullScreenable() const;
+    bool isCloseable() const;
     // Called by the owner (WXWayland) while the native parent surface is
     // being destroyed, before the parent wrapper is deleted: the child's
     // QPointer to the parent wrapper would otherwise be cleared by the
