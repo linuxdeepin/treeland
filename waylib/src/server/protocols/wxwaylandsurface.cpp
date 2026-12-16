@@ -65,6 +65,8 @@ void WXWaylandSurfacePrivate::init()
         Q_EMIT q->surfaceChanged();
     });
     q->listeners()->add(&m_handle->events.set_parent, this, &WXWaylandSurfacePrivate::updateParent);
+    q->listeners()->add(&m_handle->events.set_parent, this,
+                        &WXWaylandSurfacePrivate::updateAllowedActions);
     q->listeners()->add(&m_handle->events.request_activate, q, &WXWaylandSurface::requestActivate);
     q->listeners()->add(&m_handle->events.request_demands_attention, this, [this, q](void *) {
         Q_EMIT q->demandsAttentionChanged(m_handle->demands_attention);
@@ -116,11 +118,17 @@ void WXWaylandSurfacePrivate::init()
         Q_EMIT q->belowChanged(m_handle->below);
     });
     q->listeners()->add(&m_handle->events.set_override_redirect, q, &WXWaylandSurface::bypassManagerChanged);
+    q->listeners()->add(&m_handle->events.set_override_redirect, this,
+                        &WXWaylandSurfacePrivate::updateAllowedActions);
     q->listeners()->add(&m_handle->events.set_geometry, q, &WXWaylandSurface::geometryChanged);
     q->listeners()->add(&m_handle->events.set_input_shape, q, &WXWaylandSurface::inputShapeChanged);
     q->listeners()->add(&m_handle->events.set_clip_shape, this, &WXWaylandSurfacePrivate::updateClipShape);
     q->listeners()->add(&m_handle->events.set_size_hints, this, &WXWaylandSurfacePrivate::updateSizeHints);
+    q->listeners()->add(&m_handle->events.set_size_hints, this,
+                        &WXWaylandSurfacePrivate::updateAllowedActions);
     q->listeners()->add(&m_handle->events.set_window_type, this, &WXWaylandSurfacePrivate::updateWindowTypes);
+    q->listeners()->add(&m_handle->events.set_window_type, this,
+                        &WXWaylandSurfacePrivate::updateAllowedActions);
     q->listeners()->add(&m_handle->events.set_decorations, q, &WXWaylandSurface::decorationsFlagsChanged);
     q->listeners()->add(&m_handle->events.set_title, q, &WXWaylandSurface::titleChanged);
     q->listeners()->add(&m_handle->events.set_class, q, &WXWaylandSurface::appIdChanged);
@@ -129,6 +137,7 @@ void WXWaylandSurfacePrivate::init()
     updateSizeHints();
     updateWindowTypes();
     updateClipShape();
+    updateAllowedActions();
 }
 
 void WXWaylandSurfacePrivate::updateSizeHints()
@@ -349,6 +358,60 @@ bool WXWaylandSurfacePrivate::isCloseable() const
     if (m_handle->override_redirect)
         return false;
     return !isSpecialWindow();
+}
+
+uint32_t WXWaylandSurfacePrivate::allowedActions() const
+{
+    if (m_handle->override_redirect)
+        return 0;
+
+    uint32_t actions = 0;
+    if (isMovable())
+        actions |= ActionMove;
+    if (isResizable())
+        actions |= ActionResize;
+    if (isMinimizable())
+        actions |= ActionMinimize;
+    if (isMaximizable())
+        actions |= ActionMaximize;
+    if (isFullScreenable())
+        actions |= ActionFullscreen;
+    if (isCloseable())
+        actions |= ActionClose;
+    return actions;
+}
+
+void WXWaylandSurfacePrivate::updateAllowedActions()
+{
+    W_Q(WXWaylandSurface);
+
+    if (!xwayland || !m_handle->xwm)
+        return;
+
+    const uint32_t actions = allowedActions();
+    uint32_t wlrootsActions = 0;
+    if (actions & ActionMove)
+        wlrootsActions |= WLR_XWAYLAND_ALLOWED_ACTION_MOVE;
+    if (actions & ActionResize)
+        wlrootsActions |= WLR_XWAYLAND_ALLOWED_ACTION_RESIZE;
+    if (actions & ActionMinimize)
+        wlrootsActions |= WLR_XWAYLAND_ALLOWED_ACTION_MINIMIZE;
+    if (actions & ActionMaximize) {
+        wlrootsActions |= WLR_XWAYLAND_ALLOWED_ACTION_MAXIMIZE_HORZ
+            | WLR_XWAYLAND_ALLOWED_ACTION_MAXIMIZE_VERT;
+    }
+    if (actions & ActionFullscreen)
+        wlrootsActions |= WLR_XWAYLAND_ALLOWED_ACTION_FULLSCREEN;
+    if (actions & ActionClose)
+        wlrootsActions |= WLR_XWAYLAND_ALLOWED_ACTION_CLOSE;
+
+    if (allowedActionsInitialized && lastAllowedActions == wlrootsActions)
+        return;
+
+    allowedActionsInitialized = true;
+    lastAllowedActions = wlrootsActions;
+    wlr_xwayland_surface_set_allowed_actions(m_handle, wlrootsActions);
+    Q_EMIT q->allowedActionsChanged();
 }
 
 WXWaylandSurface::WXWaylandSurface(wlr_xwayland_surface *handle, WXWayland *xwayland)
@@ -763,6 +826,7 @@ void WXWaylandSurface::setFullScreen(bool on)
 
     d->fullscreen = on;
     wlr_xwayland_surface_set_fullscreen(handle(), on);
+    d->updateAllowedActions();
     Q_EMIT fullscreenChanged();
 }
 
