@@ -66,6 +66,9 @@ void WXWaylandSurfacePrivate::init()
     });
     q->listeners()->add(&m_handle->events.set_parent, this, &WXWaylandSurfacePrivate::updateParent);
     q->listeners()->add(&m_handle->events.request_activate, q, &WXWaylandSurface::requestActivate);
+    q->listeners()->add(&m_handle->events.request_demands_attention, this, [this, q](void *) {
+        Q_EMIT q->demandsAttentionChanged(handle()->demands_attention);
+    });
     q->listeners()->add(&m_handle->events.request_configure, this,
                      [this, q] (wlr_xwayland_surface_configure_event *event) {
         lastRequestConfigureGeometry = QRect(event->x, event->y, event->width, event->height);
@@ -647,6 +650,12 @@ bool WXWaylandSurface::isBelow() const
 {
     W_DC(WXWaylandSurface);
     return d->handle()->below;
+}
+
+bool WXWaylandSurface::demandsAttention() const
+{
+    W_DC(WXWaylandSurface);
+    return d->handle()->demands_attention;
 }
 
 bool WXWaylandSurface::isModal() const

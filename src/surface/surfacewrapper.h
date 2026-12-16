@@ -687,6 +687,7 @@ private:
     void updateStackingLayer();
 #ifndef DISABLE_XWAYLAND
     void updateXWaylandStackingState();
+    void onXWaylandRequestActivate();
 #endif
     void updateSizeCapabilities();
     void setModal(bool modal);

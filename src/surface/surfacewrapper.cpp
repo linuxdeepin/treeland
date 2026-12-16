@@ -29,6 +29,7 @@
 #include <wxdgpopupsurfaceitem.h>
 #include <wxdgtoplevelsurfaceitem.h>
 #ifndef DISABLE_XWAYLAND
+#include <wxwayland.h>
 #include <wxwaylandsurface.h>
 #include <wxwaylandsurfaceitem.h>
 #endif
@@ -649,6 +650,15 @@ void SurfaceWrapper::setup()
                 &WXWaylandSurface::aboveChanged,
                 this,
                 &SurfaceWrapper::updateXWaylandStackingState);
+        connect(xwaylandSurface,
+                &WXWaylandSurface::requestActivate,
+                this,
+                &SurfaceWrapper::onXWaylandRequestActivate);
+        connect(xwaylandSurface,
+                &WXWaylandSurface::demandsAttentionChanged,
+                this,
+                &SurfaceWrapper::setAttention);
+        setAttention(xwaylandSurface->demandsAttention());
         connect(xwaylandSurface,
                 &WXWaylandSurface::belowChanged,
                 this,
@@ -3882,6 +3892,29 @@ void SurfaceWrapper::updateStackingLayer()
 }
 
 #ifndef DISABLE_XWAYLAND
+void SurfaceWrapper::onXWaylandRequestActivate()
+{
+    auto *server = WaylandServer::instance();
+    auto *xwaylandSurface = qobject_cast<WXWaylandSurface *>(m_shellSurface.data());
+    if (!server || !xwaylandSurface)
+        return;
+
+    if (server->blockActivateSurface()) {
+        setAttention(true);
+        return;
+    }
+
+    WSeat *seat = xwaylandSurface->xwayland() ? xwaylandSurface->xwayland()->seat() : nullptr;
+    if (!surface() || !surface()->mapped() || !hasInitializeContainer()) {
+        setPendingActivation(seat);
+        if (surface() && surface()->mapped())
+            tryFlushPendingActivation();
+        return;
+    }
+
+    server->forceActivateSurface(this, Qt::OtherFocusReason, seat);
+}
+
 void SurfaceWrapper::updateXWaylandStackingState()
 {
     auto *xwaylandSurface = qobject_cast<WXWaylandSurface *>(m_shellSurface.data());
