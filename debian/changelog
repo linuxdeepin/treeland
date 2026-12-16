@@ -1,3 +1,22 @@
+treeland (0.12.5) unstable; urgency=medium
+
+  * fix(workspace): keep multitask view open on window drop
+  * fix(multitaskview): fit the workspace delete hint inside its
+    delegate
+  * fix(multitaskview): show minimized maximized windows
+  * fix: exclude mirror outputs from layout-driven traversals
+  * feat(wallpaper): default turn off audio
+  * fix(output): keep copy mode intact when changing mirror mode
+  * fix(popup): unconstrain cross-output xdg popups on the anchor output
+  * fix(waylib): align layer-parented xdg popup position with CSD
+    geometry offset
+  * fix(surface): keep raise references inside one Qt parent
+  * fix: Show a move cursor during interactive window moves
+  * fix(lockscreen): size the greeter for large fonts
+  * fix(ui): use DTK font tiers for compositor text
+
+ -- rewine <luhongxu@deepin.org>  Wed, 16 Dec 2026 13:04:31 +0800
+
 treeland (0.12.4) unstable; urgency=medium
 
   * refactor: drop quick-launchpad decoration compat
