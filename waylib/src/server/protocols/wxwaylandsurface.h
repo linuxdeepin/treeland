@@ -160,6 +160,7 @@ Q_SIGNALS:
     void inputShapeChanged();
     void clipShapeChanged();
     void windowTypesChanged();
+    void allowedActionsChanged();
     void decorationsFlagsChanged();
 
     void requestConfigure(QRect geometry, ConfigureFlags flags);
