@@ -249,6 +249,15 @@ void WXWaylandSurfacePrivate::updateWindowTypes()
         case WXWayland::_NET_WM_WINDOW_TYPE_DIALOG:
             types |= WXWaylandSurface::NET_WM_WINDOW_TYPE_DIALOG;
             break;
+        case WXWayland::_NET_WM_WINDOW_TYPE_DESKTOP:
+            types |= WXWaylandSurface::NET_WM_WINDOW_TYPE_DESKTOP;
+            break;
+        case WXWayland::_NET_WM_WINDOW_TYPE_DOCK:
+            types |= WXWaylandSurface::NET_WM_WINDOW_TYPE_DOCK;
+            break;
+        case WXWayland::_NET_WM_WINDOW_TYPE_TOOLBAR:
+            types |= WXWaylandSurface::NET_WM_WINDOW_TYPE_TOOLBAR;
+            break;
         default:
             break;
         }
