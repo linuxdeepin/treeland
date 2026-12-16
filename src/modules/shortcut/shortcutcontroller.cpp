@@ -391,6 +391,16 @@ QKeyCombination ShortcutController::normalizeKeyCombination(QKeyCombination comb
             mods |= Qt::ShiftModifier;
             nornalizedKey = Qt::Key_Tab;
             break;
+        case Qt::Key_AsciiTilde:
+            // Shift+` produces the asciitilde keysym, which Qt turns into
+            // Key_AsciiTilde, while bindings spell it "Shift+`" (Key_QuoteLeft).
+            // Only fold events that already carry Shift; an unshifted asciitilde
+            // keeps its own key so it cannot match a Shift+` binding.
+            if (mods & Qt::ShiftModifier)
+                nornalizedKey = Qt::Key_QuoteLeft;
+            else
+                nornalizedKey = key;
+            break;
         default:
             nornalizedKey = key;
             break;
