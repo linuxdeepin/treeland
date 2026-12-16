@@ -40,6 +40,9 @@ LockScreen::LockScreen(ILockScreen *impl, SurfaceContainer *parent, GreeterProxy
     // output under the cursor so the login UI follows the mouse without
     // recomputing the output on every cursor motion.
     connect(this, &QQuickItem::visibleChanged, this, &LockScreen::onLoginViewVisibleChanged);
+
+    connect(m_greeterProxy, &GreeterProxy::lockChanged, this, &LockScreen::onLockChanged);
+
     connect(rootContainer(),
             &RootSurfaceContainer::cursorOutputChanged,
             this,
@@ -48,6 +51,8 @@ LockScreen::LockScreen(ILockScreen *impl, SurfaceContainer *parent, GreeterProxy
 
 void LockScreen::lock()
 {
+    m_delayTimer->stop();
+
     // Do not early-return on isVisible(): the greeter may start in the
     // undecided state (surface visible, not yet locked), so lock() must
     // still flip the lock state afterwards.
@@ -73,8 +78,24 @@ void LockScreen::shutdown(WaylandServer::ShutdownMenuFocus focus)
     if (!isVisible())
         setVisible(true);
 
-    if (!m_greeterProxy->showShutdownView())
+    if (!m_greeterProxy->showShutdownView()) {
+        m_delayTimer->stop();
         m_greeterProxy->setShowShutdownView(true);
+    }
+}
+
+void LockScreen::onLockChanged(bool locked)
+{
+    // A lock that lands while the hide delay runs must not be undone by it.
+    if (locked)
+        m_delayTimer->stop();
+}
+
+void LockScreen::onSwitchUserRequested()
+{
+    // The menu lives on the greeter, the user list on the login view.
+    if (m_loginView)
+        QMetaObject::invokeMethod(m_loginView, "switchUser");
 }
 
 void LockScreen::switchUser()
@@ -121,6 +142,7 @@ void LockScreen::addOutput(Output *output)
     item->setZ(GreeterZOrder);
 
     connect(item, SIGNAL(hideAnimationFinished()), this, SLOT(onHideAnimationFinished()));
+    connect(item, SIGNAL(switchUserRequested()), this, SLOT(onSwitchUserRequested()));
 
     m_components.insert(
         { output, std::unique_ptr<QQuickItem, void (*)(QQuickItem *)>(item, [](QQuickItem *item) {
@@ -155,8 +177,12 @@ void LockScreen::removeOutput(Output *output)
         return;
     }
 #endif
-    m_components.erase(output);
+    const bool removedLastGreeter = m_components.erase(output) != 0 && m_components.empty();
     repositionLoginView();
+    // The greeter that was fading out is gone: nothing will report the end of
+    // its exit animation, so finish the hide it was leading to.
+    if (removedLastGreeter)
+        onHideAnimationFinished();
 }
 
 void LockScreen::onAnimationPlayed()
@@ -236,11 +262,17 @@ Output *LockScreen::followerOutput() const
 
 void LockScreen::repositionLoginView()
 {
+    auto *out = followerOutput();
+
+    // The power menu belongs to the output the login view follows.
+    for (auto &[greeterOutput, greeterItem] : m_components) {
+        greeterItem->setProperty("isCursorOutput", greeterOutput == out);
+    }
+
     if (!m_loginView) {
         return;
     }
 
-    auto *out = followerOutput();
     if (!out) {
         return;
     }

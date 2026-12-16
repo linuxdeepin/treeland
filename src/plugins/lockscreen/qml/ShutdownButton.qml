@@ -9,7 +9,9 @@ import QtQuick.Layouts
 
 Button {
     id: root
-    visible: enabled
+    property bool available: true
+    visible: available
+    enabled: available
     focusPolicy: Qt.TabFocus
     D.ColorSelector.inactived: false
 
