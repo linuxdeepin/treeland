@@ -2790,6 +2790,16 @@ void SurfaceWrapper::minimize(bool onAnimation)
 
 void SurfaceWrapper::restoreFromMinimized(bool onAnimation)
 {
+    doRestoreMinimized(onAnimation, true);
+}
+
+void SurfaceWrapper::restoreFromMinimizedSilently(bool onAnimation)
+{
+    doRestoreMinimized(onAnimation, false);
+}
+
+void SurfaceWrapper::doRestoreMinimized(bool onAnimation, bool requestActivation)
+{
     if (m_wrapperAboutToRemove)
         return;
 
@@ -2806,17 +2816,20 @@ void SurfaceWrapper::restoreFromMinimized(bool onAnimation)
         updateVisible();
     } else {
         if (modal() && m_parentSurface && m_parentSurface->isMinimized())
-            m_parentSurface->restoreFromMinimized(false);
+            m_parentSurface->doRestoreMinimized(false, requestActivation);
 
         updateFocusControlState(FocusControlState::UnMinimized, true);
-        updateHasActiveCapability(ActiveControlState::UnMinimized, true);
+        if (requestActivation)
+            updateHasActiveCapability(ActiveControlState::UnMinimized, true);
+        else
+            setActiveCapabilitySilently(ActiveControlState::UnMinimized, true);
 
         m_shellSurface->setMinimize(false);
         updateVisible();
 
         for (SurfaceWrapper *child : std::as_const(m_subSurfaces)) {
             if (child->isMinimized())
-                child->restoreFromMinimized(false);
+                child->doRestoreMinimized(false, requestActivation);
         }
     }
 
@@ -3916,6 +3929,11 @@ void SurfaceWrapper::updateHasActiveCapability(ActiveControlState state, bool va
         else
             Q_EMIT inactivationRequested();
     }
+}
+
+void SurfaceWrapper::setActiveCapabilitySilently(ActiveControlState state, bool value)
+{
+    m_hasActiveCapability.setFlag(state, value);
 }
 
 void SurfaceWrapper::updateActivateCapability()
