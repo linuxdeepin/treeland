@@ -515,6 +515,19 @@ public:
 void WSeatPrivate::on_request_set_cursor(wlr_seat_pointer_request_set_cursor_event *event)
 {
     auto focused_client = handle()->pointer_state.focused_client;
+    if (lcWlSeat().isDebugEnabled()) {
+        // Every request is logged, so a repeated or churning set_cursor stream is
+        // visible without adding temporary logging at the call site.
+        pid_t requesterPid = 0;
+        wl_client_get_credentials(event->seat_client->client, &requesterPid, nullptr, nullptr);
+        const QSize cursorSize = event->surface
+            ? QSize(event->surface->current.width, event->surface->current.height)
+            : QSize();
+        qCDebug(lcWlSeat) << "set_cursor from pid" << requesterPid << "surface" << event->surface
+                          << "size" << cursorSize
+                          << "hotspot" << QPoint(event->hotspot_x, event->hotspot_y)
+                          << "focused" << (focused_client == event->seat_client);
+    }
     /* This can be sent by any client, so we check to make sure this one is
      * actually has pointer focus first. */
     if (focused_client == event->seat_client) {

@@ -38,6 +38,7 @@
 
 #include <winputmethodhelper.h>
 #include <winputpopupsurface.h>
+#include <wcursorimage.h>
 #include <wlayershell.h>
 #include <wlayersurface.h>
 #include <woutputrenderwindow.h>
@@ -55,6 +56,7 @@
 #endif
 
 #include <QColor>
+#include <QCursor>
 #include <QPointer>
 #include <QTimer>
 #include <private/qquickoverlay_p.h>
@@ -110,6 +112,10 @@ ShellHandler::ShellHandler(RootSurfaceContainer *rootContainer, [[maybe_unused]]
     m_snapMaskContainer->setZ(RootSurfaceContainer::SnapMaskLayerZOrder);
     m_snapMaskContainer->setObjectName(QStringLiteral("SnapMaskContainer"));
 #ifndef DISABLE_XWAYLAND
+    connect(WaylandServer::instance(), &WaylandServer::configChanged,
+            this, &ShellHandler::updateXWaylandRootCursor);
+    connect(m_rootSurfaceContainer->outputModel(), &QAbstractItemModel::rowsRemoved,
+            this, &ShellHandler::updateXWaylandRootCursor);
     connect(m_rootSurfaceContainer->outputModel(),
             &QAbstractItemModel::rowsInserted,
             this,
@@ -118,6 +124,7 @@ ShellHandler::ShellHandler(RootSurfaceContainer *rootContainer, [[maybe_unused]]
                     watchXWaylandDesktopOutput(output);
                 }
                 updateXWaylandDesktopProperties();
+                updateXWaylandRootCursor();
             });
     connect(m_rootSurfaceContainer->outputModel(),
             &QAbstractItemModel::rowsRemoved,
@@ -136,6 +143,10 @@ ShellHandler::ShellHandler(RootSurfaceContainer *rootContainer, [[maybe_unused]]
 #ifndef DISABLE_XWAYLAND
 void ShellHandler::watchXWaylandDesktopOutput(Output *output)
 {
+    connect(output->output(), &WOutput::scaleChanged,
+            this, &ShellHandler::updateXWaylandRootCursor, Qt::UniqueConnection);
+    connect(output->output(), &WOutput::enabledChanged,
+            this, &ShellHandler::updateXWaylandRootCursor, Qt::UniqueConnection);
     connect(output,
             &Output::exclusiveZoneChanged,
             this,
@@ -161,6 +172,55 @@ void ShellHandler::watchXWaylandWorkspaceNames()
                 this,
                 &ShellHandler::updateXWaylandDesktopProperties,
                 Qt::UniqueConnection);
+    }
+}
+
+void ShellHandler::watchXWaylandCursorConfig(TreelandUserConfig *config)
+{
+    if (!config)
+        return;
+    connect(config, &TreelandUserConfig::cursorThemeNameChanged,
+            this, &ShellHandler::updateXWaylandRootCursor, Qt::UniqueConnection);
+    connect(config, &TreelandUserConfig::cursorSizeChanged,
+            this, &ShellHandler::updateXWaylandRootCursor, Qt::UniqueConnection);
+}
+
+void ShellHandler::updateXWaylandRootCursor()
+{
+    auto *sessionManager = WaylandServer::instance()->sessionManager();
+    auto *activeConfig = WaylandServer::instance()->config();
+    if (!sessionManager)
+        return;
+
+    for (const auto &session : sessionManager->sessions()) {
+        if (!session || session->isShuttingDown() || !session->xwayland())
+            continue;
+        auto *xwayland = session->xwayland();
+        auto *config = session->config();
+        if (!config) {
+            config = activeConfig;
+            watchXWaylandCursorConfig(config);
+        }
+        if (!config)
+            continue;
+        // Xwayland asks for the root window cursor whenever the pointer is
+        // outside every X11 window, so keep it identical to the one we display.
+        const QByteArray theme = config->cursorThemeName().toLatin1();
+        const uint32_t size = static_cast<uint32_t>(qMax<qlonglong>(1, config->cursorSize()));
+
+        WCursorImage cursorImage;
+        cursorImage.setScale(static_cast<float>(session->outputManager()->effectiveScale()));
+        cursorImage.setCursorTheme(theme, size);
+        cursorImage.setCursor(QCursor(Qt::ArrowCursor));
+
+        const QImage image = cursorImage.image();
+        if (image.isNull()) {
+            qCWarning(lcTlShell) << "Can't render the XWayland root window cursor, theme:"
+                                 << theme << "size:" << size;
+            continue;
+        }
+
+        xwayland->setRootCursor(image, cursorImage.hotSpot());
     }
 }
 
@@ -418,6 +478,8 @@ WXWayland *ShellHandler::createXWayland(WServer *server,
         auto session = WaylandServer::instance()->sessionManager()->sessionForXWayland(xwayland);
         if (auto *panels = candidatePanels(session.get()))
             panels->setupXWayland(xwayland);
+
+        updateXWaylandRootCursor();
     });
     return xwayland;
 }
@@ -930,6 +992,7 @@ void ShellHandler::registerSession(Session *session)
     connect(session->prelaunch(), &SessionPrelaunch::splashCreated,
             this, &ShellHandler::initializePrelaunchSurface);
 #ifndef DISABLE_XWAYLAND
+    watchXWaylandCursorConfig(session->config());
     connect(session->outputManager(), &SessionOutputManager::desktopGeometryChanged,
             this, &ShellHandler::updateXWaylandDesktopProperties);
 #endif

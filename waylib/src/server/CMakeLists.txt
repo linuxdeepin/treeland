@@ -383,6 +383,7 @@ set(PRIVATE_HEADERS
 )
 
 if(NOT DISABLE_XWAYLAND)
+    pkg_search_module(XCB_RENDER REQUIRED IMPORTED_TARGET xcb-render)
     ws_generate(
         server
         wayland-protocols
@@ -470,6 +471,7 @@ target_link_libraries(${TARGET}
         PkgConfig::PIXMAN
         PkgConfig::XKBCOMMON
         PkgConfig::XCB
+        $<$<NOT:$<BOOL:${DISABLE_XWAYLAND}>>:PkgConfig::XCB_RENDER>
         PkgConfig::EGL
 )
 

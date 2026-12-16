@@ -10,6 +10,7 @@
 #include <wwaylandresource.h>
 
 #include <QByteArray>
+#include <QImage>
 #include <QMap>
 #include <QPoint>
 #include <QRect>
@@ -80,6 +81,13 @@ public:
 
     void setSeat(WSeat *seat);
     WSeat *seat() const;
+
+    // Define the cursor of the X root window. Xwayland reports the cursor of the
+    // X window under the pointer, so the root window is what requests a cursor
+    // when pointer positions are routed outside every X11 window (an xwayland
+    // keyboard grab may do exactly that). Pass the image the compositor shows
+    // for its default cursor to keep both sides in sync.
+    void setRootCursor(const QImage &image, const QPoint &hotspot = QPoint());
 
     xcb_connection_t *xcbConnection() const;
     xcb_screen_t *xcbScreen() const;
