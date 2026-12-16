@@ -22,10 +22,6 @@ public:
     WCursorPrivate(WCursor *qq);
     ~WCursorPrivate();
 
-    inline wlr_cursor *handle() const {
-        return m_handle.get();
-    }
-
     void sendEnterEvent(WInputDevice *device);
     void sendLeaveEvent(WInputDevice *device);
 
@@ -92,7 +88,7 @@ private:
     // Owning handle: the cursor is created here and released via
     // wlr_cursor_destroy() in ~WCursorPrivate; WUniquePointer additionally
     // auto-nulls on native destroy, preventing a double-free.
-    WUniquePointer<wlr_cursor> m_handle;
+    WUniquePointer<wlr_cursor> handle;
 };
 
 WAYLIB_SERVER_END_NAMESPACE

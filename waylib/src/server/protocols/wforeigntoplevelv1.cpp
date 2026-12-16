@@ -233,7 +233,7 @@ QByteArrayView WForeignToplevel::interfaceName() const
 
 wlr_foreign_toplevel_manager_v1 *WForeignToplevel::handle() const
 {
-    return reinterpret_cast<wlr_foreign_toplevel_manager_v1*>(m_handle);
+    return nativeInterface<wlr_foreign_toplevel_manager_v1>();
 }
 
 void WForeignToplevel::create(WServer *server)
@@ -253,7 +253,8 @@ wl_global *WForeignToplevel::global() const
 {
     if (!m_handle)
         return nullptr;
-    return reinterpret_cast<wlr_foreign_toplevel_manager_v1*>(m_handle)->global;
+
+    return handle()->global;
 }
 
 WAYLIB_SERVER_END_NAMESPACE

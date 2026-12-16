@@ -149,7 +149,7 @@ WBackend::WBackend()
 
 wlr_backend *WBackend::handle() const
 {
-    return reinterpret_cast<wlr_backend*>(m_handle);
+    return nativeInterface<wlr_backend>();
 }
 
 wlr_session *WBackend::session() const

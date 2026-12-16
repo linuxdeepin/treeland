@@ -21,30 +21,22 @@ public:
         , cursorRect()
     {
         Q_ASSERT(surface);
-        m_handle = surface;
-    }
-
-    inline wlr_input_popup_surface_v2 *handle() const {
-        return m_handle;
-    }
-
-    QSize size() const
-    {
-        return {m_handle->surface->current.width, m_handle->surface->current.height};
+        handle = surface;
     }
 
     wl_client *waylandClient() const override {
-        return handle()->resource->client;
+        return handle->resource->client;
     }
 
     WSurface *const parent;
     QRect cursorRect;
 
-private:
     // The input-method owner destroys this handle after notifying the
     // wrapper. Keep the address stable through that callback.
-    wlr_input_popup_surface_v2 *m_handle = nullptr;
-    // Wrapper created on demand by surface(); released by the popup (owner
+    wlr_input_popup_surface_v2 *handle = nullptr;
+
+private:
+   // Wrapper created on demand by surface(); released by the popup (owner
     // rule) when the native surface dies. QPointer so the destructor never
     // double-frees.
     QPointer<WSurface> surface;
@@ -102,7 +94,9 @@ WSurface *WInputPopupSurface::surface() const
 
 wlr_input_popup_surface_v2 *WInputPopupSurface::handle() const
 {
-    return d_func()->handle();
+    W_DC(WInputPopupSurface);
+
+    return d->handle;
 }
 
 bool WInputPopupSurface::isActivated() const
@@ -112,12 +106,14 @@ bool WInputPopupSurface::isActivated() const
 
 QRect WInputPopupSurface::getContentGeometry() const
 {
-    return {0, 0, d_func()->size().width(), d_func()->size().height()};
+    return {0, 0, handle()->surface->current.width, handle()->surface->current.height};
 }
 
 WSurface *WInputPopupSurface::parentSurface() const
 {
-    return d_func()->parent;
+    W_DC(WInputPopupSurface);
+
+    return d->parent;
 }
 
 bool WInputPopupSurface::checkNewSize(const QSize &, QSize *)
@@ -127,7 +123,9 @@ bool WInputPopupSurface::checkNewSize(const QSize &, QSize *)
 
 QRect WInputPopupSurface::cursorRect() const
 {
-    return d_func()->cursorRect;
+    W_DC(WInputPopupSurface);
+
+    return d->cursorRect;
 }
 
 void WInputPopupSurface::sendCursorRect(QRect rect)
@@ -137,7 +135,7 @@ void WInputPopupSurface::sendCursorRect(QRect rect)
         return;
     d->cursorRect = rect;
     wlr_box box{rect.x(), rect.y(), rect.width(), rect.height()};
-    wlr_input_popup_surface_v2_send_text_input_rectangle(d->handle(), &box);
+    wlr_input_popup_surface_v2_send_text_input_rectangle(handle(), &box);
 
     Q_EMIT cursorRectChanged();
 }

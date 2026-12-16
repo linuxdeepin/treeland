@@ -70,7 +70,7 @@ QByteArrayView WSessionLockManager::interfaceName() const
 
 wlr_session_lock_manager_v1 *WSessionLockManager::handle() const
 {
-    return reinterpret_cast<wlr_session_lock_manager_v1*>(m_handle);
+    return nativeInterface<wlr_session_lock_manager_v1>();
 }
 
 void WSessionLockManager::create(WServer *server)
@@ -110,8 +110,8 @@ wl_global *WSessionLockManager::global() const
 {
     if (!m_handle)
         return nullptr;
-    auto handle = reinterpret_cast<wlr_session_lock_manager_v1*>(m_handle);
-    return handle->global;
+
+    return handle()->global;
 }
 
 WAYLIB_SERVER_END_NAMESPACE

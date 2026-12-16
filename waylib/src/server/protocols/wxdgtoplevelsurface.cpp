@@ -20,12 +20,8 @@ public:
     WXdgToplevelSurfacePrivate(WXdgToplevelSurface *qq, wlr_xdg_toplevel *handle);
     ~WXdgToplevelSurfacePrivate();
 
-    inline wlr_xdg_toplevel *handle() const {
-        return m_handle;
-    }
-
     wl_client *waylandClient() const override {
-        return handle()->base->client->client;
+        return handle->base->client->client;
     }
 
     // begin slot function
@@ -53,10 +49,9 @@ public:
     QString tag;
     QString description;
 
-private:
     // The xdg owner destroys this handle after notifying the wrapper.
     // Keep the address stable through that callback.
-    wlr_xdg_toplevel *m_handle = nullptr;
+    wlr_xdg_toplevel *handle = nullptr;
 };
 
 WXdgToplevelSurfacePrivate::WXdgToplevelSurfacePrivate(WXdgToplevelSurface *qq, wlr_xdg_toplevel *hh)
@@ -71,7 +66,7 @@ WXdgToplevelSurfacePrivate::WXdgToplevelSurfacePrivate(WXdgToplevelSurface *qq, 
     // wlr_xdg_toplevel has no data field; store on the xdg_surface instead
     // (a surface has exactly one role, so no clash with popups).
     hh->base->data = qq;
-    m_handle = hh;
+    handle = hh;
 }
 
 WXdgToplevelSurfacePrivate::~WXdgToplevelSurfacePrivate()
@@ -108,11 +103,11 @@ void WXdgToplevelSurfacePrivate::updateSizeFromCommit()
 {
     W_Q(WXdgToplevelSurface);
 
-    const QSize minimumSize(qMax(0, handle()->current.min_width),
-                            qMax(0, handle()->current.min_height));
+    const QSize minimumSize(qMax(0, handle->current.min_width),
+                            qMax(0, handle->current.min_height));
     const QSize maximumSize(
-        handle()->current.max_width > 0 ? handle()->current.max_width : INT_MAX,
-        handle()->current.max_height > 0 ? handle()->current.max_height : INT_MAX);
+        handle->current.max_width > 0 ? handle->current.max_width : INT_MAX,
+        handle->current.max_height > 0 ? handle->current.max_height : INT_MAX);
 
     if (this->minimumSize != minimumSize) {
         this->minimumSize = minimumSize;
@@ -129,7 +124,7 @@ void WXdgToplevelSurfacePrivate::init()
 {
     W_Q(WXdgToplevelSurface);
     Q_ASSERT(!q->surface());
-    surface = new WSurface(m_handle->base->surface);
+    surface = new WSurface(handle->base->surface);
     surface->setAttachedData<WXdgToplevelSurface>(q);
 
     connect();
@@ -143,56 +138,56 @@ void WXdgToplevelSurfacePrivate::connect()
         updateSizeFromCommit();
     });
 
-    auto *xdgSurface = m_handle->base;
+    auto *xdgSurface = handle->base;
     q->listeners()->add(&xdgSurface->events.configure, this,
         &WXdgToplevelSurfacePrivate::on_configure);
 
     // TODO: use safeConnect for toplevel
-    q->listeners()->add(&m_handle->events.request_move, q,
+    q->listeners()->add(&handle->events.request_move, q,
         [q] (wlr_xdg_toplevel_move_event *event) {
         auto seat = WSeat::fromHandle(event->seat->seat);
         Q_EMIT q->requestMove(seat, event->serial);
     });
-    q->listeners()->add(&m_handle->events.request_resize, q,
+    q->listeners()->add(&handle->events.request_resize, q,
         [q] (wlr_xdg_toplevel_resize_event *event) {
         auto seat = WSeat::fromHandle(event->seat->seat);
         Q_EMIT q->requestResize(seat, WTools::toQtEdge(event->edges), event->serial);
     });
-    q->listeners()->add(&m_handle->events.request_maximize, q,
+    q->listeners()->add(&handle->events.request_maximize, q,
         [q, this] (void *) {
-        if (m_handle->requested.maximized) {
+        if (handle->requested.maximized) {
             Q_EMIT q->requestMaximize();
         } else {
             Q_EMIT q->requestCancelMaximize();
         }
     });
-    q->listeners()->add(&m_handle->events.request_minimize, q,
+    q->listeners()->add(&handle->events.request_minimize, q,
         [q, this] (void *) {
         // Wayland clients can't request unset minimization on this surface
-        if (m_handle->requested.minimized) {
+        if (handle->requested.minimized) {
             Q_EMIT q->requestMinimize();
         }
     });
-    q->listeners()->add(&m_handle->events.request_fullscreen, q,
+    q->listeners()->add(&handle->events.request_fullscreen, q,
         [q, this] (void *) {
-        if (m_handle->requested.fullscreen) {
-            WOutput *output = m_handle->requested.fullscreen_output
-                ? WOutput::fromHandle(m_handle->requested.fullscreen_output)
+        if (handle->requested.fullscreen) {
+            WOutput *output = handle->requested.fullscreen_output
+                ? WOutput::fromHandle(handle->requested.fullscreen_output)
                 : nullptr;
             Q_EMIT q->requestFullscreen(output);
         } else {
             Q_EMIT q->requestCancelFullscreen();
         }
     });
-    q->listeners()->add(&m_handle->events.request_show_window_menu, q,
+    q->listeners()->add(&handle->events.request_show_window_menu, q,
         [q] (wlr_xdg_toplevel_show_window_menu_event *event) {
         auto seat = WSeat::fromHandle(event->seat->seat);
         Q_EMIT q->requestShowWindowMenu(seat, QPoint(event->x, event->y), event->serial);
     });
 
-    q->listeners()->add(&m_handle->events.set_parent, q, &WXdgToplevelSurface::parentXdgSurfaceChanged);
-    q->listeners()->add(&m_handle->events.set_title, q, &WXdgToplevelSurface::titleChanged);
-    q->listeners()->add(&m_handle->events.set_app_id, q, &WXdgToplevelSurface::appIdChanged);
+    q->listeners()->add(&handle->events.set_parent, q, &WXdgToplevelSurface::parentXdgSurfaceChanged);
+    q->listeners()->add(&handle->events.set_title, q, &WXdgToplevelSurface::titleChanged);
+    q->listeners()->add(&handle->events.set_app_id, q, &WXdgToplevelSurface::appIdChanged);
 }
 
 WXdgToplevelSurface::WXdgToplevelSurface(wlr_xdg_toplevel *handle)
@@ -212,8 +207,8 @@ WXdgToplevelSurface::~WXdgToplevelSurface()
     // Clear the reverse fromHandle() mapping. The shell destroys this
     // wrapper from the toplevel's destroy callback (or while the native
     // handle is still alive), so the handle is valid here.
-    if (d->m_handle && d->m_handle->base->data == this)
-        d->m_handle->base->data = nullptr;
+    if (d->handle && d->handle->base->data == this)
+        d->handle->base->data = nullptr;
     delete d->surface;
 }
 
@@ -250,7 +245,7 @@ WSurface *WXdgToplevelSurface::surface() const
 wlr_xdg_toplevel *WXdgToplevelSurface::handle() const
 {
     W_DC(WXdgToplevelSurface);
-    return d->handle();
+    return d->handle;
 }
 
 wlr_surface *WXdgToplevelSurface::inputTargetAt(QPointF &localPos) const
@@ -335,14 +330,12 @@ QSize WXdgToplevelSurface::maxSize() const
 
 QString WXdgToplevelSurface::title() const
 {
-    W_DC(WXdgToplevelSurface);
-    return QString::fromUtf8(d->handle()->title);
+    return QString::fromUtf8(handle()->title);
 }
 
 QString WXdgToplevelSurface::appId() const
 {
-    W_DC(WXdgToplevelSurface);
-    return QString::fromLocal8Bit(d->handle()->app_id);
+    return QString::fromLocal8Bit(handle()->app_id);
 }
 
 QString WXdgToplevelSurface::tag() const
@@ -359,8 +352,7 @@ QString WXdgToplevelSurface::description() const
 
 bool WXdgToplevelSurface::isInitialized() const
 {
-    W_DC(WXdgToplevelSurface);
-    return d->handle()->base->initialized;
+    return handle()->base->initialized;
 }
 
 WXdgToplevelSurface *WXdgToplevelSurface::parentXdgSurface() const
@@ -429,32 +421,30 @@ void WXdgToplevelSurface::setFullScreen(bool on)
 
 bool WXdgToplevelSurface::checkNewSize(const QSize &size, QSize *clipedSize)
 {
-    W_D(WXdgToplevelSurface);
     if (clipedSize)
         *clipedSize = size;
 
     bool ok = true;
-    auto wtoplevel = d->handle();
-    if (size.width() > wtoplevel->current.max_width
-        && wtoplevel->current.max_width > 0) {
+    if (size.width() > handle()->current.max_width
+        && handle()->current.max_width > 0) {
         if (clipedSize)
-            clipedSize->setWidth(wtoplevel->current.max_width);
+            clipedSize->setWidth(handle()->current.max_width);
         ok = false;
     }
-    if (size.height() > wtoplevel->current.max_height
-        && wtoplevel->current.max_height > 0) {
+    if (size.height() > handle()->current.max_height
+        && handle()->current.max_height > 0) {
         if (clipedSize)
-            clipedSize->setHeight(wtoplevel->current.max_height);
+            clipedSize->setHeight(handle()->current.max_height);
         ok = false;
     }
-    if (size.width() < wtoplevel->current.min_width) {
+    if (size.width() < handle()->current.min_width) {
         if (clipedSize)
-            clipedSize->setWidth(wtoplevel->current.min_width);
+            clipedSize->setWidth(handle()->current.min_width);
         ok = false;
     }
-    if (size.height() < wtoplevel->current.min_height) {
+    if (size.height() < handle()->current.min_height) {
         if (clipedSize)
-            clipedSize->setHeight(wtoplevel->current.min_height);
+            clipedSize->setHeight(handle()->current.min_height);
         ok = false;
     }
     return ok;

@@ -116,7 +116,7 @@ QByteArrayView WXdgShell::interfaceName() const
 
 wlr_xdg_shell *WXdgShell::handle() const
 {
-    return reinterpret_cast<wlr_xdg_shell*>(m_handle);
+    return nativeInterface<wlr_xdg_shell>();
 }
 
 void WXdgShell::initializeNewXdgPopupSurface(wlr_xdg_popup *popup)
@@ -172,6 +172,7 @@ wl_global *WXdgShell::global() const
 {
     if (!m_handle)
         return nullptr;
+
     auto handle = reinterpret_cast<wlr_xdg_shell*>(m_handle);
     return handle->global;
 }

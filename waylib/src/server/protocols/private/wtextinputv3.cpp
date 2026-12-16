@@ -37,7 +37,7 @@ QByteArrayView WTextInputManagerV3::interfaceName() const
 
 wlr_text_input_manager_v3 *WTextInputManagerV3::handle() const
 {
-    return reinterpret_cast<wlr_text_input_manager_v3*>(m_handle);
+    return nativeInterface<wlr_text_input_manager_v3>();
 }
 
 void WTextInputManagerV3::create(WServer *server)
@@ -87,7 +87,8 @@ wl_global *WTextInputManagerV3::global() const
 {
     if (!m_handle)
         return nullptr;
-    return reinterpret_cast<wlr_text_input_manager_v3*>(m_handle)->global;
+
+    return handle()->global;
 }
 
 class Q_DECL_HIDDEN WTextInputV3Private : public WTextInputPrivate
@@ -175,7 +176,9 @@ IME::Features WTextInputV3::features() const
 
 wlr_text_input_v3 *WTextInputV3::handle() const
 {
-    return d_func()->handle;
+    W_DC(WTextInputV3);
+
+    return d->handle;
 }
 
 void WTextInputV3::sendEnter(WSurface *surface)

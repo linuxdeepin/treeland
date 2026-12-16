@@ -21,10 +21,6 @@ public:
     WSurfacePrivate(WSurface *qq, wlr_surface *handle);
     ~WSurfacePrivate();
 
-    inline wlr_surface *handle() const {
-        return m_handle;
-    }
-
     wl_client *waylandClient() const override;
 
     // begin slot function
@@ -71,10 +67,9 @@ public:
     QMetaObject::Connection frameDoneConnection;
     QPoint bufferOffset;
 
-private:
     // The surface owner destroys this handle after notifying the wrapper.
     // Keep the address stable through owner callbacks.
-    wlr_surface *m_handle = nullptr;
+    wlr_surface *handle = nullptr;
 };
 
 WAYLIB_SERVER_END_NAMESPACE

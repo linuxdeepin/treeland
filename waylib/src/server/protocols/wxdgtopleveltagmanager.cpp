@@ -94,9 +94,10 @@ void WXdgToplevelTagManagerV1::destroy([[maybe_unused]] WServer *server)
 wl_global *WXdgToplevelTagManagerV1::global() const
 {
     W_DC(WXdgToplevelTagManagerV1);
-    if (d->manager)
-        return d->manager->global;
-    return nullptr;
+    if (!d->manager)
+        return nullptr;
+
+    return d->manager->global;
 }
 
 QByteArrayView WXdgToplevelTagManagerV1::interfaceName() const

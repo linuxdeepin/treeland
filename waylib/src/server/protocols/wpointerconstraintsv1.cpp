@@ -31,7 +31,7 @@ WPointerConstraintsV1::WPointerConstraintsV1()
 
 wlr_pointer_constraints_v1 *WPointerConstraintsV1::handle() const
 {
-    return reinterpret_cast<wlr_pointer_constraints_v1*>(m_handle);
+    return nativeInterface<wlr_pointer_constraints_v1>();
 }
 
 QByteArrayView WPointerConstraintsV1::interfaceName() const
@@ -70,10 +70,10 @@ void WPointerConstraintsV1::destroy(WServer *)
 wl_global *WPointerConstraintsV1::global() const
 {
     W_D(const WPointerConstraintsV1);
-    if (m_handle)
-        return d->handle()->global;
+    if (!m_handle)
+        return nullptr;
 
-    return nullptr;
+    return d->handle()->global;
 }
 
 WAYLIB_SERVER_END_NAMESPACE

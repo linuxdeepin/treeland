@@ -38,7 +38,7 @@ QByteArrayView WInputMethodManagerV2::interfaceName() const
 
 wlr_input_method_manager_v2 *WInputMethodManagerV2::handle() const
 {
-    return reinterpret_cast<wlr_input_method_manager_v2*>(m_handle);
+    return nativeInterface<wlr_input_method_manager_v2>();
 }
 
 void WInputMethodManagerV2::create(WServer *server)
@@ -63,7 +63,8 @@ wl_global *WInputMethodManagerV2::global() const
 {
     if (!m_handle)
         return nullptr;
-    return reinterpret_cast<wlr_input_method_manager_v2*>(m_handle)->global;
+
+    return handle()->global;
 }
 
 class Q_DECL_HIDDEN WInputMethodV2Private : public WObjectPrivate
@@ -71,21 +72,16 @@ class Q_DECL_HIDDEN WInputMethodV2Private : public WObjectPrivate
 public:
     WInputMethodV2Private(wlr_input_method_v2 *h, WInputMethodV2 *qq)
         : WObjectPrivate(qq)
-        , m_handle(h)
+        , handle(h)
     {
         Q_ASSERT(h);
     }
 
-    inline wlr_input_method_v2 *handle() const {
-        return m_handle;
-    }
-
     W_DECLARE_PUBLIC(WInputMethodV2)
 
-private:
     // The helper owns this wrapper and destroys it from the native destroy
     // callback. Keep the address stable until that callback finishes.
-    wlr_input_method_v2 *m_handle = nullptr;
+    wlr_input_method_v2 *handle = nullptr;
 };
 
 WInputMethodV2::WInputMethodV2(wlr_input_method_v2 *h) :
@@ -105,84 +101,78 @@ WInputMethodV2::~WInputMethodV2()
 
 wlr_input_method_v2 *WInputMethodV2::handle() const
 {
-    return d_func()->handle();
+    W_DC(WInputMethodV2);
+
+    return d->handle;
 }
 
 WSeat *WInputMethodV2::seat() const
 {
-    W_DC(WInputMethodV2);
-    return WSeat::fromHandle(d->handle()->seat);
+    return WSeat::fromHandle(handle()->seat);
 }
 
 void WInputMethodV2::sendContentType(quint32 hint, quint32 purpose)
 {
-    W_D(WInputMethodV2);
-    wlr_input_method_v2_send_content_type(d->handle(), hint, purpose);
+    wlr_input_method_v2_send_content_type(handle(), hint, purpose);
 }
 
 void WInputMethodV2::sendActivate()
 {
-    W_D(WInputMethodV2);
-    wlr_input_method_v2_send_activate(d->handle());
+    wlr_input_method_v2_send_activate(handle());
 }
 
 void WInputMethodV2::sendDeactivate()
 {
-    W_D(WInputMethodV2);
-    wlr_input_method_v2_send_deactivate(d->handle());
+    wlr_input_method_v2_send_deactivate(handle());
 }
 
 void WInputMethodV2::sendDone()
 {
-    W_D(WInputMethodV2);
-    wlr_input_method_v2_send_done(d->handle());
+    wlr_input_method_v2_send_done(handle());
 }
 
 void WInputMethodV2::sendSurroundingText(const QString &text, quint32 cursor, quint32 anchor)
 {
-    W_D(WInputMethodV2);
-    wlr_input_method_v2_send_surrounding_text(d->handle(), qPrintable(text), cursor, anchor);
+    wlr_input_method_v2_send_surrounding_text(handle(), qPrintable(text), cursor, anchor);
 }
 
 void WInputMethodV2::sendTextChangeCause(quint32 cause)
 {
-    W_D(WInputMethodV2);
-    wlr_input_method_v2_send_text_change_cause(d->handle(), cause);
+    wlr_input_method_v2_send_text_change_cause(handle(), cause);
 }
 
 void WInputMethodV2::sendUnavailable()
 {
-    W_D(WInputMethodV2);
-    wlr_input_method_v2_send_unavailable(d->handle());
+    wlr_input_method_v2_send_unavailable(handle());
 }
 
 QString WInputMethodV2::commitString() const
 {
-    return d_func()->handle()->current.commit_text;
+    return handle()->current.commit_text;
 }
 
 uint WInputMethodV2::deleteSurroundingBeforeLength() const
 {
-    return d_func()->handle()->current._delete.before_length;
+    return handle()->current._delete.before_length;
 }
 
 uint WInputMethodV2::deleteSurroundingAfterLength() const
 {
-    return d_func()->handle()->current._delete.after_length;
+    return handle()->current._delete.after_length;
 }
 
 QString WInputMethodV2::preeditString() const
 {
-    return d_func()->handle()->current.preedit.text;
+    return handle()->current.preedit.text;
 }
 
 int WInputMethodV2::preeditCursorBegin() const
 {
-    return d_func()->handle()->current.preedit.cursor_begin;
+    return handle()->current.preedit.cursor_begin;
 }
 
 int WInputMethodV2::preeditCursorEnd() const
 {
-    return d_func()->handle()->current.preedit.cursor_end;
+    return handle()->current.preedit.cursor_end;
 }
 WAYLIB_SERVER_END_NAMESPACE

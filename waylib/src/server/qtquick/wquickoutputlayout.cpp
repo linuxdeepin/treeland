@@ -16,8 +16,8 @@ WAYLIB_SERVER_BEGIN_NAMESPACE
 class Q_DECL_HIDDEN WQuickOutputLayoutPrivate : public WOutputLayoutPrivate
 {
 public:
-    WQuickOutputLayoutPrivate(WQuickOutputLayout *qq)
-        : WOutputLayoutPrivate(qq)
+    WQuickOutputLayoutPrivate(WQuickOutputLayout *qq, WServer *server)
+        : WOutputLayoutPrivate(qq, server)
     {
 
     }
@@ -28,7 +28,7 @@ public:
 };
 
 WQuickOutputLayout::WQuickOutputLayout(WServer *server)
-    : WOutputLayout(*new WQuickOutputLayoutPrivate(this), server)
+    : WOutputLayout(*new WQuickOutputLayoutPrivate(this, server), server)
 {
 
 }

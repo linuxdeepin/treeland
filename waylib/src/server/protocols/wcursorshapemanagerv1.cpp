@@ -113,7 +113,7 @@ WCursorShapeManagerV1::WCursorShapeManagerV1()
 
 wlr_cursor_shape_manager_v1 *WCursorShapeManagerV1::handle() const
 {
-    return reinterpret_cast<wlr_cursor_shape_manager_v1*>(m_handle);
+    return nativeInterface<wlr_cursor_shape_manager_v1>();
 }
 
 QByteArrayView WCursorShapeManagerV1::interfaceName() const
@@ -146,10 +146,10 @@ void WCursorShapeManagerV1::destroy(WServer *)
 wl_global *WCursorShapeManagerV1::global() const
 {
     W_D(const WCursorShapeManagerV1);
-    if (m_handle)
-        return d->handle()->global;
+    if (!m_handle)
+        return nullptr;
 
-    return nullptr;
+    return d->handle()->global;
 }
 
 WAYLIB_SERVER_END_NAMESPACE

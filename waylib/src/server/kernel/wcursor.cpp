@@ -32,9 +32,9 @@ WCursorPrivate::WCursorPrivate(WCursor *qq)
     : WObjectPrivate(qq)
     , overrideCursor(WCursor::toQCursor(WGlobal::CursorShape::Invalid))
 {
-    m_handle.reset(wlr_cursor_create());
-    Q_ASSERT(m_handle);
-    m_handle->data = qq;
+    handle.reset(wlr_cursor_create());
+    Q_ASSERT(handle);
+    handle->data = qq;
 }
 
 WCursorPrivate::~WCursorPrivate() = default;
@@ -45,8 +45,8 @@ WCursor::~WCursor()
     W_D(WCursor);
     // Clear the reverse fromHandle() mapping while the native cursor is
     // still alive (the WUniquePointer member releases it after this body).
-    if (d->m_handle && d->m_handle->data == this)
-        d->m_handle->data = nullptr;
+    if (d->handle && d->handle->data == this)
+        d->handle->data = nullptr;
     // Owner teardown: detach from the seat and every output before the
     // native cursor is released (WUniquePointer in ~WCursorPrivate, after
     // the listeners are detached there).
@@ -96,7 +96,7 @@ void WCursorPrivate::on_motion_absolute(wlr_pointer_motion_absolute_event *event
     auto *device = &event->pointer->base;
     const QPointF oldPos = q_func()->position();
     double lx, ly;
-    wlr_cursor_absolute_to_layout_coords(handle(), device,
+    wlr_cursor_absolute_to_layout_coords(handle.get(), device,
                                          event->x, event->y, &lx, &ly);
     const QPointF rawDelta(lx - oldPos.x(), ly - oldPos.y());
 
@@ -287,25 +287,25 @@ void WCursorPrivate::connect()
     W_Q(WCursor);
     Q_ASSERT(seat);
 
-    q->listeners()->add(&m_handle->events.motion, this, &WCursorPrivate::on_motion);
-    q->listeners()->add(&m_handle->events.motion_absolute, this, &WCursorPrivate::on_motion_absolute);
-    q->listeners()->add(&m_handle->events.button, this, &WCursorPrivate::on_button);
-    q->listeners()->add(&m_handle->events.axis, this, &WCursorPrivate::on_axis);
-    q->listeners()->add(&m_handle->events.frame, this, &WCursorPrivate::on_frame);
-    q->listeners()->add(&m_handle->events.swipe_begin, this, &WCursorPrivate::on_swipe_begin);
-    q->listeners()->add(&m_handle->events.swipe_update, this, &WCursorPrivate::on_swipe_update);
-    q->listeners()->add(&m_handle->events.swipe_end, this, &WCursorPrivate::on_swipe_end);
-    q->listeners()->add(&m_handle->events.pinch_begin, this, &WCursorPrivate::on_pinch_begin);
-    q->listeners()->add(&m_handle->events.pinch_update, this, &WCursorPrivate::on_pinch_update);
-    q->listeners()->add(&m_handle->events.pinch_end, this, &WCursorPrivate::on_pinch_end);
-    q->listeners()->add(&m_handle->events.hold_begin, this, &WCursorPrivate::on_hold_begin);
-    q->listeners()->add(&m_handle->events.hold_end, this, &WCursorPrivate::on_hold_end);
+    q->listeners()->add(&handle->events.motion, this, &WCursorPrivate::on_motion);
+    q->listeners()->add(&handle->events.motion_absolute, this, &WCursorPrivate::on_motion_absolute);
+    q->listeners()->add(&handle->events.button, this, &WCursorPrivate::on_button);
+    q->listeners()->add(&handle->events.axis, this, &WCursorPrivate::on_axis);
+    q->listeners()->add(&handle->events.frame, this, &WCursorPrivate::on_frame);
+    q->listeners()->add(&handle->events.swipe_begin, this, &WCursorPrivate::on_swipe_begin);
+    q->listeners()->add(&handle->events.swipe_update, this, &WCursorPrivate::on_swipe_update);
+    q->listeners()->add(&handle->events.swipe_end, this, &WCursorPrivate::on_swipe_end);
+    q->listeners()->add(&handle->events.pinch_begin, this, &WCursorPrivate::on_pinch_begin);
+    q->listeners()->add(&handle->events.pinch_update, this, &WCursorPrivate::on_pinch_update);
+    q->listeners()->add(&handle->events.pinch_end, this, &WCursorPrivate::on_pinch_end);
+    q->listeners()->add(&handle->events.hold_begin, this, &WCursorPrivate::on_hold_begin);
+    q->listeners()->add(&handle->events.hold_end, this, &WCursorPrivate::on_hold_end);
     // Handle touch device related signals
-    q->listeners()->add(&m_handle->events.touch_down, this, &WCursorPrivate::on_touch_down);
-    q->listeners()->add(&m_handle->events.touch_motion, this, &WCursorPrivate::on_touch_motion);
-    q->listeners()->add(&m_handle->events.touch_frame, this, &WCursorPrivate::on_touch_frame);
-    q->listeners()->add(&m_handle->events.touch_cancel, this, &WCursorPrivate::on_touch_cancel);
-    q->listeners()->add(&m_handle->events.touch_up, this, &WCursorPrivate::on_touch_up);
+    q->listeners()->add(&handle->events.touch_down, this, &WCursorPrivate::on_touch_down);
+    q->listeners()->add(&handle->events.touch_motion, this, &WCursorPrivate::on_touch_motion);
+    q->listeners()->add(&handle->events.touch_frame, this, &WCursorPrivate::on_touch_frame);
+    q->listeners()->add(&handle->events.touch_cancel, this, &WCursorPrivate::on_touch_cancel);
+    q->listeners()->add(&handle->events.touch_up, this, &WCursorPrivate::on_touch_up);
 }
 
 void WCursorPrivate::processCursorMotion(wlr_input_device *device, uint32_t time)
@@ -385,7 +385,7 @@ WCursor::WCursor(WCursorPrivate &dd, QObject *parent)
 void WCursor::move(wlr_input_device *device, const QPointF &delta)
 {
     const QPointF oldPos = position();
-    wlr_cursor_move(d_func()->handle(), device, delta.x(), delta.y());
+    wlr_cursor_move(handle(), device, delta.x(), delta.y());
 
     if (oldPos != position()) {
         qCDebug(lcWlCursor) << "Cursor moved from" << oldPos << "to" << position()
@@ -397,7 +397,7 @@ void WCursor::move(wlr_input_device *device, const QPointF &delta)
 void WCursor::setPosition(wlr_input_device *device, const QPointF &pos)
 {
     const QPointF oldPos = position();
-    wlr_cursor_warp_closest(d_func()->handle(), device, pos.x(), pos.y());
+    wlr_cursor_warp_closest(handle(), device, pos.x(), pos.y());
 
     if (oldPos != position())
         Q_EMIT positionChanged();
@@ -406,7 +406,7 @@ void WCursor::setPosition(wlr_input_device *device, const QPointF &pos)
 bool WCursor::setPositionWithChecker(wlr_input_device *device, const QPointF &pos)
 {
     const QPointF oldPos = position();
-    bool ok = wlr_cursor_warp(d_func()->handle(), device, pos.x(), pos.y());
+    bool ok = wlr_cursor_warp(handle(), device, pos.x(), pos.y());
 
     if (oldPos != position())
         Q_EMIT positionChanged();
@@ -417,7 +417,7 @@ void WCursor::setScalePosition(wlr_input_device *device, const QPointF &ratio)
 {
     Q_ASSERT(layout());
     const QPointF oldPos = position();
-    wlr_cursor_warp_absolute(d_func()->handle(), device, ratio.x(), ratio.y());
+    wlr_cursor_warp_absolute(handle(), device, ratio.x(), ratio.y());
 
     if (oldPos != position())
         Q_EMIT positionChanged();
@@ -432,7 +432,8 @@ WCursor::WCursor(QObject *parent)
 wlr_cursor *WCursor::handle() const
 {
     W_DC(WCursor);
-    return d->handle();
+
+    return d->handle.get();
 }
 
 WCursor *WCursor::fromHandle(wlr_cursor *handle)
@@ -664,7 +665,7 @@ bool WCursor::attachInputDevice(WInputDevice *device)
     Q_ASSERT(!d->deviceList.contains(device));
     qCDebug(lcWlCursor) << "Attaching input device" << device->qtDevice()->name() 
                          << "of type" << static_cast<int>(device->type()) << "to cursor";
-    wlr_cursor_attach_input_device(d->handle(), device->handle());
+    wlr_cursor_attach_input_device(handle(), device->handle());
     d->deviceList << device;
 
     if (d->eventWindow) {
@@ -687,7 +688,7 @@ void WCursor::detachInputDevice(WInputDevice *device)
 
     qCDebug(lcWlCursor) << "Detaching input device" << device->qtDevice()->name() 
                          << "from cursor";
-    wlr_cursor_detach_input_device(d->handle(), device->handle());
+    wlr_cursor_detach_input_device(handle(), device->handle());
 
     if (d->eventWindow && device->seat()) {
         Q_ASSERT(d->seat);
@@ -703,7 +704,7 @@ void WCursor::setLayout(WOutputLayout *layout)
         return;
 
     d->outputLayout = layout;
-    wlr_cursor_attach_output_layout(d->handle(), d->outputLayout->handle());
+    wlr_cursor_attach_output_layout(handle(), d->outputLayout->handle());
 
     if (d->outputLayout) {
         for (auto o : d->outputLayout->outputs())
@@ -835,8 +836,7 @@ wlr_pointer_constraint_v1 *WCursor::activePointerConstraint() const
 
 QPointF WCursor::position() const
 {
-    W_DC(WCursor);
-    return QPointF(d->handle()->x, d->handle()->y);
+    return QPointF(handle()->x, handle()->y);
 }
 
 QPointF WCursor::lastPressedOrTouchDownPosition() const

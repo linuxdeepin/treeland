@@ -248,7 +248,7 @@ void WOutputManagerV1::removeOutput(WOutput *output)
 
 wlr_output_manager_v1 *WOutputManagerV1::handle() const
 {
-    return reinterpret_cast<wlr_output_manager_v1*>(m_handle);
+    return nativeInterface<wlr_output_manager_v1>();
 }
 
 QByteArrayView WOutputManagerV1::interfaceName() const
@@ -285,9 +285,10 @@ wl_global *WOutputManagerV1::global() const
 {
     W_D(const WOutputManagerV1);
 
-    if (m_handle)
-        return d->handle()->global;
-    return nullptr;
+    if (!m_handle)
+        return nullptr;
+
+    return d->handle()->global;
 }
 
 WAYLIB_SERVER_END_NAMESPACE
