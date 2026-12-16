@@ -11,6 +11,7 @@ class SeatManager;
 class InputContext;
 class GestureManager;
 class ShortcutController;
+class XWaylandGrabController;
 #include <functional>
 
 WAYLIB_SERVER_BEGIN_NAMESPACE
@@ -37,7 +38,8 @@ public:
     void setEnabled(bool enabled);
     void setAdmission(std::function<bool(WSeat *, QInputEvent *)> admission);
     void setGestureManager(GestureManager *gestures);
-    void setController(ShortcutController *controller);
+    void setShortcutController(ShortcutController *shortcutController);
+    void setXWaylandGrabController(XWaylandGrabController *grabController);
     void installRelativePointer(WServer *server, SeatManager *seatManager);
     void setShortcutProtocols(ShortcutManagerV3 *shortcuts,
                               KeyboardShortcutsInhibitManagerV1 *inhibitor);
@@ -64,11 +66,14 @@ private:
     bool m_enabled = true;
     std::function<bool(WSeat *, QInputEvent *)> m_admission;
     GestureManager *m_gestures = nullptr;
-    ShortcutController *m_controller = nullptr;
+    ShortcutController *m_shortcutController = nullptr;
     InputContext *const m_context;
     IdleManager *m_idleManager = nullptr;
     CaptureManager *m_captureManager = nullptr;
     OutputManager *m_outputManager = nullptr;
+#ifndef DISABLE_XWAYLAND
+    XWaylandGrabController *m_xwaylandGrabController = nullptr;
+#endif
     ShortcutManagerV3 *m_shortcutManager = nullptr;
     KeyboardShortcutsInhibitManagerV1 *m_keyboardShortcutsInhibitManagerV1 = nullptr;
     WSeat *m_currentEventSeat = nullptr;

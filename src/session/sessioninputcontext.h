@@ -18,6 +18,8 @@ public:
     bool available() const override;
     bool locked() const override;
     bool normal() const override;
+    bool isSelecting() const override;
+    bool ownsSeat(WAYLIB_SERVER_NAMESPACE::WSeat *seat) const override;
     bool switchVirtualTerminal(int number) override;
     bool toggleDebugView() override;
     WAYLIB_SERVER_NAMESPACE::WSeat *primarySeat() const override;
@@ -29,9 +31,6 @@ public:
     void endMoveResize(WAYLIB_SERVER_NAMESPACE::WSeat *seat) override;
     void cancelMoveResize(WAYLIB_SERVER_NAMESPACE::WSeat *seat) override;
     void detectEdgeTiling(WAYLIB_SERVER_NAMESPACE::WSeat *seat) override;
-
-private:
-    bool ownsSeat(WAYLIB_SERVER_NAMESPACE::WSeat *seat) const;
 
 private:
     Session *const m_owner = nullptr;
