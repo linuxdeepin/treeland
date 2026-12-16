@@ -123,6 +123,7 @@ public:
     bool isBypassManager() const;
     bool isAbove() const;
     bool isBelow() const;
+    bool demandsAttention() const;
     bool isModal() const;
     WindowTypes windowTypes() const;
     bool isPopupLike() const;
@@ -161,6 +162,7 @@ Q_SIGNALS:
 
     void requestConfigure(QRect geometry, ConfigureFlags flags);
     void requestActivate();
+    void demandsAttentionChanged(bool demandsAttention);
 };
 
 WAYLIB_SERVER_END_NAMESPACE
