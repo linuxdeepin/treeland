@@ -23,12 +23,15 @@
 #include <wlr_all.h>
 
 #include <QAbstractItemModel>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QEventLoop>
 #include <QList>
+#include <QMetaObject>
 #include <QPointer>
 #include <QScopeGuard>
 #include <QSignalSpy>
+#include <QThread>
 #include <QTimer>
 #include <QtTest>
 
@@ -129,6 +132,22 @@ bool waitForConfigReady(ConfigType *config)
     return ok;
 }
 
+template<typename ConfigType>
+void flushConfig(ConfigType *config)
+{
+    if (!config || !config->config())
+        return;
+    if (config->config()->thread() != QThread::currentThread()) {
+        auto *raw = config->config();
+        // Wait for queued setValue() RPCs and perform a follow-up synchronous
+        // D-Bus roundtrip so any valueChanged echoes are queued on
+        // DConfig::globalThread() before the second barrier drains them.
+        QMetaObject::invokeMethod(raw, [raw] { (void)raw->keyList(); }, Qt::BlockingQueuedConnection);
+        QMetaObject::invokeMethod(raw, [] {}, Qt::BlockingQueuedConnection);
+    }
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+}
+
 } // namespace
 
 class OutputStartupTest : public QObject
@@ -195,6 +214,8 @@ private Q_SLOTS:
                     layout->autoAdd(output->output());
             }
         }
+
+        flushConfig(server->globalConfig());
     }
 
     void startupPersistedCopyModeCreatesMirrorDirectly()
@@ -295,6 +316,8 @@ private Q_SLOTS:
         Output *out1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
         QVERIFY(out1 && out1->output());
         server->globalConfig()->setSingleOutputId(out1->getOutputId());
+        flushConfig(server->globalConfig());
+        QCOMPARE(server->globalConfig()->singleOutputId(), out1->getOutputId());
 
         for (Output *output : std::as_const(outputManager->outputs())) {
             if (!output || output == out1 || !output->output())
@@ -342,6 +365,7 @@ private Q_SLOTS:
         QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
         server->globalConfig()->setSingleOutputId(QString());
         server->globalConfig()->setPrimaryOutputId(QString());
+        flushConfig(server->globalConfig());
 
         Output *out2 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid2));
         QVERIFY(out2 && out2->output());
@@ -437,6 +461,7 @@ private Q_SLOTS:
         QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
         server->globalConfig()->setSingleOutputId(QString());
         server->globalConfig()->setPrimaryOutputId(QString());
+        flushConfig(server->globalConfig());
         QTRY_VERIFY_WITH_TIMEOUT(layout->outputs().size() == 2, 5s);
 
         Output *out1 = root->primaryOutput();
@@ -504,6 +529,7 @@ private Q_SLOTS:
             groupManager->dissolveGroup(group.name);
         QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
         server->globalConfig()->setSingleOutputId(QString());
+        flushConfig(server->globalConfig());
         QTRY_VERIFY_WITH_TIMEOUT(layout->outputs().size() == 2, 5s);
 
         const QString out3Id = QStringLiteral("StartupPrimarySN-P3");
@@ -532,6 +558,7 @@ private Q_SLOTS:
         // 0. When primaryOutputId is empty (fresh session default primary),
         // temporary delegation and restoration still work without writing config.
         server->globalConfig()->setPrimaryOutputId(QString());
+        flushConfig(server->globalConfig());
         QTRY_VERIFY_WITH_TIMEOUT(server->globalConfig()->primaryOutputId().isEmpty(), 5s);
         root->setPrimaryOutput(out1, false);
         QCOMPARE(root->primaryOutput(), out1);
@@ -638,6 +665,7 @@ private Q_SLOTS:
             groupManager->dissolveGroup(group.name);
         QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
         server->globalConfig()->setSingleOutputId(QString());
+        flushConfig(server->globalConfig());
         QTRY_VERIFY_WITH_TIMEOUT(layout->outputs().size() == 2, 5s);
 
         const QString out3Id = QStringLiteral("StartupFollowSN-P3");
