@@ -11,6 +11,11 @@
 #include "core/imcandidatepanelmanager.h"
 #include "seat/seatmanager.h"
 
+#include <wcursor.h>
+#include <winputdevice.h>
+#include <wlr_all.h>
+#include <woutput.h>
+#include <wscoplistener.h>
 #include <wseat.h>
 #include <wpointergesturesv1.h>
 #include <winputmethodhelper.h>
@@ -19,6 +24,7 @@
 #include <wtextinputv2_p.h>
 #include <wtextinputv3_p.h>
 #include <wvirtualkeyboardv1_p.h>
+#include <wvirtualpointerv1.h>
 
 WAYLIB_SERVER_USE_NAMESPACE
 
@@ -37,6 +43,12 @@ SessionSeatManager::SessionSeatManager(Session *session)
         auto *logical = bootstrap && !bootstrap->ownsSocket() ? bootstrap : new WSeat(name);
         addSeat(logical, name == hardware->configuredFallbackName());
     }
+
+    auto *virtualPointer = new WVirtualPointerManagerV1;
+    virtualPointer->setFilter(std::bind_front(&Session::ownsClient, session));
+    connect(virtualPointer, &WVirtualPointerManagerV1::newVirtualPointer,
+            this, &SessionSeatManager::handleNewVirtualPointer, Qt::DirectConnection);
+    session->attachInterface(virtualPointer);
 }
 
 SessionSeatManager::~SessionSeatManager()
@@ -119,6 +131,34 @@ void SessionSeatManager::createInputMethodProtocols()
     session()->attachInterface(m_inputMethodProtocols.textInputV2);
     session()->attachInterface(m_inputMethodProtocols.textInputV3);
     session()->attachInterface(m_inputMethodProtocols.virtualKeyboard);
+}
+
+void SessionSeatManager::handleNewVirtualPointer(wlr_virtual_pointer_v1_new_pointer_event *event)
+{
+    auto *seat = event->suggested_seat ? WSeat::fromHandle(event->suggested_seat) : fallbackSeat();
+    if (!seat || !m_seats.contains(seat))
+        return;
+
+    auto *handle = &event->new_pointer->pointer.base;
+    auto *device = new WInputDevice(handle, true);
+    device->listeners()->add(&handle->events.destroy, device, [device](void *) {
+        delete device;
+    });
+    seat->attachInputDevice(device);
+
+    auto *output = event->suggested_output ? WOutput::fromHandle(event->suggested_output) : nullptr;
+    if (!output)
+        return;
+
+    const auto updateMapping = [device, output = QPointer<WOutput>(output)] {
+        auto *seat = device->seat();
+        if (auto *cursor = seat ? seat->cursor() : nullptr)
+            wlr_cursor_map_input_to_output(cursor->handle(), device->handle(),
+                                           output ? output->handle() : nullptr);
+    };
+    updateMapping();
+    connect(seat, &WSeat::cursorChanged, device, updateMapping);
+    connect(output, &QObject::destroyed, device, updateMapping);
 }
 
 WSeat *SessionSeatManager::fallbackSeat() const

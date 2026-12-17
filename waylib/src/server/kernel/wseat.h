@@ -124,6 +124,7 @@ public:
     QByteArrayView interfaceName() const override;
 
 Q_SIGNALS:
+    void cursorChanged();
     void keyboardChanged();
     void keyboardFocusSurfaceChanged();
     void requestCursorShape(WAYLIB_SERVER_NAMESPACE::WGlobal::CursorShape shape);

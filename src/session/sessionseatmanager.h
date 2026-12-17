@@ -13,6 +13,7 @@
 #include <QPointer>
 
 class IMCandidatePanelManager;
+struct wlr_virtual_pointer_v1_new_pointer_event;
 WAYLIB_SERVER_BEGIN_NAMESPACE
 class WSeat;
 class WPointerGesturesV1;
@@ -35,6 +36,7 @@ public:
 
 private:
     void createInputMethodProtocols();
+    void handleNewVirtualPointer(wlr_virtual_pointer_v1_new_pointer_event *event);
 
 private:
     WAYLIB_SERVER_NAMESPACE::WPointerGesturesV1 *m_pointerGestures = nullptr;
