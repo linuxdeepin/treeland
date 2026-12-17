@@ -164,8 +164,11 @@ void Workspace::moveModelTo(int workspaceId, int destinationIndex)
         }
     }
     Q_ASSERT_X(fromIndex < count(), __func__, "Should pass a valid workspace id here.");
+    if (destinationIndex < 0 || destinationIndex >= count() || destinationIndex == fromIndex)
+        return;
     m_models->moveRow({}, fromIndex, {}, destinationIndex);
     doSetCurrentIndex(m_models->objects().indexOf(oldCurrent));
+    Q_EMIT workspaceMoved(fromIndex, destinationIndex);
     Q_EMIT currentIndexChanged();
 }
 
@@ -214,6 +217,7 @@ void Workspace::removeModel(int index)
     Q_ASSERT(index >= 0 && index < m_models->rowCount());
     doRemoveModel(index);
     m_config->setNumWorkspace(count());
+    Q_EMIT workspaceRemoved(index);
     Q_EMIT countChanged();
 }
 
@@ -508,6 +512,9 @@ void Workspace::reloadFromConfig()
 
     for (int extra = count() - targetCount; extra > 0; --extra)
         doRemoveModel(count() - 1);
+
+    if (targetCount != count())
+        Q_EMIT countChanged();
 
     if (targetIndex >= count())
         targetIndex = count() - 1;

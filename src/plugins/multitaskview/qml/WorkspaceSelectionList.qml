@@ -429,8 +429,63 @@ Item {
         }
     }
 
+    Item {
+        id: wsCreatePreview
+
+        visible: wsCreateBtn.visible && wsCreateBtn.hovered && !dragManager.item
+        anchors {
+            top: parent.top
+            topMargin: workspaceThumbMargin
+            right: parent.right
+            rightMargin: workspaceThumbMargin
+        }
+        width: workspaceThumbHeight * root.whRatio
+        height: workspaceThumbHeight
+
+        Loader {
+            id: wsCreateWallpaperLoader
+
+            anchors.fill: parent
+            active: wsCreatePreview.visible
+            sourceComponent: Wallpaper {
+                output: root.output.outputItem.output
+                newWorkspacePreview: true
+            }
+        }
+
+        ShaderEffectSource {
+            id: wsCreateWallpaperSource
+
+            sourceItem: wsCreateWallpaperLoader.item
+            anchors.fill: parent
+            recursive: false
+            hideSource: visible
+            smooth: true
+            opacity: 0
+        }
+
+        Shape {
+            anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeWidth: 0
+                fillItem: wsCreateWallpaperSource
+                fillTransform: PlanarTransform.fromScale(wsCreatePreview.width / Math.max(1, wsCreateWallpaperLoader.item ? wsCreateWallpaperLoader.item.width : 0),
+                                                         wsCreatePreview.height / Math.max(1, wsCreateWallpaperLoader.item ? wsCreateWallpaperLoader.item.height : 0),
+                                                         0, 0)
+                PathRectangle {
+                    width: wsCreatePreview.width
+                    height: wsCreatePreview.height
+                    radius: workspaceThumbCornerRadius
+                }
+            }
+        }
+    }
+
     RoundButton {
         id: wsCreateBtn
+        z: 1
+        hoverEnabled: true
         visible: root.multitaskview.desktop.workspace.count < root.multitaskview.desktop.config.maxWorkspace
         anchors {
             right: parent.right
@@ -476,9 +531,14 @@ Item {
         }
         visible: root.multitaskview.desktop.workspace.count < root.multitaskview.desktop.config.maxWorkspace
         HoverHandler {
+            enabled: !!dragManager.item?.wrapper
+            onEnabledChanged: {
+                if (!enabled && !dragManager.doNotRestoreAccept)
+                    dragManager.accept = null
+            }
             onHoveredChanged: {
                 if (hovered) {
-                    if (dragManager.item?.wrapper && !dragManager.doNotRestoreAccept) {
+                    if (!dragManager.doNotRestoreAccept) {
                         dragManager.accept = () => {
                             const wid = root.multitaskview.desktop.workspace.createModel()
                             root.multitaskview.desktop.workspace.switchTo(root.multitaskview.desktop.workspace.count - 1)
@@ -486,7 +546,7 @@ Item {
                         }
                     }
                 } else {
-                    if (dragManager.item?.wrapper && !dragManager.doNotRestoreAccept)
+                    if (!dragManager.doNotRestoreAccept)
                         dragManager.accept = null
                 }
             }
