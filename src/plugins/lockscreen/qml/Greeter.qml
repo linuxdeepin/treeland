@@ -162,9 +162,11 @@ FocusScope {
         }
     }
 
+    // Stop swallowing clicks as soon as the fade-out starts: the container
+    // outlives the fade, so the surfaces below must stay reachable meanwhile.
     MouseArea {
         anchors.fill: parent
-        enabled: true
+        enabled: background.state === "Show"
     }
 
     // Hosted here so the menu fades with the wallpaper it dims.
