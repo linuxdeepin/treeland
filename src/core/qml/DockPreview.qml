@@ -8,6 +8,8 @@ import Treeland.Protocols
 
 Item {
     id: root
+    // z=6 (DockPreviewZOrder): above m_popupContainer (PopupZOrder=5)
+    z: 6
     required property DesktopEnvironment desktop
     property int aniDuration: 350
     property bool enableAnimation: aniDuration > 0
@@ -50,6 +52,9 @@ Item {
             return Qt.point(0, 0);
         return outputItem.mapToItem(root.parent, 0, 0);
     }
+    // target mapped to root.parent (rootSurfaceContainer) coordinates
+    readonly property point targetPos: root.target
+        ? root.target.mapToItem(root.parent, 0, 0) : Qt.point(0, 0)
     // set by showTooltip(): the client-drawn tooltip surface
     property var tooltipSurface: null
     onTooltipSurfaceChanged: tooltipPresent.applySurface(root.tooltipSurface)
@@ -565,7 +570,7 @@ Item {
         }
 
         const wasTooltip = root.requestedPresentation === DockPreview.Presentation.Tooltip;
-        root.parent = target.parent;
+        root.parent = WaylandServer.rootSurfaceContainer;
 
         // Keep the slots anchored to the left as much as possible, many
         // animations rely on it. Only a `dock preview` <-> `tooltip` switch may
@@ -594,7 +599,7 @@ Item {
 
     function showTooltip(surfaceWrapper, target, pos, direction) {
         console.info(qLcDockPreview, "start show tooltip: ", surfaceWrapper, target, pos, direction)
-        root.parent = target.parent;
+        root.parent = WaylandServer.rootSurfaceContainer;
         if (root.isShowing
                 && root.requestedPresentation !== DockPreview.Presentation.Tooltip)
             root.contentPinToLeft = root.pos?.x - pos?.x >= 0;
@@ -637,11 +642,11 @@ Item {
         const frameWidth = root.targetFrameSize.width;
         switch (root.direction) {
         case ForeignToplevelManagerInterfaceV3.PreviewDirection.left:
-            return root.target.x + root.pos.x;
+            return targetPos.x + root.pos.x;
         case ForeignToplevelManagerInterfaceV3.PreviewDirection.right:
-            return root.target.x + root.pos.x - frameWidth;
+            return targetPos.x + root.pos.x - frameWidth;
         default: // bottom / top: the frame's center follows the dock icon
-            return root.target.x + root.pos.x - frameWidth / 2;
+            return targetPos.x + root.pos.x - frameWidth / 2;
         }
     }
     readonly property real unadjustedFrameY: {
@@ -651,11 +656,11 @@ Item {
         const frameHeight = root.targetFrameSize.height;
         switch (root.direction) {
         case ForeignToplevelManagerInterfaceV3.PreviewDirection.bottom:
-            return root.target.y + root.pos.y - frameHeight;
+            return targetPos.y + root.pos.y - frameHeight;
         case ForeignToplevelManagerInterfaceV3.PreviewDirection.top:
-            return root.target.y + root.pos.y;
+            return targetPos.y + root.pos.y;
         default: // left / right: the frame's center follows the dock icon
-            return root.target.y + root.pos.y - frameHeight / 2;
+            return targetPos.y + root.pos.y - frameHeight / 2;
         }
     }
 
@@ -685,18 +690,17 @@ Item {
         return 0;
     }
 
-    // The state anchors stay here on purpose: they tie the surface's
-    // dock-facing edge to root's, which is the one piece of the state that
-    // spans two items. Everything that only depends on the frame's own size is
-    // computed by the surface itself.
+    // root is reparented to rootSurfaceContainer (for z-order above
+    // m_popupContainer), so root.target isn't a sibling: anchor to
+    // targetProxy, which mirrors root.target's geometry in root.parent.
     states: [
         State {
             name: "dock_bottom"
             when: direction === ForeignToplevelManagerInterfaceV3.PreviewDirection.bottom
             AnchorChanges {
                 target: root
-                anchors.horizontalCenter: root.target?.horizontalCenter
-                anchors.bottom: root.target?.top
+                anchors.horizontalCenter: targetProxy.horizontalCenter
+                anchors.bottom: targetProxy.top
             }
             AnchorChanges {
                 target: surface
@@ -715,8 +719,8 @@ Item {
             when: direction === ForeignToplevelManagerInterfaceV3.PreviewDirection.left
             AnchorChanges {
                 target: root
-                anchors.verticalCenter: root.target?.verticalCenter
-                anchors.left: root.target?.left
+                anchors.verticalCenter: targetProxy.verticalCenter
+                anchors.left: targetProxy.left
             }
             AnchorChanges {
                 target: surface
@@ -735,8 +739,8 @@ Item {
             when: direction === ForeignToplevelManagerInterfaceV3.PreviewDirection.top
             AnchorChanges {
                 target: root
-                anchors.horizontalCenter: root.target?.horizontalCenter
-                anchors.top: root.target?.top
+                anchors.horizontalCenter: targetProxy.horizontalCenter
+                anchors.top: targetProxy.top
             }
             AnchorChanges {
                 target: surface
@@ -755,8 +759,8 @@ Item {
             when: direction === ForeignToplevelManagerInterfaceV3.PreviewDirection.right
             AnchorChanges {
                 target: root
-                anchors.verticalCenter: root.target?.verticalCenter
-                anchors.right: root.target?.left
+                anchors.verticalCenter: targetProxy.verticalCenter
+                anchors.right: targetProxy.left
             }
             AnchorChanges {
                 target: surface
@@ -825,5 +829,18 @@ Item {
                 preview: root
             }
         }
+    }
+
+    // Invisible proxy that mirrors root.target's geometry in root.parent's
+    // coordinate system, so root can anchor to it when reparented to
+    // rootSurfaceContainer (where root.target is not a sibling).
+    Item {
+        id: targetProxy
+        parent: root.parent
+        visible: false
+        x: root.targetPos.x
+        y: root.targetPos.y
+        width: root.target ? root.target.width : 0
+        height: root.target ? root.target.height : 0
     }
 }

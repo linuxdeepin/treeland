@@ -56,8 +56,9 @@ public:
         TaskBarZOrder = 4,
         MenuBarZOrder = 4,
         PopupZOrder = 5,
-        CaptureLayerZOrder = 6,
-        LockScreenZOrder = 7,
+        DockPreviewZOrder = 6,
+        CaptureLayerZOrder = 7,
+        LockScreenZOrder = 8,
         GlobalOverlayZOrder = 100,
         SnapMaskLayerZOrder = 180,
         PrivilegedOverlayZOrder = 200, // Privileged overlay, above lock screen & lock screen popups
