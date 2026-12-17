@@ -206,6 +206,11 @@ void LockScreenManager::setLockScreenImpl(ILockScreen *impl)
     m_greeterProxy->setLockScreen(m_lockScreen);
 
     for (auto *output : std::as_const(m_server->rootContainer()->outputs())) {
+        // Mirror outputs render a TextureProxy copy of their source screen and
+        // must not create their own greeter: a mirror is not in the output
+        // layout, so its greeter would land at (0,0) and overlap the source.
+        if (!output->isSource())
+            continue;
         m_lockScreen->addOutput(output);
     }
 
