@@ -231,6 +231,7 @@ private:
     void addReadySurface(SurfaceWrapper *surface);
     bool removeReadySurface(SurfaceWrapper *surface);
     void monitorUnreadySurface(SurfaceWrapper *surface);
+    void disconnectOutputSurfaceSignals(SurfaceWrapper *surface);
     void disconnectSurface(SurfaceWrapper *surface);
     bool surfaceReady(SurfaceWrapper *surface);
     QRectF surfaceGeometry(SurfaceWrapper *surface);
