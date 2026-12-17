@@ -8,7 +8,6 @@
 #include <QObject>
 #include <QTimer>
 #include <QElapsedTimer>
-#include <QQueue>
 #include <QPointer>
 
 class QQuickItem;
@@ -50,14 +49,15 @@ Q_SIGNALS:
 
 private Q_SLOTS:
     void updateFps();
-    void onVSyncTimer();
+    void onFrameCommitted();
     void onScreenChanged(QScreen *screen);
 
 private:
     void updateRefreshAndInterval();
-    void updateTimerIntervals();
     void updateFpsText();
     void detectDisplayRefreshRate();
+    void connectFrameSource(WOutput *output);
+    void disconnectFrameSource();
     WOutput *getOutputForWindow() const;
     WOutput *findBestOutput(const QVector<WOutput*> &outputs) const;
     void invalidateCache();
@@ -66,17 +66,13 @@ private:
 
     QElapsedTimer m_timer;
     QTimer m_updateTimer;
-    QTimer m_vsyncTimer;
-    QQueue<qint64> m_vSyncTimes;
 
     qreal m_currentFps = 0.0;
-    qreal m_averageFps = 0.0;
     qreal m_maximumFps = 0.0;
     qint64 m_lastUpdateTime = 0;
-    qint64 m_lastVSyncTime_precise = 0;
+    int m_frameCount = 0;                       // Count of bufferCommitted signals since last updateFps()
 
-    int m_displayRefreshRate = 60;              // Display refresh rate in Hz
-    double m_preciseVSyncInterval = 16.67;      // Precise VSync interval in milliseconds
+    int m_displayRefreshRate = 60;              // Display refresh rate in Hz (expected reference)
     // Constants
     static constexpr int kUpdateIntervalMs = 500;     // UI update frequency in milliseconds
     static constexpr qint64 kCacheValidityMs = 5000;  // Cache validity: 5 seconds
@@ -88,4 +84,7 @@ private:
     // Output caching for performance optimization
     mutable QPointer<WOutput> m_cachedOutput;
     mutable qint64 m_cacheTimestamp = 0;
+
+    // Track the output we're connected to for bufferCommitted
+    QPointer<WOutput> m_connectedOutput;
 };
