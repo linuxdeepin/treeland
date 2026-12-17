@@ -1,0 +1,18 @@
+# Grant the compositor write access to LCD backlight sysfs nodes.
+#
+# In the global session treeland runs as user "dde", which is a member of the
+# video group. /sys/class/backlight/<device>/brightness is a sysfs attribute
+# (there is no /dev node), so udev's GROUP=/MODE= keys cannot change it — the
+# kernel driver fixes it as root:root 0644. The compositor therefore cannot
+# drive the hardware backlight and has to fall back to gamma-LUT compensation,
+# which saturates on the bright end and cannot restore a panel dimmed by
+# systemd-backlight.
+#
+# The only udev mechanism that reaches sysfs attributes is RUN, so invoke a
+# small helper to chgrp/chmod the attribute once the device appears. %k
+# expands to the device name (e.g. amdgpu_bl0).
+#
+# Modeled after brightnessctl's 90-brightnessctl.rules
+# (https://github.com/Hummer12007/brightnessctl): the command is given as a
+# relative name, which udev resolves inside /usr/lib/udev by convention.
+SUBSYSTEM=="backlight", ACTION=="add", RUN+="treeland-backlight-helper video g+w /sys/class/backlight/%k/brightness"
