@@ -315,6 +315,11 @@ void MultitaskviewSurfaceModel::initializeModel()
                     false,
                     surface->isMinimized()));
                 connect(surface,
+                        &SurfaceWrapper::minimizedChanged,
+                        this,
+                        &MultitaskviewSurfaceModel::handleMinimizedChanged,
+                        Qt::UniqueConnection);
+                connect(surface,
                         &QQuickItem::widthChanged,
                         this,
                         &MultitaskviewSurfaceModel::handleWrapperSizeChanged,
@@ -339,11 +344,6 @@ void MultitaskviewSurfaceModel::initializeModel()
                 &SurfaceWrapper::ownsOutputChanged,
                 this,
                 &MultitaskviewSurfaceModel::handleWrapperOutputChanged,
-                Qt::UniqueConnection);
-        connect(surface,
-                &SurfaceWrapper::minimizedChanged,
-                this,
-                &MultitaskviewSurfaceModel::handleMinimizedChanged,
                 Qt::UniqueConnection);
     }
     std::sort(m_data.begin(),
@@ -712,6 +712,10 @@ void MultitaskviewSurfaceModel::handleWrapperOutputChanged()
         } else {
             monitorUnreadySurface(wrapper);
         }
+    } else {
+        // Keep tracking output changes so the window can return to this output.
+        disconnectOutputSurfaceSignals(wrapper);
+        removeReadySurface(wrapper);
     }
 }
 
@@ -775,11 +779,6 @@ void MultitaskviewSurfaceModel::handleSurfaceAdded(SurfaceWrapper *surface)
             this,
             &MultitaskviewSurfaceModel::handleWrapperOutputChanged,
             Qt::UniqueConnection);
-    connect(surface,
-            &SurfaceWrapper::minimizedChanged,
-            this,
-            &MultitaskviewSurfaceModel::handleMinimizedChanged,
-            Qt::UniqueConnection);
     if (surface->ownsOutput() == output()) {
         if (surfaceReady(surface)) {
             addReadySurface(surface);
@@ -816,6 +815,11 @@ void MultitaskviewSurfaceModel::addReadySurface(SurfaceWrapper *surface)
                &SurfaceWrapper::geometryChanged,
                this,
                &MultitaskviewSurfaceModel::handleWrapperGeometryChanged);
+    connect(surface,
+            &SurfaceWrapper::minimizedChanged,
+            this,
+            &MultitaskviewSurfaceModel::handleMinimizedChanged,
+            Qt::UniqueConnection);
     connect(surface,
             &QQuickItem::widthChanged,
             this,
@@ -927,6 +931,11 @@ void MultitaskviewSurfaceModel::disconnectSurface(SurfaceWrapper *surface)
                &SurfaceWrapper::ownsOutputChanged,
                this,
                &MultitaskviewSurfaceModel::handleWrapperOutputChanged);
+    disconnectOutputSurfaceSignals(surface);
+}
+
+void MultitaskviewSurfaceModel::disconnectOutputSurfaceSignals(SurfaceWrapper *surface)
+{
     disconnect(surface,
                &SurfaceWrapper::minimizedChanged,
                this,
