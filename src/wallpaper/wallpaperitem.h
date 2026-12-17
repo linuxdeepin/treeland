@@ -28,6 +28,7 @@ class WallpaperItem : public WSurfaceItemContent
     Q_PROPERTY(QString source READ source FINAL)
     Q_PROPERTY(WallpaperState wallpaperState READ wallpaperState WRITE setWallpaperState NOTIFY wallpaperStateChanged FINAL)
     Q_PROPERTY(bool play READ play WRITE setPlay NOTIFY playChanged FINAL)
+    Q_PROPERTY(bool newWorkspacePreview READ newWorkspacePreview WRITE setNewWorkspacePreview NOTIFY newWorkspacePreviewChanged FINAL)
 
     QML_NAMED_ELEMENT(Wallpaper)
     QML_ADDED_IN_VERSION(1, 0)
@@ -67,6 +68,9 @@ public:
     bool play() const;
     void setPlay(bool value);
 
+    bool newWorkspacePreview() const;
+    void setNewWorkspacePreview(bool preview);
+
     Q_INVOKABLE void slowDown();
     static bool desktopLoopPlayback();
     void updateSurface();
@@ -77,6 +81,7 @@ Q_SIGNALS:
     void wallpaperRoleChanged();
     void wallpaperStateChanged();
     void playChanged();
+    void newWorkspacePreviewChanged();
 
 private Q_SLOTS:
     void handleCurrentuserChanged();
@@ -96,4 +101,5 @@ private:
     enum WallpaperState m_state = Normal;
     QString m_source;
     bool m_play = true;
+    bool m_newWorkspacePreview = false;
 };
