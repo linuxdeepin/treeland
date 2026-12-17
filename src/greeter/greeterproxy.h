@@ -423,6 +423,7 @@ private:
     bool m_isLocked         { false };
     bool m_undecided        { true  };
     QTimer *m_undecidedTimer{ nullptr };
+    std::weak_ptr<Session> m_pendingGreeterLock;
     int  m_failedAttempts   { 0     };
     QString m_authenticationUser;
     bool m_showShutdownView { false };
