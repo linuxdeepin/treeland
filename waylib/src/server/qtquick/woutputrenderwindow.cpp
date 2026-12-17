@@ -154,6 +154,11 @@ public:
         QSize pixelSize;
         QMatrix4x4 renderMatrix;
 
+        inline void clearCachedGeometry() {
+            mapRect = QRectF();
+            noClipMapRect = QRectF();
+        }
+
         // for proxy
         LayerData *mapFromLayer = nullptr; // check mapFrom before use
         QPointer<OutputHelper> mapFrom;
@@ -641,6 +646,14 @@ wlr_buffer *OutputHelper::renderLayer(LayerData *layer, bool *dontEndRenderAndRe
     if (!source->parentItem() || source->window() != renderWindow())
         return nullptr;
 
+    // A frame event renders only its own output, so the source layer may not
+    // have rendered after its source shrank to zero. Skip it and drop the
+    // cached geometry, which a mirror layer mapping from it would read.
+    if (source->size().isEmpty()) {
+        layer->clearCachedGeometry();
+        return nullptr;
+    }
+
     if (!layer->renderer) {
         layer->renderer = new WBufferRenderer(source);
         if (visualizeLayers())
@@ -733,6 +746,7 @@ wlr_buffer *OutputHelper::renderLayer(LayerData *layer, bool *dontEndRenderAndRe
         }
 
         if (mapRect.isEmpty()) {
+            layer->clearCachedGeometry();
             return nullptr;
         }
         Q_ASSERT(!pixelSize.isEmpty());
