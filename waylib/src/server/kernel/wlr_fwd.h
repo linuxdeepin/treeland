@@ -187,3 +187,4 @@ struct wlr_xdg_wm_dialog_v1;
 struct wlr_xwayland;
 struct wlr_xwayland_surface;
 struct wlr_xwayland_surface_state;
+struct wlr_virtual_pointer_manager_v1;
