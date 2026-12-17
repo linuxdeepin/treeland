@@ -96,7 +96,7 @@ class WRegionHighlightItem : public QQuickItem
     Q_OBJECT
 
 public:
-    explicit WRegionHighlightItem(WOutputViewport *viewport, QQuickItem *host);
+    explicit WRegionHighlightItem(WOutputViewport *viewport, QQuickItem *parent);
     void addFrame(const WDamageRegion &flush, const WDamageRegion &render);
     void addFrame(const WPixmanRegion &content, bool full)
     {

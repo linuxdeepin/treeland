@@ -48,7 +48,7 @@ public:
         QSGRenderContext *context = nullptr;
         QMatrix4x4 worldTransform;
         // Borrowed: the caller owns the buffer and keeps it locked.
-        wlr_buffer *target = nullptr;
+        WBufferGuard target;
         WRenderHelper::RenderTarget renderTarget;
         QSGRenderTarget sgRenderTarget;
         // beginRender() redirected the GL default FBO to this target; the

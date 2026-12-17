@@ -6,6 +6,7 @@
 #include "wrenderhelper.h"
 #include "private/wglobal_p.h"
 #include "wayliblogging.h"
+#include <wpointer.h>
 
 #include <wlr_all.h>
 
@@ -94,7 +95,7 @@ public:
     // wlroots resources
     wlr_texture *texture = nullptr;
     bool ownsTexture = false;
-    wlr_buffer *buffer = nullptr;
+    WPointer<wlr_buffer> buffer;
 
     // qt resources
     QSGPlainTexture qtTexture;

@@ -85,19 +85,9 @@ public:
     QRectF sourceRect() const;
     QRectF targetRect() const;
 
-    // True when accumulated scene damage intersects this viewport's source
-    // region. Unbounded or unmappable viewports conservatively report dirty.
     bool isDirty() const;
-
-    const WDamageRegion &damageRegion() const
-    {
-        return m_damageRegion;
-    }
-
-    bool isFull() const
-    {
-        return m_damageRegion.isFull;
-    }
+    WDamageRegion damageRegion() const;
+    bool isFull() const;
 
     void markFull();
     void addDamage(const WDamageRegion &damage);
@@ -106,7 +96,7 @@ public:
     // Monotonic settle generation. WBufferRenderer records it when it consumes
     // this viewport's damage and asserts that the next cycle saw a newer one,
     // so a render without a preceding settle cannot reuse stale damage.
-    quint64 frameIndex() const { return m_frameIndex; }
+    quint64 frameIndex() const;
 
 private:
     template<typename T>
@@ -130,8 +120,11 @@ private:
     QMatrix4x4 m_renderMatrix;
     QRectF m_sourceRect;
     QRectF m_targetRect;
+    QRectF m_sceneRect;
     WDamageRegion m_damageRegion;
+    WDamageRegion m_validDamageRegion;
     quint64 m_frameIndex = 0;
+    bool m_forceFullDamage = false;
 
     struct AttachedEntry {
         const void *owner = nullptr;

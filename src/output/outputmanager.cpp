@@ -2296,7 +2296,7 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
             WOutputHelper::AfterCommitStage);
         m_pendingOutputConfig.pendingCommits++;
         m_inFlightOutputCommits++;
-        renderWindow->update(viewport);
+        renderWindow->scheduleFrame(viewport);
 
         if (state.enabled && !state.output->isEnabled()) {
             viewportsToRender.append(viewport);
@@ -2385,7 +2385,7 @@ void OutputManager::handleOutputCommit(
                 (committedState->committed & WLR_OUTPUT_STATE_ENABLED)
                 && !committedState->enabled;
             if (wasStateOnlyCommit && !isDisable) {
-                renderWindow->update(viewport);
+                renderWindow->scheduleFrame(viewport);
             }
         }
     } else {

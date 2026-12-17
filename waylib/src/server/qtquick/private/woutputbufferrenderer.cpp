@@ -62,12 +62,14 @@ wlr_damage_ring *WOutputBufferRenderer::damageRing()
 wlr_buffer *WOutputBufferRenderer::render(uint32_t format, RenderFlags flags,
                                           WGlobal::ColorLoadPolicy mode)
 {
-    Q_ASSERT(!m_lockedBuffer);
     Q_ASSERT(output());
 
     auto viewport = this->viewport().lock();
     if (!viewport || m_pixelSize.isEmpty())
         return nullptr;
+
+    if (!viewport->isDirty() && lastBuffer())
+        return lastBuffer();
 
     auto wd = QQuickWindowPrivate::get(window());
     if (!wd || !wd->context)
@@ -117,33 +119,25 @@ wlr_buffer *WOutputBufferRenderer::render(uint32_t format, RenderFlags flags,
         viewport->markFull();
 
     // TODO: Support scanout buffer of wlr_surface(from WSurfaceItem)
-    auto *buffer = wlr_swapchain_acquire(m_swapchain.get());
+    WBufferUnlockPtr buffer(wlr_swapchain_acquire(m_swapchain.get()));
     if (!buffer)
         return nullptr;
-    m_lockedBuffer.reset(buffer);
+
+    if (!beginRender(buffer.get(), mode))
+        return nullptr;
 
     // A transform or buffer-age transition invalidates every pixel, including
     // areas not covered by scene geometry. Do not retain stale swapchain pixels.
     WPixmanRegion ageDamage;
-    wlr_damage_ring_rotate_buffer(m_damageRing.get(), buffer, ageDamage);
-    const QRect bufferRect(QPoint(), m_pixelSize);
-    const bool bufferDamageIsFull = (WPixmanRegion(bufferRect) - ageDamage).isEmpty();
-    if (viewport->isFull() || bufferDamageIsFull)
-        mode = WGlobal::ColorLoadPolicy::Clear;
+    wlr_damage_ring_rotate_buffer(m_damageRing.get(), buffer.get(), ageDamage);
+    render(WDamageRegion(ageDamage));
 
-    if (!beginRender(buffer, mode)) {
-        m_lockedBuffer.reset();
-        return nullptr;
-    }
-
-    render(WDamageRegion(ageDamage, bufferDamageIsFull));
-    return buffer;
+    return buffer.get();
 }
 
-void WOutputBufferRenderer::endRender(bool framePresented)
+void WOutputBufferRenderer::endRender()
 {
-    const bool rendered = m_lockedBuffer && currentBuffer();
-
+    const bool rendered = currentBuffer();
     // Feed this frame's flush back into the ring so the next use of that
     // swapchain buffer knows it must be repainted. The ring is in buffer
     // pixels; the renderer reports scene coordinates.
@@ -159,11 +153,7 @@ void WOutputBufferRenderer::endRender(bool framePresented)
         }
     }
 
-    // Consumes the viewport damage and releases the drawing state.
-    WBufferRenderer::endRender(framePresented);
-
-    // The commit (if any) has run; the swapchain buffer can go back.
-    m_lockedBuffer.reset();
+    WBufferRenderer::endRender();
 }
 
 WAYLIB_SERVER_END_NAMESPACE

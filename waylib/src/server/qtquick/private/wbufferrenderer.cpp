@@ -269,7 +269,7 @@ const QMatrix4x4 &WBufferRenderer::currentWorldTransform() const
 wlr_buffer *WBufferRenderer::currentBuffer() const
 {
     Q_D(const WBufferRenderer);
-    return d->state.target;
+    return d->state.target.get();
 }
 
 QSize WBufferRenderer::currentBufferSize() const
@@ -283,7 +283,7 @@ QSize WBufferRenderer::currentBufferSize() const
 wlr_buffer *WBufferRenderer::lastBuffer() const
 {
     Q_D(const WBufferRenderer);
-    return d->lastBuffer;
+    return d->lastBuffer.get();
 }
 
 QSize WBufferRenderer::lastBufferSize() const
@@ -346,7 +346,7 @@ WSGTextureProvider *WBufferRenderer::wTextureProvider() const
 
     if (!d->textureProvider) {
         d->textureProvider.reset(new WSGTextureProvider(w));
-        d->textureProvider->setBuffer(d->lastBuffer);
+        d->textureProvider->setBuffer(d->lastBuffer.get());
     }
 
     return d->textureProvider.get();
@@ -421,7 +421,7 @@ bool WBufferRenderer::beginRender(wlr_buffer *target, WGlobal::ColorLoadPolicy m
     // cycle, so a skipped settle fails loudly instead of reusing stale damage.
     d->lastFlushRegion.clear();
     d->lastRenderRegion.clear();
-    d->state.target = target;
+    d->state.target.reset(target);
     d->state.defaultFboRedirected = false;
 
     Q_EMIT beforeRendering();
@@ -458,10 +458,8 @@ bool WBufferRenderer::beginRender(wlr_buffer *target, WGlobal::ColorLoadPolicy m
 void WBufferRenderer::render(const WDamageRegion &bufferAgeDamage)
 {
     Q_D(WBufferRenderer);
-    auto viewport = d->viewport.lock();
-    if (Q_UNLIKELY(!viewport))
-        return;
 
+    auto viewport = d->viewport.lock();
     // The damage this cycle consumes must come from a settle that happened
     // after the previous render; otherwise the viewport still holds the
     // previous frame's damage and the render would silently reuse it.
@@ -631,15 +629,15 @@ void WBufferRenderer::render(const WDamageRegion &bufferAgeDamage)
         // Shared scenes were committed for all outputs by the render window.
         // Independently owned sources commit above. isFull after that is a
         // whole-buffer redraw, not a WPixmanRegion.
-        const WDamageRegion &committed = viewport->damageRegion();
+        const WDamageRegion &viewportDamage = viewport->damageRegion();
         const bool bufferDamageIsFull = bufferAgeDamage.isFull;
 
-        if (!bufferInvertible || committed.isFull) {
+        if (!bufferInvertible || viewportDamage.isFull) {
             d->batchRenderer->setDamage(WDamageRegion(true), WDamageRegion(true), sceneOutputRect);
         } else {
             WPixmanRegion scene = sceneOutputRect.isEmpty()
-                ? committed.region
-                : committed.region & sceneOutputRect;
+                ? viewportDamage.region
+                : viewportDamage.region & sceneOutputRect;
             WPixmanRegion bufferAgeInScene;
 
             if (!softwareRenderer && bufferDamageIsFull)
@@ -659,9 +657,9 @@ void WBufferRenderer::render(const WDamageRegion &bufferAgeDamage)
                 !sceneOutputRect.isEmpty() && (WPixmanRegion(sceneOutputRect) - scene).isEmpty();
             WDamageRegion renderRegion =
                 coversOutput ? WDamageRegion(true) : WDamageRegion(renderRedraw, false);
-            WDamageRegion flushDamage =
+            WDamageRegion damageRegion =
                 sceneCoversOutput ? WDamageRegion(true) : WDamageRegion(scene, false);
-            d->batchRenderer->setDamage(std::move(flushDamage), std::move(renderRegion),
+            d->batchRenderer->setDamage(std::move(damageRegion), std::move(renderRegion),
                                        sceneOutputRect);
         }
     }
@@ -757,18 +755,21 @@ void WBufferRenderer::render(const WDamageRegion &bufferAgeDamage)
     }
 
     if (d->shouldCacheBuffer())
-        wTextureProvider()->setBuffer(d->state.target);
+        wTextureProvider()->setBuffer(d->state.target.get());
 }
 
-void WBufferRenderer::endRender(bool framePresented)
+void WBufferRenderer::endRender()
 {
     Q_D(WBufferRenderer);
-    d->sceneDirty = false;
-    const bool rendered = d->state.target != nullptr;
-    if (d->state.target) {
-        d->lastBuffer = d->state.target;
-        d->state.target = nullptr;
-    }    
+    const bool rendered = d->state.target;
+    if (rendered) {
+        d->sceneDirty = false;
+        d->lastBuffer = d->state.target.get();
+        d->state.target.reset();
+
+        if (auto viewport = d->viewport.lock())
+            viewport->finishFrame();
+    }
 
 #ifndef QT_NO_OPENGL
     auto wd = QQuickWindowPrivate::get(window());
@@ -781,11 +782,6 @@ void WBufferRenderer::endRender(bool framePresented)
         d->state.defaultFboRedirected = false;
     }
 #endif
-
-    if (framePresented && rendered) {
-        if (auto viewport = d->viewport.lock())
-            viewport->finishFrame();
-    }
 
     Q_EMIT afterRendering();
 }
@@ -806,7 +802,7 @@ void WBufferRenderer::updateTextureProvider()
         // Ensure only update the buffer when the "shouldCacheBuffer" state is changed.
         // If the state is not changed, the buffer is update in the WBufferRenderer::render.
         if (!hasCachedBuffer && d->lastBuffer)
-            d->textureProvider->setBuffer(d->lastBuffer);
+            d->textureProvider->setBuffer(d->lastBuffer.get());
     } else {
         d->textureProvider->setBuffer(nullptr);
     }
@@ -947,27 +943,38 @@ void WBufferRenderer::syncDamageTracker()
 bool WBufferRenderer::settleDamage()
 {
     Q_D(WBufferRenderer);
-    auto viewport = d->viewport.lock();
-    if (!viewport || !window())
-        return true;
-    auto *wd = QQuickWindowPrivate::get(window());
-    if (!wd || !wd->context)
-        return true;
 
-    ensureRenderer(wd->context); // syncs the damage mode and viewport
+    auto viewport = d->viewport.lock();
     // A settle happened for this viewport, whatever damage it produced: the
     // next render can rely on consuming post-settle damage.
     d->state.consumedViewportFrameIndex = viewport->frameIndex();
+    ensureRenderer(QQuickWindowPrivate::get(window())->context); // syncs the damage mode and viewport
     if (auto *tracker = d->batchRenderer ? d->batchRenderer->damageTracker() : nullptr) {
         tracker->commit();
         return viewport->isDirty();
+    } else if (d->sceneDirty) {
+        viewport->markFull();
     }
-    // No tracker (damage tracking off, or the software backend): a scene graph
-    // change sets sceneDirty and marks the viewport full, render-parameter and
-    // pixel-size changes only mark the viewport, and endRender() clears both.
-    // Report either; returning true unconditionally made every output redraw
-    // every frame, so the compositor never idled.
-    return d->sceneDirty || viewport->isDirty();
+
+    return viewport->isDirty();
+}
+
+bool WBufferRenderer::damageIsSettled() const
+{
+    Q_D(const WBufferRenderer);
+    auto viewport = d->viewport.lock();
+    if (!viewport)
+        return false;
+    return viewport->frameIndex() == d->state.consumedViewportFrameIndex;
+}
+
+bool WBufferRenderer::isDirty() const
+{
+    Q_D(const WBufferRenderer);
+    auto viewport = d->viewport.lock();
+    if (!viewport)
+        return false;
+    return viewport->isDirty();
 }
 
 void WBufferRenderer::notifySceneGraphChanged()

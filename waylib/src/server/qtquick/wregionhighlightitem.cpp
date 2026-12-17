@@ -272,12 +272,12 @@ WRegionOverlay::OverlayQuads WRegionOverlay::overlayRects(const QRect &outputRec
     return out;
 }
 
-WRegionHighlightItem::WRegionHighlightItem(WOutputViewport *viewport, QQuickItem *host)
-    : QQuickItem(host)
+WRegionHighlightItem::WRegionHighlightItem(WOutputViewport *viewport, QQuickItem *parent)
+    : QQuickItem(parent)
     , m_viewport(viewport)
 {
     Q_ASSERT(viewport);
-    Q_ASSERT(host);
+    Q_ASSERT(parent);
     setObjectName(QStringLiteral("damageHighlight"));
     setFlag(ItemHasContents);
     setZ(1000000);
@@ -285,7 +285,7 @@ WRegionHighlightItem::WRegionHighlightItem(WOutputViewport *viewport, QQuickItem
     setAcceptedMouseButtons(Qt::NoButton);
     setAcceptTouchEvents(false);
     setAcceptHoverEvents(false);
-    if (auto *ctx = qmlContext(host))
+    if (auto *ctx = qmlContext(parent))
         QQmlEngine::setContextForObject(this, ctx);
 
     m_layer = WOutputLayer::qmlAttachedProperties(this);
@@ -308,14 +308,7 @@ WRegionHighlightItem::WRegionHighlightItem(WOutputViewport *viewport, QQuickItem
     // viewport dirty from the item's dirty list, so the output schedules the
     // frame that lets sync() clear the expired quads.
     m_fadeTimer.setSingleShot(true);
-    connect(&m_fadeTimer, &QTimer::timeout, this, [this] {
-        update();
-        // An idle output has no damage that would schedule a frame, so the
-        // expired quads would never be cleared (they stayed highlighted until
-        // something else repainted). Force one frame for this window.
-        if (auto *win = qobject_cast<WOutputRenderWindow*>(window()))
-            win->render();
-    });
+    connect(&m_fadeTimer, &QTimer::timeout, this, &WRegionHighlightItem::update);
 }
 
 void WRegionHighlightItem::addFrame(const WDamageRegion &flush, const WDamageRegion &render)

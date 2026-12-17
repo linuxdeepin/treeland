@@ -59,9 +59,10 @@ private Q_SLOTS:
 
         QSignalSpy rendered(&window, &WOutputRenderWindow::renderEnd);
         auto prepare = [&] {
-            window.update();
             // Both outputs are dirty and ready. Emit frames explicitly rather
             // than dispatching the headless backend's refresh timers.
+            a.update();
+            b.update();
             for (auto *output : outputs)
                 output->handle()->frame_pending = false;
             rendered.clear();

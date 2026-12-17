@@ -450,7 +450,7 @@ private:
     FrameSnap captureDirtyOutput()
     {
         if (m_window)
-            m_window->update();
+            m_window->QQuickWindow::update();
         return captureOutput(false, false);
     }
 

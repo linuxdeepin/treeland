@@ -61,7 +61,31 @@ void WSGViewport::setRenderParameters(const QMatrix4x4 &renderMatrix,
     m_renderMatrix = renderMatrix;
     m_sourceRect = sourceRect;
     m_targetRect = targetRect;
-    m_damageRegion = WDamageRegion(true);
+
+    markFull();
+
+    bool invertible = false;
+    const QMatrix4x4 fromSource = m_renderMatrix.inverted(&invertible);
+    m_forceFullDamage = false;
+
+    if (!invertible) {
+        m_forceFullDamage = true;
+        return;
+    }
+
+    m_sceneRect = fromSource.mapRect(m_sourceRect);
+    if (!qIsFinite(m_sceneRect.left()) || !qIsFinite(m_sceneRect.top())
+        || !qIsFinite(m_sceneRect.right()) || !qIsFinite(m_sceneRect.bottom())) {
+        m_forceFullDamage = true;
+        return;
+    }
+
+    for (int i = 0; i < 16; ++i) {
+        if (!qIsFinite(fromSource.constData()[i])) {
+            m_forceFullDamage = true;
+            return;
+        }
+    }
 }
 
 const QMatrix4x4 &WSGViewport::renderMatrix() const
@@ -81,41 +105,56 @@ QRectF WSGViewport::targetRect() const
 
 bool WSGViewport::isDirty() const
 {
-    if (m_damageRegion.isEmpty())
-        return false;
-    if (isFull() || !m_sourceRect.isValid())
-        return true;
+    return !m_validDamageRegion.isEmpty();
+}
 
-    bool invertible = false;
-    const QMatrix4x4 fromSource = m_renderMatrix.inverted(&invertible);
-    if (!invertible)
-        return true;
-    for (int i = 0; i < 16; ++i) {
-        if (!qIsFinite(fromSource.constData()[i]))
-            return true;
-    }
+WDamageRegion WSGViewport::damageRegion() const
+{
+    return m_validDamageRegion;
+}
 
-    const QRectF sceneRectF = fromSource.mapRect(m_sourceRect);
-    if (!qIsFinite(sceneRectF.left()) || !qIsFinite(sceneRectF.top())
-        || !qIsFinite(sceneRectF.right()) || !qIsFinite(sceneRectF.bottom()))
-        return true;
-    return !(m_damageRegion.region & outerAligned(sceneRectF)).isEmpty();
+bool WSGViewport::isFull() const
+{
+    return m_damageRegion.isFull;
 }
 
 void WSGViewport::markFull()
 {
     m_damageRegion = WDamageRegion(true);
+    m_validDamageRegion = m_damageRegion;
 }
 
 void WSGViewport::addDamage(const WDamageRegion &damage)
 {
+    if (m_damageRegion.isFull)
+        return;
     m_damageRegion += damage;
+
+    // Without valid render parameters (capture viewports and the cursor
+    // viewport use the defaults) there is no scene rectangle to clip against;
+    // keep the damage as-is instead of clipping it away to nothing.
+    if (m_forceFullDamage || !m_sourceRect.isValid()) {
+        m_validDamageRegion = m_damageRegion;
+        return;
+    }
+
+    m_validDamageRegion = m_damageRegion.region & outerAligned(m_sceneRect);
 }
 
 void WSGViewport::finishFrame()
 {
-    m_damageRegion.clear();
+    if (Q_UNLIKELY(!m_forceFullDamage)) {
+        m_damageRegion.clear();
+        m_validDamageRegion.clear();
+    } else {
+        Q_ASSERT(m_damageRegion.isFull);
+    }
     ++m_frameIndex;
+}
+
+quint64 WSGViewport::frameIndex() const
+{
+    return m_frameIndex;
 }
 
 QRect sceneOutputRectFor(const QMatrix4x4 &toBuffer, const QRectF &sourceRect,

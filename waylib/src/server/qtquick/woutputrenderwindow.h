@@ -96,10 +96,9 @@ public:
     static void setDamageHighlightFadeMs(int ms);
 
 public Q_SLOTS:
-    void render();
     void render(WOutputViewport *output, bool doCommit);
-    void update();
     void update(WOutputViewport *output);
+    void scheduleFrame(WOutputViewport *output);
     void setWidth(qreal arg);
     void setHeight(qreal arg);
     void markItemClipRectDirty(QQuickItem *item);
@@ -124,6 +123,8 @@ private:
     friend class WOutputViewport;
     QList<WOutputLayer*> layers(const WOutputViewport *output) const;
     QList<WOutputLayer*> hardwareLayers(const WOutputViewport *output) const;
+
+    W_PRIVATE_SLOT(void requestInspectScene())
 };
 
 WAYLIB_SERVER_END_NAMESPACE
