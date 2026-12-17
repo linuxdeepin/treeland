@@ -1054,6 +1054,7 @@ void WaylandServer::prepareLockScreenTransition(bool isShutdownView)
         return;
     }
     setCurrentMode(CurrentMode::LockScreen);
+    cancelShowDesktop();
     setWorkspaceVisible(false);
 }
 
