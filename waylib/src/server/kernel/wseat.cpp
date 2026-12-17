@@ -935,6 +935,8 @@ void WSeat::setCursor(WCursor *cursor)
             cursor->attachInputDevice(i);
         }
     }
+
+    Q_EMIT cursorChanged();
 }
 
 WCursor *WSeat::cursor() const
@@ -1817,6 +1819,8 @@ void WSeat::destroy(WServer *)
     W_D(WSeat);
     d->dragDestroyListener.disconnect();
 
+    setCursor(nullptr);
+
     // Device key/modifiers listeners were owned by this seat and already
     // dropped by WServer::stop()/detach() via teardown() (virtual keyboards
     // in particular can outlive the seat). Still clear the seat pointer.
@@ -1826,11 +1830,6 @@ void WSeat::destroy(WServer *)
     d->deviceList.clear();
 
     d->filteredKeys.clear();
-
-    // Need not call the DCursor::detachInputDevice on destroy WSeat, so do
-    // call the detachCursor at clear the deviceList after.
-    if (d->cursor)
-        setCursor(nullptr);
 
     // Tear down the keyboard group before destroying the seat. The group
     // keyboard is the seat's active keyboard; wlr_keyboard_group_destroy()
