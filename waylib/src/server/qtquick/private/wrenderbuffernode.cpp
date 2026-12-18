@@ -739,10 +739,13 @@ public:
         rhi = rhi->resolveByOwner(rhi, window);
         Q_ASSERT(rhi);
 
-        const bool hasRotation = renderMatrix.flags().testAnyFlags(QMatrix4x4::Rotation2D | QMatrix4x4::Rotation);
+        // QMatrix4x4::optimize() represents a 180-degree rotation as negative scales.
+        const auto &matrix = renderMatrix;
+        const bool needsTransform = matrix.flags().testAnyFlags(QMatrix4x4::Rotation2D | QMatrix4x4::Rotation)
+            || matrix(0, 0) < 0 || matrix(1, 1) < 0;
         QSize pixelSize;
 
-        if (hasRotation) {
+        if (needsTransform) {
             const QSizeF size = mapSize(m_rect, renderMatrix) * devicePixelRatio;
             if (size.isEmpty()) {
                 reset();
