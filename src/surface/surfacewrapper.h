@@ -328,6 +328,10 @@ public:
     State surfaceState() const;
     void setSurfaceState(State newSurfaceState);
     void setSurfaceStateDirectly(State newSurfaceState);
+    bool beginMaximizeSwipe(bool maximize);
+    void updateMaximizeSwipe(qreal progress);
+    void finishMaximizeSwipe(bool commit);
+    void cancelMaximizeSwipe();
     QBindable<State> bindableSurfaceState();
     bool isNormal() const;
     bool isMaximized() const;
@@ -672,8 +676,10 @@ private:
     void requestSurfaceState(State newSurfaceState, bool animate);
     bool shouldUpdateNormalGeometry() const;
     void abortGeometryAnimation();
+    void restoreMaximizeSwipe();
+    void onSwipeRestoreCommit();
     void resetXdgToplevelSize();
-    void setSurfaceStateValue(State newSurfaceState);
+    void setSurfaceStateValue(State newSurfaceState, std::optional<State> previous = std::nullopt);
     void applyShellSurfaceState();
     void syncXWaylandShellState();
     Q_SLOT void onAnimationReady();
@@ -737,6 +743,14 @@ private:
     QPointer<QQuickItem> m_titleBar;
     QPointer<QQuickItem> m_decoration;
     QPointer<QQuickItem> m_geometryAnimation;
+    struct MaximizeSwipe {
+        State origin;
+        State previous;
+        TileMode tileMode;
+        std::optional<quint32> restoreSerial = std::nullopt;
+        QMetaObject::Connection restoreCommit = {};
+    };
+    std::optional<MaximizeSwipe> m_maximizeSwipe;
     QPointer<QQuickItem> m_coverContent;
     QPointer<QQuickItem> m_prelaunchSplash; // Pre-launch splash item
     QList<WOutput *> m_prelaunchOutputs;    // Outputs for pre-launch splash
