@@ -305,7 +305,7 @@ Item {
                             return;
                         if (hovered) {
                             surfaceItemDelegate.forceActiveFocus()
-                        } else {
+                        } else if (surfaceItemDelegate.activeFocus) {
                             root.forceActiveFocus()
                         }
                     }
