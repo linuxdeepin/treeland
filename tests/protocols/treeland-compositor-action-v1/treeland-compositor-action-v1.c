@@ -9,6 +9,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include "xdg-toplevel-client.h"
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
 extern int compositor_action_global_exists(void *data);
 extern void compositor_action_get_workspace_index(void *data);
@@ -194,6 +197,194 @@ static int destroy_action(struct test_ctx *ctx)
     return 1;
 }
 
+
+extern void compositor_action_read_focus(void *data);
+extern void compositor_action_activate_window(void *data);
+
+struct focus_events {
+    struct wl_surface *current;
+    unsigned int enters;
+    unsigned int leaves;
+};
+
+static void focus_keymap(void *data, struct wl_keyboard *keyboard,
+                         uint32_t format, int32_t fd, uint32_t size)
+{
+    (void)data; (void)keyboard; (void)format; (void)size;
+    close(fd);
+}
+
+static void focus_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                        struct wl_surface *surface, struct wl_array *keys)
+{
+    (void)keyboard; (void)serial; (void)keys;
+    struct focus_events *events = data;
+    events->current = surface;
+    ++events->enters;
+}
+
+static void focus_leave(void *data, struct wl_keyboard *keyboard,
+                        uint32_t serial, struct wl_surface *surface)
+{
+    (void)keyboard; (void)serial;
+    struct focus_events *events = data;
+    if (events->current == surface)
+        events->current = NULL;
+    ++events->leaves;
+}
+
+static void focus_key(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                      uint32_t time, uint32_t key, uint32_t state)
+{
+    (void)data; (void)keyboard; (void)serial; (void)time; (void)key; (void)state;
+}
+
+static void focus_modifiers(void *data, struct wl_keyboard *keyboard,
+                            uint32_t serial, uint32_t depressed,
+                            uint32_t latched, uint32_t locked, uint32_t group)
+{
+    (void)data; (void)keyboard; (void)serial;
+    (void)depressed; (void)latched; (void)locked; (void)group;
+}
+
+static void focus_repeat_info(void *data, struct wl_keyboard *keyboard,
+                              int32_t rate, int32_t delay)
+{
+    (void)data; (void)keyboard; (void)rate; (void)delay;
+}
+
+static const struct wl_keyboard_listener focus_listener = {
+    .keymap = focus_keymap,
+    .enter = focus_enter,
+    .leave = focus_leave,
+    .key = focus_key,
+    .modifiers = focus_modifiers,
+    .repeat_info = focus_repeat_info,
+};
+
+static void desktop_configure(void *data, struct zwlr_layer_surface_v1 *layer,
+                              uint32_t serial, uint32_t width, uint32_t height)
+{
+    (void)width; (void)height;
+    int *configured = data;
+    *configured = 1;
+    zwlr_layer_surface_v1_ack_configure(layer, serial);
+}
+
+static void desktop_closed(void *data, struct zwlr_layer_surface_v1 *layer)
+{
+    (void)layer;
+    *(int *)data = -1;
+}
+
+static const struct zwlr_layer_surface_v1_listener desktop_listener = {
+    .configure = desktop_configure,
+    .closed = desktop_closed,
+};
+
+static int read_focus(struct test_ctx *ctx, struct wl_surface *surface,
+                      struct compositor_focus_state *state)
+{
+    *state = (struct compositor_focus_state) {
+        .surface_id = wl_proxy_get_id((struct wl_proxy *)surface),
+    };
+    return wl_display_roundtrip(ctx->display) >= 0
+        && invoke_on_server_thread(compositor_action_read_focus, state)
+        && state->found;
+}
+
+static int show_desktop_focus_handoff(struct test_ctx *ctx)
+{
+    struct xdg_toplevel_client window = {0}, other = {0};
+    struct focus_events events = {0};
+    struct compositor_focus_state state = {0};
+    struct wl_seat *seat = client_bind(&ctx->connection, "wl_seat", &wl_seat_interface, 4);
+    struct wl_keyboard *keyboard = seat ? wl_seat_get_keyboard(seat) : NULL;
+    struct zwlr_layer_shell_v1 *shell = client_bind(
+        &ctx->connection, "zwlr_layer_shell_v1", &zwlr_layer_shell_v1_interface, 4);
+    struct wl_surface *desktop = NULL;
+    struct zwlr_layer_surface_v1 *layer = NULL;
+    int configured = 0, success = 0;
+    unsigned int stage = 1;
+    if (!keyboard || !shell)
+        goto done;
+    wl_keyboard_add_listener(keyboard, &focus_listener, &events);
+    if (!xdg_toplevel_client_create_with_solid_buffer(
+            &ctx->connection, &window, 200, 150, 0xff445566))
+        goto done;
+
+    desktop = wl_compositor_create_surface(window.compositor);
+    layer = zwlr_layer_shell_v1_get_layer_surface(
+        shell, desktop, NULL, ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, "dde-shell/desktop");
+    zwlr_layer_surface_v1_add_listener(layer, &desktop_listener, &configured);
+    zwlr_layer_surface_v1_set_size(layer, 200, 150);
+    zwlr_layer_surface_v1_set_keyboard_interactivity(
+        layer, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND);
+    wl_surface_commit(desktop);
+    stage = 2;
+    if (wl_display_roundtrip(ctx->display) < 0 || configured != 1)
+        goto done;
+    wl_surface_attach(desktop, window.buffer, 0, 0);
+    wl_surface_damage(desktop, 0, 0, 200, 150);
+    wl_surface_commit(desktop);
+    if (!read_focus(ctx, window.surface, &state)
+        || !invoke_on_server_thread(compositor_action_activate_window, &state)
+        || !read_focus(ctx, window.surface, &state)
+        || !state.active || !state.focused || events.current != window.surface)
+        goto done;
+
+    unsigned int leaves_before = events.leaves;
+    unsigned int enters_before = events.enters;
+    trigger_show_desktop(ctx);
+    stage = 3;
+    if (!read_focus(ctx, desktop, &state) || !state.focused || !state.no_active_window
+        || events.current != desktop || events.leaves <= leaves_before
+        || events.enters <= enters_before)
+        goto done;
+    if (!read_focus(ctx, window.surface, &state) || state.active)
+        goto done;
+
+    trigger_show_desktop(ctx);
+    stage = 4;
+    if (!read_focus(ctx, window.surface, &state) || !state.active || !state.focused
+        || events.current != window.surface)
+        goto done;
+
+    trigger_show_desktop(ctx);
+    stage = 5;
+    if (!read_focus(ctx, desktop, &state) || !state.focused || !state.no_active_window)
+        goto done;
+    if (!xdg_toplevel_client_create_with_solid_buffer(
+            &ctx->connection, &other, 200, 150, 0xff667788)
+        || !read_focus(ctx, other.surface, &state)
+        || !invoke_on_server_thread(compositor_action_activate_window, &state))
+        goto done;
+    stage = 6;
+    if (!read_focus(ctx, other.surface, &state) || !state.active || !state.focused
+        || events.current != other.surface
+        || production_show_desktop_state(ctx) != PROD_DESKTOP_NORMAL)
+        goto done;
+    success = 1;
+
+done:
+    if (!success)
+        fprintf(stderr, "show-desktop focus failure at stage %u: found=%d active=%d "
+                "focused=%d no-active=%d enters=%u leaves=%u\n", stage, state.found,
+                state.active, state.focused, state.no_active_window, events.enters, events.leaves);
+    if (production_show_desktop_state(ctx) == PROD_DESKTOP_SHOW) {
+        trigger_show_desktop(ctx);
+        wl_display_roundtrip(ctx->display);
+    }
+    if (layer) zwlr_layer_surface_v1_destroy(layer);
+    if (desktop) wl_surface_destroy(desktop);
+    xdg_toplevel_client_destroy(&other);
+    xdg_toplevel_client_destroy(&window);
+    if (shell) zwlr_layer_shell_v1_destroy(shell);
+    if (keyboard) wl_keyboard_release(keyboard);
+    if (seat) wl_seat_destroy(seat);
+    return success;
+}
+
 static const struct test_case cases[] = {
     { "action.bind", bind_action },
     { "action.trigger.workspace_2", trigger_workspace_2 },
@@ -210,6 +401,7 @@ static const struct test_case cases[] = {
     { "action.show_desktop.shown", show_desktop_state_is_show },
     { "action.trigger.show_desktop.again", trigger_show_desktop },
     { "action.show_desktop.restored", show_desktop_state_is_normal },
+    { "action.show_desktop.focus_handoff_and_restore", show_desktop_focus_handoff },
     { "action.trigger.unsupported.zoom", trigger_unsupported },
     { "action.trigger.unknown_value", trigger_unknown },
     { "action.connection.alive_after_ignored", connection_alive },
