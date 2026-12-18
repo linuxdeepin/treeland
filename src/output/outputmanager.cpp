@@ -693,6 +693,9 @@ void OutputManager::processOutputAdded(WOutput *output)
 
 void OutputManager::outputAdded(WOutput *output)
 {
+    if (m_backend && m_backend->isSessionActive())
+        m_primarySavedForVtSwitch = false;
+
     if (!output || outputFor(output) || m_pendingOutputs.contains(output)
         || m_initialOutputs.contains(output)) {
         return;
@@ -1005,7 +1008,6 @@ void OutputManager::outputRemoved(WOutput *output)
     // output it is told about was the primary one.
     const bool removedWasPrimary = m_rootContainer->primaryOutput() == o;
     removeFromRootContainer(o);
-    const bool removedConfiguredSingleOutput = onScreenRemoved(o, surfaces, removedWasPrimary);
     // When the seat becomes inactive (e.g. VT switch), wlroots tears down every
     // DRM output synchronously. The restore below re-enables the remaining
     // outputs, but no DRM commit can succeed while the session is inactive, so
@@ -1014,6 +1016,8 @@ void OutputManager::outputRemoved(WOutput *output)
     // the session becomes active again.
     const bool backendSessionInactive =
         m_backend && m_backend->session() && !m_backend->isSessionActive();
+    const bool removedConfiguredSingleOutput =
+        onScreenRemoved(o, surfaces, removedWasPrimary, backendSessionInactive);
     if (removedConfiguredSingleOutput && !backendSessionInactive) {
         // Keep the unavailable output as the configured single-output target.
         // The remaining outputs are enabled only as a temporary fallback.
@@ -2721,8 +2725,18 @@ void OutputManager::markScreenAsPrimaryIntent(Output *output)
 {
     const QString id = output->getOutputId();
     if (!id.isEmpty()) {
-        m_primaryRestoreIntents[id] = true;
+        m_primaryRestoreIntents.insert(id);
     }
+}
+
+bool OutputManager::consumePrimaryRestoreIntent(const QString &id)
+{
+    const bool wasPrimary = m_primaryRestoreIntents.remove(id);
+    if (id == m_primaryOutputIdBeforeVtSwitch) {
+        m_primaryOutputIdBeforeVtSwitch.clear();
+        return true;
+    }
+    return wasPrimary;
 }
 
 void OutputManager::restoreScreenAsPrimary(Output *output)
@@ -2753,40 +2767,42 @@ void OutputManager::onScreenAdded(Output *output, const QList<SurfaceWrapper *> 
     }
 
     const QString id = output->getOutputId();
-    const bool wasPrimary = m_primaryRestoreIntents.value(id);
+    const bool wasPrimary = consumePrimaryRestoreIntent(id);
     const bool hasPrimaryOutput = m_rootContainer->primaryOutput() != nullptr;
 
     if (id == m_config->singleOutputId()) {
         restoreConfiguredSingleOutput(surfaces);
-        m_primaryRestoreIntents.remove(id);
         return;
     }
 
     if (wasPrimary && m_mode == Mode::Extension && hasPrimaryOutput) {
         restoreScreenAsPrimary(output);
     }
-
-    m_primaryRestoreIntents.remove(id);
 }
 
 bool OutputManager::onScreenRemoved(Output *output,
                                     const QList<SurfaceWrapper *> &surfaces,
-                                    bool wasPrimary)
+                                    bool wasPrimary,
+                                    bool backendSessionInactive)
 {
     if (!output || !m_rootContainer) {
         return false;
     }
 
-    const bool wasPrimaryBeforeRemoval = m_primaryRestoreIntents.value(output->getOutputId());
-
     if (output->getOutputId() == m_config->singleOutputId()) {
         return true;
     }
 
-    // Only a screen that was primary *and* left no primary behind (it was the last
-    // output) is restored as primary when it comes back. A multi-screen primary
-    // removal keeps the remaining primary in charge, as it always did.
-    if (wasPrimary && !wasPrimaryBeforeRemoval && !m_rootContainer->primaryOutput()) {
+    // During a VT switch only the first removed primary is the user's choice.
+    // Subsequent primaries are temporary replacements during DRM teardown.
+    if (wasPrimary && backendSessionInactive && m_mode == Mode::Extension
+        && m_config->singleOutputId().isEmpty()) {
+        if (!m_primarySavedForVtSwitch) {
+            m_primaryOutputIdBeforeVtSwitch = output->getOutputId();
+            m_primarySavedForVtSwitch = true;
+        }
+    } else if (wasPrimary && !m_rootContainer->primaryOutput()) {
+        // On ordinary unplug, keep the remaining primary if there is one.
         markScreenAsPrimaryIntent(output);
     }
 
@@ -2834,11 +2850,8 @@ void OutputManager::onScreenEnabled(Output *output)
         return;
     }
 
-    const QString id = output->getOutputId();
-    const bool wasPrimary = m_primaryRestoreIntents.value(id);
+    const bool wasPrimary = consumePrimaryRestoreIntent(output->getOutputId());
     if (wasPrimary && m_mode == Mode::Extension && m_rootContainer->primaryOutput()) {
         restoreScreenAsPrimary(output);
     }
-
-    m_primaryRestoreIntents.remove(id);
 }
