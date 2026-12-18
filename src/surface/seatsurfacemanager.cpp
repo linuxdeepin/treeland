@@ -27,6 +27,7 @@
 #include <wlr_all.h>
 
 #include <QDateTime>
+#include <QMarginsF>
 #include <QTimer>
 
 WAYLIB_SERVER_USE_NAMESPACE
@@ -234,6 +235,13 @@ void SeatSurfaceManager::beginMoveResize(SurfaceWrapper *surface, Qt::Edges edge
     m_moveResizeState.surface = surface;
     m_moveResizeState.edges = edges;
     m_moveResizeState.startGeometry = surface->geometry();
+    if (m_seat && m_seat->cursor()) {
+        m_moveResizeState.initialPosition = m_seat->cursor()->position();
+        m_moveResizeState.hasInitialPosition = true;
+    } else {
+        m_moveResizeState.initialPosition = QPointF();
+        m_moveResizeState.hasInitialPosition = false;
+    }
     m_moveResizeState.settingPositionFlag = false;
     m_moveResizeState.detectedTileMode = SurfaceWrapper::TileMode::None;
     m_moveResizeState.edgeTilePreviewActive = false;
@@ -277,10 +285,36 @@ void SeatSurfaceManager::doMoveResize(const QPointF &delta)
             targetSize = applyResizeClamp(targetSize);
         surface->resize(targetSize);
     } else {
-        auto newPos = m_moveResizeState.startGeometry.topLeft() + delta;
-        QPointF alignedPos = surface->alignToPixelGrid(newPos);
-        surface->setPosition(alignedPos);
+        surface->setPosition(surface->alignToPixelGrid(
+            anchoredPosition(m_moveResizeState.initialPosition + delta, surface->size())));
     }
+}
+
+QPointF SeatSurfaceManager::anchoredPosition(const QPointF &cursor, const QSizeF &size) const
+{
+    const QRectF &startGeo = m_moveResizeState.startGeometry;
+    const QSizeF startSize = startGeo.size();
+    constexpr qreal kGrabBoundsMargin = 2.0;
+    const QRectF grabBounds = startGeo.marginsAdded(
+        QMarginsF(kGrabBoundsMargin, kGrabBoundsMargin, kGrabBoundsMargin, kGrabBoundsMargin));
+    if (!m_moveResizeState.hasInitialPosition
+        || size == startSize
+        || startSize.width() <= 0 || startSize.height() <= 0
+        || size.width() <= 0 || size.height() <= 0
+        || !grabBounds.contains(m_moveResizeState.initialPosition)) {
+        // Fixed-size drag or no usable in-window grab point: plain offset drag.
+        return startGeo.topLeft() + (cursor - m_moveResizeState.initialPosition);
+    }
+    const qreal grabRatioX = qBound<qreal>(
+        0.0,
+        (m_moveResizeState.initialPosition.x() - startGeo.left()) / startSize.width(),
+        1.0);
+    const qreal grabRatioY = qBound<qreal>(
+        0.0,
+        (m_moveResizeState.initialPosition.y() - startGeo.top()) / startSize.height(),
+        1.0);
+    return QPointF(cursor.x() - grabRatioX * size.width(),
+                   cursor.y() - grabRatioY * size.height());
 }
 
 void SeatSurfaceManager::endMoveResize(bool alignLayerPosition,
@@ -304,6 +338,7 @@ void SeatSurfaceManager::endMoveResize(bool alignLayerPosition,
     m_moveResizeState.edges = Qt::Edges();
     m_moveResizeState.startGeometry = QRectF();
     m_moveResizeState.initialPosition = QPointF();
+    m_moveResizeState.hasInitialPosition = false;
     m_moveResizeState.settingPositionFlag = false;
     m_moveResizeState.detectedTileMode = SurfaceWrapper::TileMode::None;
     m_moveResizeState.edgeTilePreviewActive = false;
