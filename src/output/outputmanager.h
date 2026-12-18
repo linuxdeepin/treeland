@@ -127,7 +127,8 @@ private:
     void onScreenAdded(Output *output, const QList<SurfaceWrapper *> &surfaces);
     bool onScreenRemoved(Output *output,
                          const QList<SurfaceWrapper *> &surfaces,
-                         bool wasPrimary);
+                         bool wasPrimary,
+                         bool backendSessionInactive);
     void onScreenDisabled(Output *output, const QList<SurfaceWrapper *> &surfaces);
     void onScreenEnabled(Output *output);
 
@@ -200,6 +201,7 @@ private:
     void finishInitialOutputScanIfReady();
     Output *findFirstAvailableOutput(Output *excludeOutput) const;
     void markScreenAsPrimaryIntent(Output *output);
+    bool consumePrimaryRestoreIntent(const QString &id);
     void restoreScreenAsPrimary(Output *output);
     void switchPrimaryOutput(Output *from, Output *to, const QList<SurfaceWrapper *> &surfaces);
     void onPrimaryOutputConfigChanged();
@@ -230,7 +232,9 @@ private:
     // goes through here too, so reads observe the last write without waiting
     // for that echo.
     QHash<QString, OutputGroupMemberInfo> m_groupMembership;
-    QMap<QString, bool> m_primaryRestoreIntents;
+    QSet<QString> m_primaryRestoreIntents;
+    QString m_primaryOutputIdBeforeVtSwitch;
+    bool m_primarySavedForVtSwitch = false;
     QString m_mirrorDelegatedPrimaryId;
     QList<Output *> m_outputs;
     QList<WAYLIB_SERVER_NAMESPACE::WOutput *> m_initialOutputs;

@@ -28,8 +28,11 @@ void SessionOutputChannel::setScale(WAYLIB_SERVER_NAMESPACE::WOutput *output, qr
 
 void SessionOutputChannel::setPrimary(Output *output)
 {
-    if (isActive())
+    if (isActive()) {
+        m_hardware->m_primaryRestoreIntents.clear();
+        m_hardware->m_primaryOutputIdBeforeVtSwitch.clear();
         m_root->setPrimaryOutput(output, true);
+    }
 }
 
 void SessionOutputChannel::applyColor(Output *output, qreal brightness, uint32_t temperature,
