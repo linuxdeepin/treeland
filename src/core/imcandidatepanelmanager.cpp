@@ -32,7 +32,6 @@ IMCandidatePanelManager::IMCandidatePanelManager(
     QObject *parent)
     : QObject(parent)
     , m_shellHandler(shellHandler)
-    , m_inputMethodHelper(inputMethodHelper)
 {
     connect(m_shellHandler,
             &ShellHandler::surfaceWrapperAboutToRemove,
@@ -40,6 +39,7 @@ IMCandidatePanelManager::IMCandidatePanelManager(
             [this](SurfaceWrapper *wrapper) {
                 m_imCandidatePanels.removeAll(wrapper);
             });
+    setInputMethodHelper(inputMethodHelper);
 }
 
 #ifndef DISABLE_XWAYLAND
@@ -152,25 +152,36 @@ void IMCandidatePanelManager::applyIMCandidatePanel(SurfaceWrapper *wrapper)
 
     m_imCandidatePanels.append(wrapper);
 
-    connect(wrapper,
-            &SurfaceWrapper::normalGeometryChanged,
-            this,
-            &IMCandidatePanelManager::onIMCandidatePanelGeometryChanged);
+    connect(wrapper, &SurfaceWrapper::widthChanged, this, &IMCandidatePanelManager::updatePanelPositions);
+    connect(wrapper, &SurfaceWrapper::heightChanged, this, &IMCandidatePanelManager::updatePanelPositions);
 
-    applyInitialPositionAtCursor();
+    updatePanelPositions();
 }
 
 void IMCandidatePanelManager::setInputMethodHelper(WAYLIB_SERVER_NAMESPACE::WInputMethodHelper *helper)
 {
+    if (m_inputMethodHelper == helper)
+        return;
+
+    if (m_inputMethodHelper) {
+        disconnect(m_inputMethodHelper,
+                   &WAYLIB_SERVER_NAMESPACE::WInputMethodHelper::textInputCursorRectChanged,
+                   this,
+                   &IMCandidatePanelManager::updatePanelPositions);
+    }
     m_inputMethodHelper = helper;
+    if (helper) {
+        connect(helper,
+                &WAYLIB_SERVER_NAMESPACE::WInputMethodHelper::textInputCursorRectChanged,
+                this,
+                &IMCandidatePanelManager::updatePanelPositions);
+    }
+    updatePanelPositions();
 }
 
-void IMCandidatePanelManager::applyInitialPositionAtCursor()
+void IMCandidatePanelManager::updatePanelPositions()
 {
-    if (!m_inputMethodHelper)
-        return;
-    auto cursorRect = m_inputMethodHelper->textInputCursorRect();
-    if (cursorRect.isEmpty() || m_imCandidatePanels.isEmpty())
+    if (m_imCandidatePanels.isEmpty() || !m_inputMethodHelper)
         return;
 
     auto *focusSurface = m_inputMethodHelper->textInputFocusSurface();
@@ -182,61 +193,9 @@ void IMCandidatePanelManager::applyInitialPositionAtCursor()
     if (!focusWrapper)
         return;
 
-    auto *output = focusWrapper->ownsOutput();
-    if (!output)
-        return;
-
-    QPointF pos;
-    auto wrapperPos = focusWrapper->mapToGlobal(QPointF(0, 0));
-    auto *shellSurface = focusWrapper->shellSurface();
-    const QPointF contentOffset = shellSurface
-        ? shellSurface->getContentGeometry().topLeft() : QPointF(0, 0);
-    pos.setX(wrapperPos.x() + cursorRect.x() - contentOffset.x());
-    pos.setY(wrapperPos.y() + cursorRect.y() - contentOffset.y()
-             + cursorRect.height() + focusWrapper->titlebarGeometry().height());
-
-    arrangeIMCandidatePanels(output, pos);
-}
-
-void IMCandidatePanelManager::arrangeIMCandidatePanels(Output *output, const QPointF &basePos)
-{
-    for (auto *wrapper : m_imCandidatePanels) {
-        auto normalGeo = wrapper->normalGeometry();
-        // Wait for geometry to be valid before arranging
-        if (normalGeo.isEmpty())
-            continue;
-
-        auto pos = basePos;
-        output->adjustToOutputBounds(pos, normalGeo, output->geometry());
-        wrapper->moveNormalGeometryInOutput(pos);
-    }
-}
-
-void IMCandidatePanelManager::onIMCandidatePanelGeometryChanged()
-{
-    if (m_imCandidatePanels.isEmpty() || !m_inputMethodHelper)
-        return;
-
-    auto *focusSurface = m_inputMethodHelper->textInputFocusSurface();
-    auto *rootContainer = m_shellHandler->rootSurfaceContainer();
-    auto *focusWrapper = focusSurface ? rootContainer->getSurface(focusSurface) : nullptr;
-    if (!focusWrapper)
-        return;
-    auto *output = focusWrapper->ownsOutput();
-    if (!output)
-        return;
-
-    QPointF pos;
-    auto wrapperPos = focusWrapper->mapToGlobal(QPointF(0, 0));
-    auto cursorRect = m_inputMethodHelper->textInputCursorRect();
-    auto *shellSurface = focusWrapper->shellSurface();
-    const QPointF contentOffset = shellSurface
-        ? shellSurface->getContentGeometry().topLeft() : QPointF(0, 0);
-    pos.setX(wrapperPos.x() + cursorRect.x() - contentOffset.x());
-    pos.setY(wrapperPos.y() + cursorRect.y() - contentOffset.y()
-             + cursorRect.height() + focusWrapper->titlebarGeometry().height());
-
-    arrangeIMCandidatePanels(output, pos);
+    const auto cursorRect = m_inputMethodHelper->textInputCursorRect();
+    for (auto *wrapper : std::as_const(m_imCandidatePanels))
+        Output::arrangeInputPopup(wrapper, focusWrapper, cursorRect);
 }
 
 #ifndef DISABLE_XWAYLAND
