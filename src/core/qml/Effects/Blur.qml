@@ -29,6 +29,9 @@ Item {
     property Item effectContent: blitterLoader.item?.effectContent ?? null
     property bool contentOffscreen: false
     property bool effectEnabled: true
+    // Geometric slope cap fed to the glass shader (refractionMaxTan) and to
+    // damageExpansion below. Single source so the two can never desync.
+    property real refractionMaxTan: 3.3
     readonly property Item content: blitterLoader.item?.content ?? null
     property alias offscreen: root.contentOffscreen
     // Child items render as an overlay above the blur/glass layer and persist when the blitter unloads.
@@ -50,6 +53,19 @@ Item {
             // root.contentOffscreen); setting it false paints the raw unblurred
             // texture over the effect output.
             smooth: true
+            // Worst-case backdrop margin: the full MultiEffect pyramid radius at
+            // blur 1.0 (blurMax scaled by blurMultiplier) plus the Liquid Glass
+            // refraction reach min(bezel * 0.85, thickness * 0.75), capped at 48px
+            // (maxDisp in liquidglass.frag). blurAmount animates, so the margin must
+            // not shrink with it; glass refracts even at blurAmount 0.
+            damageExpansion: (root.blurMax > 0
+                              ? Math.ceil(root.blurMax * (1 + Math.max(root.multiplier, 0)))
+                              : 0)
+                             + (root.glassEnabled
+                                ? Math.max(2, Math.ceil(Math.min(Math.min((root.effectConfig?.glassBezel ?? 30) * 0.85,
+                                                                          (root.effectConfig?.glassThickness ?? 30) * 0.75),
+                                                                 48) * Math.max(root.refractionMaxTan / 2.75, 1)))
+                                : 0)
 
             readonly property Item effectContent: contentLoader
 
@@ -84,7 +100,7 @@ Item {
                     saturation: root.saturation
                     contentEdgePull: 0.0
                     contentRampEnd: 0.0
-                    refractionMaxTan: 3.3
+                    refractionMaxTan: root.refractionMaxTan
                     profilePower: root.effectConfig?.glassProfilePower ?? 2.0
                     innerShadow: 0.0
                 }

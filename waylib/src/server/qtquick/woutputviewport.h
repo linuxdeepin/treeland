@@ -14,6 +14,7 @@ WAYLIB_SERVER_BEGIN_NAMESPACE
 class WOutputViewportPrivate;
 class WSGTextureProvider;
 class WOutputLayer;
+class WBufferRenderer;
 class WAYLIB_SERVER_EXPORT WOutputViewport : public QQuickItem, public virtual WTextureProviderProvider
 {
     Q_OBJECT
@@ -41,6 +42,11 @@ public:
     ~WOutputViewport();
 
     Q_INVOKABLE void invalidate();
+
+    // The renderer that draws this viewport. Public so consumers (e.g. the
+    // damage recorder) can read the frame's output buffer and damage without
+    // reaching into waylib's private headers.
+    WBufferRenderer *bufferRenderer() const;
 
     bool isTextureProvider() const override;
     QSGTextureProvider *textureProvider() const override;

@@ -39,6 +39,8 @@ _treeland_debug()
         'top:Live window table'
         'events:Live input event stream'
         'watch:Watch one window'
+        'login:Submit credentials to DDM from stdin'
+        'unlock:Clear Treeland lock state without authentication'
         'no-auth:Open the debug socket to every user for 30 minutes'
         'listen:Expose the CLI over HTTP and WebSocket'
         'debug:Read or write the remoteDebug switch'
