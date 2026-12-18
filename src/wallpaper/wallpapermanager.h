@@ -52,6 +52,11 @@ public:
                             TreelandWallpaperInterfaceV1::WallpaperRoles roles,
                             TreelandWallpaperInterfaceV1::WallpaperType type);
     QMap<QString, TreelandWallpaperInterfaceV1::WallpaperType> globalValidWallpaper(wlr_output *excludedOutput = nullptr);
+    struct WallpaperInfo {
+        QString source;
+        TreelandWallpaperInterfaceV1::WallpaperType type;
+    };
+    WallpaperInfo newWorkspaceWallpaper(wlr_output *output);
     void syncAddWorkspace();
     void removeOutputWallpaper(wlr_output *output);
     QString desktopWallpaper(WOutput *output, WorkspaceModel *workspace);
@@ -78,6 +83,7 @@ public:
     void refresh();
 
 private:
+    WallpaperInfo resolveWallpaperInfo(const WallpaperOutputConfig &config) const;
     TreelandUserConfig *const m_config;
     Workspace *const m_workspace;
     const Services m_services;

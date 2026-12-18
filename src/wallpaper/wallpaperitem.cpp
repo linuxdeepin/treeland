@@ -151,6 +151,22 @@ void WallpaperItem::slowDown()
     interface->slowDown();
 }
 
+bool WallpaperItem::newWorkspacePreview() const
+{
+    return m_newWorkspacePreview;
+}
+
+void WallpaperItem::setNewWorkspacePreview(bool preview)
+{
+    if (m_newWorkspacePreview == preview) {
+        return;
+    }
+
+    m_newWorkspacePreview = preview;
+    Q_EMIT newWorkspacePreviewChanged();
+    updateSurface();
+}
+
 void WallpaperItem::handleCurrentuserChanged()
 {
     updateSurface();
@@ -167,11 +183,11 @@ void WallpaperItem::updateSurface()
         return;
     }
 
-    if (wallpaperRole() == Desktop && !workspace()) {
+    if (wallpaperRole() == Desktop && !workspace() && !newWorkspacePreview()) {
         return;
     }
 
-    auto *manager = workspace() && wallpaperRole() == Desktop
+    auto *manager = workspace() && wallpaperRole() == Desktop && !newWorkspacePreview()
         ? workspace()->workspaceManager()->wallpaperManager()
         : WaylandServer::instance()->wallpaperManager();
     if (!manager)
@@ -193,7 +209,9 @@ void WallpaperItem::updateSurface()
     }
 
     if (wallpaperRole() == Desktop) {
-        const QString source = manager->desktopWallpaper(output(), workspace());
+        const QString source = newWorkspacePreview()
+            ? manager->newWorkspaceWallpaper(output()->handle()).source
+            : manager->desktopWallpaper(output(), workspace());
         if (source.isEmpty())
             return;
         auto *interface = TreelandWallpaperSurfaceInterfaceV1::get(source);

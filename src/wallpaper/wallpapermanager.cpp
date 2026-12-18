@@ -77,6 +77,7 @@ WallpaperManager::WallpaperManager(TreelandUserConfig *config, Workspace *worksp
     , m_services(std::move(services))
 {
     connect(m_workspace, &Workspace::workspaceAdded, this, &WallpaperManager::syncAddWorkspace);
+    connect(m_workspace, &Workspace::countChanged, this, &WallpaperManager::updateWallpaper);
     connect(m_config, &TreelandUserConfig::wallpaperConfigChanged,
             this, &WallpaperManager::loadWallpaperConfig);
     connect(m_config, &TreelandUserConfig::configInitializeSucceed,
@@ -182,29 +183,25 @@ void WallpaperManager::ensureWallpaperConfigForOutput(Output *output)
         const QString defaultBackground = m_config->defaultBackground();
 
         WallpaperOutputConfig outputConfig;
-        const bool hasReferenceConfig = !m_wallpaperConfig.isEmpty()
-            && !m_wallpaperConfig.constLast().workspaces.isEmpty();
-        if (hasReferenceConfig) {
-            const WallpaperOutputConfig &refConfig = m_wallpaperConfig.constLast();
-            outputConfig.lockscreenWallpaper = refConfig.lockscreenWallpaper;
-            outputConfig.lockScreenWallpapertype = refConfig.lockScreenWallpapertype;
+        const WallpaperOutputConfig *refConfig = m_wallpaperConfig.isEmpty()
+            ? nullptr
+            : &m_wallpaperConfig.constLast();
+        if (refConfig) {
+            outputConfig.lockscreenWallpaper = refConfig->lockscreenWallpaper;
+            outputConfig.lockScreenWallpapertype = refConfig->lockScreenWallpapertype;
         } else {
             applyDefaultWallpaper(defaultBackground,
                                   outputConfig.lockscreenWallpaper,
                                   outputConfig.lockScreenWallpapertype);
         }
         outputConfig.outputName = output->getOutputId();
+        const WallpaperInfo workspaceWallpaper = refConfig
+            ? resolveWallpaperInfo(*refConfig)
+            : resolveWallpaperInfo(WallpaperOutputConfig{});
         for (int i = 0; i < m_workspace->count(); i++) {
             WallpaperWorkspaceConfig workspaceConfig;
-            if (hasReferenceConfig) {
-                const WallpaperWorkspaceConfig &refWorkspaceConfig = m_wallpaperConfig.constLast().workspaces.constFirst();
-                workspaceConfig.desktopWallpaper = refWorkspaceConfig.desktopWallpaper;
-                workspaceConfig.desktopWallpapertype = refWorkspaceConfig.desktopWallpapertype;
-            } else {
-                applyDefaultWallpaper(defaultBackground,
-                                      workspaceConfig.desktopWallpaper,
-                                      workspaceConfig.desktopWallpapertype);
-            }
+            workspaceConfig.desktopWallpaper = workspaceWallpaper.source;
+            workspaceConfig.desktopWallpapertype = workspaceWallpaper.type;
             workspaceConfig.workspaceId = i;
             outputConfig.workspaces.append(workspaceConfig);
         }
@@ -216,12 +213,12 @@ void WallpaperManager::ensureWallpaperConfigForOutput(Output *output)
 
         for (WallpaperOutputConfig &outputConfig : m_wallpaperConfig) {
             if (outputConfig.outputName == outputId) {
-                const WallpaperWorkspaceConfig refConfig = outputConfig.workspaces.first();
+                const WallpaperInfo workspaceWallpaper = resolveWallpaperInfo(outputConfig);
                 for (int i = 0; i < m_workspace->count(); i++) {
                     if (!outputConfig.containsWorkspace(i)) {
                         WallpaperWorkspaceConfig wsConfig;
-                        wsConfig.desktopWallpaper = refConfig.desktopWallpaper;
-                        wsConfig.desktopWallpapertype = refConfig.desktopWallpapertype;
+                        wsConfig.desktopWallpaper = workspaceWallpaper.source;
+                        wsConfig.desktopWallpapertype = workspaceWallpaper.type;
                         wsConfig.workspaceId = i;
                         outputConfig.workspaces.append(wsConfig);
                     }
@@ -348,16 +345,12 @@ void WallpaperManager::syncAddWorkspace()
 
     bool update = false;
     for (WallpaperOutputConfig &outputConfig : m_wallpaperConfig) {
-        if (outputConfig.workspaces.isEmpty()) {
-            continue;
-        }
-
-        const WallpaperWorkspaceConfig refConfig = outputConfig.workspaces.constFirst();
+        const WallpaperInfo workspaceWallpaper = resolveWallpaperInfo(outputConfig);
         for (int i = 0; i < m_workspace->count(); i++) {
             if (!outputConfig.containsWorkspace(i)) {
                 WallpaperWorkspaceConfig workspaceConfig;
-                workspaceConfig.desktopWallpaper = refConfig.desktopWallpaper;
-                workspaceConfig.desktopWallpapertype = refConfig.desktopWallpapertype;
+                workspaceConfig.desktopWallpaper = workspaceWallpaper.source;
+                workspaceConfig.desktopWallpapertype = workspaceWallpaper.type;
                 workspaceConfig.workspaceId = i;
                 outputConfig.workspaces.append(workspaceConfig);
                 update = true;
@@ -369,6 +362,37 @@ void WallpaperManager::syncAddWorkspace()
         m_config->setWallpaperConfig(wallpaperConfigToJsonString());
         Q_EMIT updateWallpaper();
     }
+}
+
+WallpaperManager::WallpaperInfo WallpaperManager::resolveWallpaperInfo(const WallpaperOutputConfig &config) const
+{
+    if (!config.workspaces.isEmpty()) {
+        const WallpaperWorkspaceConfig &reference = config.workspaces.constFirst();
+        return { reference.desktopWallpaper, reference.desktopWallpapertype };
+    }
+
+    WallpaperInfo info;
+    applyDefaultWallpaper(m_config->defaultBackground(), info.source, info.type);
+    return info;
+}
+
+WallpaperManager::WallpaperInfo WallpaperManager::newWorkspaceWallpaper(wlr_output *output)
+{
+    if (!output) {
+        WallpaperInfo info;
+        applyDefaultWallpaper(m_config->defaultBackground(), info.source, info.type);
+        return info;
+    }
+
+    const WallpaperOutputConfig config = getOutputConfig(output);
+    if (m_workspace) {
+        const int nextIndex = m_workspace->count();
+        for (const auto &entry : config.workspaces) {
+            if (entry.workspaceId == nextIndex)
+                return { entry.desktopWallpaper, entry.desktopWallpapertype };
+        }
+    }
+    return resolveWallpaperInfo(config);
 }
 
 void WallpaperManager::removeOutputWallpaper(wlr_output *output)
