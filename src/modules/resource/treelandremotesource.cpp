@@ -309,6 +309,15 @@ int qtKeyToEvdev(int qtKey, wlr_keyboard *keyboard)
 
 } // namespace
 
+// Process-global log-stream state: qInstallMessageHandler is process-wide, so
+// the active source, category filter and previous handler are tracked here.
+// s_logStreamSource is the source that emits logMessage(); s_logStreamFilter
+// is its category filter; s_previousMessageHandler is the handler that was
+// installed before startLogStream() (DTK's journal/console appender).
+QtMessageHandler TreelandRemoteSource::s_previousMessageHandler = nullptr;
+QString TreelandRemoteSource::s_logStreamFilter;
+TreelandRemoteSource *TreelandRemoteSource::s_logStreamSource = nullptr;
+
 TreelandRemoteSource::TreelandRemoteSource(QObject *parent)
     : WindowTreeRemoteSource(parent)
 {
@@ -378,6 +387,7 @@ TreelandRemoteSource::TreelandRemoteSource(QObject *parent)
 
 TreelandRemoteSource::~TreelandRemoteSource()
 {
+    stopLogStream();
     stopEventCapture();
     // The window may still be open (remoteDebug turned off, or shutdown): seal it
     // now instead of leaving it to the timer.  No rebinding here -- the host is
@@ -936,6 +946,72 @@ bool TreelandRemoteSource::setLogRules(QString rules)
     qCInfo(lcTlDebug) << "Compositor logging rules set to"
                       << (rules.isEmpty() ? QStringLiteral("(startup rules)") : rules);
     return true;
+}
+
+void TreelandRemoteSource::logStreamMessageHandler(QtMsgType type,
+                                                   const QMessageLogContext &context,
+                                                   const QString &msg)
+{
+    // Chain to the previous handler (DTK's journal/console appender) so
+    // existing log output is unaffected.
+    if (s_previousMessageHandler)
+        s_previousMessageHandler(type, context, msg);
+
+    if (!s_logStreamSource)
+        return;
+
+    // Match: an empty filter matches every message; otherwise the category
+    // must equal the filter or start with filter + "." (so "treeland.input"
+    // matches "treeland.input.debug" but not "treeland.inputxxx").
+    const QString category = QString::fromLatin1(context.category ? context.category : "");
+    bool match = s_logStreamFilter.isEmpty();
+    if (!match) {
+        if (category == s_logStreamFilter)
+            match = true;
+        else if (category.startsWith(s_logStreamFilter + QLatin1Char('.')))
+            match = true;
+    }
+    if (!match)
+        return;
+
+    int typeInt = 0;
+    switch (type) {
+    case QtDebugMsg:     typeInt = 0; break;
+    case QtInfoMsg:      typeInt = 1; break;
+    case QtWarningMsg:   typeInt = 2; break;
+    case QtCriticalMsg:  typeInt = 3; break;
+    case QtFatalMsg:     typeInt = 4; break;
+    }
+    emit s_logStreamSource->logMessage(category, typeInt, msg,
+                                       QDateTime::currentMSecsSinceEpoch());
+}
+
+void TreelandRemoteSource::startLogStream(QString categoryFilter)
+{
+    noteActivity();
+    s_logStreamFilter = categoryFilter;
+    // There is at most one active TreelandRemoteSource instance (owned by
+    // WaylandServer::updateRemoteDebug), so reentry simply refreshes the
+    // filter on the same source without notifying a previous one.
+    if (!s_logStreamSource) {
+        s_logStreamSource = this;
+        s_previousMessageHandler = qInstallMessageHandler(logStreamMessageHandler);
+    } else {
+        s_logStreamSource = this;
+    }
+    qCInfo(lcTlDebug) << "Log stream started for category" << categoryFilter;
+}
+
+void TreelandRemoteSource::stopLogStream()
+{
+    noteActivity();
+    if (s_logStreamSource) {
+        qInstallMessageHandler(s_previousMessageHandler);
+        s_previousMessageHandler = nullptr;
+        s_logStreamSource = nullptr;
+        s_logStreamFilter.clear();
+    }
+    qCInfo(lcTlDebug) << "Log stream stopped";
 }
 
 QList<ClientInfo> TreelandRemoteSource::getClients()
