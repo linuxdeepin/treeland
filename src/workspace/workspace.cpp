@@ -447,6 +447,9 @@ Output *outputWithLargestOverlap(Output *current, const QList<WOutput *> &output
 
 void Workspace::updateSurfaceOwnsOutput(SurfaceWrapper *surface)
 {
+    if (surface->type() == SurfaceWrapper::Type::InputPopup && !surface->parentSurface())
+        return;
+
     auto outputs = surface->outputs();
     auto *server = WaylandServer::instance();
     auto *current = surface->ownsOutput();

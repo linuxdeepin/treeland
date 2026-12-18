@@ -24,6 +24,7 @@
 | **输入法晚于文本框上线** | 没有任何 fake IM 时 `enable` + `commit`，之后才创建 fake IM（登录时首个窗口先 enable、fcitx5 后注册） | fake IM 收到一次 `activate`：该文本框不会再次 enable，合成器必须在输入法上线时补发激活 | E |
 | **输入法重启** | 文本框仍持有键盘焦点时销毁 fake IM（触发 `leave`），随后重建 fake IM | 新 fake IM 收到一次 `activate`：补发激活必须发生在 `resendKeyboardFocus()` 重新 `enter` 之后，否则重启后输入法失效 | E |
 | **失焦后不激活** | 另一个客户端的窗口接管键盘焦点（回读 `WSeat::keyboardFocusSurface()` 确认），再创建 fake IM | 文本框仍 enabled 但已失焦，fake IM 收到 `activate` == 0：否则输入法会处于“激活但收不到 commit”的状态 | E |
+| **切走失焦立即停用并可再次激活** | 焦点回到原窗口激活 fake IM，再创建另一客户端窗口抢走焦点（不先发 `disable`），随后再 `disable` 并切回重新 `enable` | 焦点移走时 fake IM 立即收到 `deactivate`（不依赖客户端先发 `disable`），后续客户端补发 `disable` 不重复停用，焦点返回后能再次正常 `activate` | E |
 
 ## 生产结果
 

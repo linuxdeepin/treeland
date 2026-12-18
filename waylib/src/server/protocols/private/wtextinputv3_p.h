@@ -90,6 +90,7 @@ public:
     IME::ContentPurpose contentPurpose() const override;
     QRect cursorRect() const override;
     IME::Features features() const override;
+    bool isEnabled() const override;
     wlr_text_input_v3 *handle() const;
 
 public Q_SLOTS:

@@ -98,6 +98,7 @@ public:
     virtual IME::ContentPurpose contentPurpose() const { return IME::CP_Normal; }
     virtual QRect cursorRect() const = 0;
     virtual IME::Features features() const = 0;
+    virtual bool isEnabled() const = 0;
     inline explicit WTextInput(QObject *parent = nullptr);
     inline explicit WTextInput(WTextInputPrivate& d, QObject *parent = nullptr);
 

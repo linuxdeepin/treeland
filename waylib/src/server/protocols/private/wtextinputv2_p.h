@@ -54,6 +54,7 @@ public:
     IME::ContentPurpose contentPurpose() const override;
     QRect cursorRect() const override;
     IME::Features features() const override;
+    bool isEnabled() const override;
     enum UpdateReason {
         Change,
         Full,
