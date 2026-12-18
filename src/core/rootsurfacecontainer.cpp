@@ -425,6 +425,24 @@ bool RootSurfaceContainer::filterSurfaceGeometryChanged(SurfaceWrapper *surface,
                 }
                 return false;
             }
+
+            // Size changed while moving: re-anchor on the grab point so the
+            // window shrinks under the cursor, not into its old corner.
+            if (!mrState.settingPositionFlag && newGeometry.size() != oldGeometry.size()) {
+                WSeat *draggingSeat = container->seat();
+                if (draggingSeat && draggingSeat->cursor()) {
+                    const QPointF aligned = surface->alignToPixelGrid(
+                        container->anchoredPosition(draggingSeat->cursor()->position(),
+                                                    newGeometry.size()));
+                    if (aligned != newGeometry.topLeft()) {
+                        newGeometry.moveTopLeft(aligned);
+                        mrState.settingPositionFlag = true;
+                        surface->setPosition(aligned);
+                        mrState.settingPositionFlag = false;
+                    }
+                }
+                return false;
+            }
         }
     }
 
@@ -996,21 +1014,24 @@ bool RootSurfaceContainer::beginMoveResizeForSeat(WSeat *seat, SurfaceWrapper *s
     const bool hasCursor = actualSeat && actualSeat->cursor();
     const QPointF cursor = hasCursor ? actualSeat->cursor()->position() : QPointF();
 
-    // De-tile: restore saved size, reposition so the cursor stays at the same
-    // relative grab ratio within the window
+    // De-tile: restore the saved normal size and reposition so the cursor
+    // keeps the same relative grab point (kwin-style). Without saved normal
+    // geometry the client re-negotiates its preferred size; the position is
+    // anchored when it lands (see filterSurfaceGeometryChanged).
     if (wasTiled && !tiledGeo.isEmpty() && hasCursor) {
-        const QSizeF restoredSize = surface->normalGeometry().isValid()
-            ? surface->normalGeometry().size()
-            : tiledGeo.size();
-        const qreal fx =
-            tiledGeo.width() > 0 ? (cursor.x() - tiledGeo.left()) / tiledGeo.width() : 0;
-        const qreal fy =
-            tiledGeo.height() > 0 ? (cursor.y() - tiledGeo.top()) / tiledGeo.height() : 0;
-        QPointF newPos(cursor.x() - fx * restoredSize.width(),
-                       cursor.y() - fy * restoredSize.height());
-        newPos = surface->alignToPixelGrid(newPos);
-        surface->setPosition(newPos);
-        container->moveResizeState().startGeometry = QRectF(newPos, restoredSize);
+        const QRectF normalGeo = surface->normalGeometry();
+        if (normalGeo.isValid()) {
+            const QSizeF restoredSize = normalGeo.size();
+            const qreal fx =
+                tiledGeo.width() > 0 ? (cursor.x() - tiledGeo.left()) / tiledGeo.width() : 0;
+            const qreal fy =
+                tiledGeo.height() > 0 ? (cursor.y() - tiledGeo.top()) / tiledGeo.height() : 0;
+            QPointF newPos(cursor.x() - fx * restoredSize.width(),
+                           cursor.y() - fy * restoredSize.height());
+            newPos = surface->alignToPixelGrid(newPos);
+            surface->setPosition(newPos);
+            container->moveResizeState().startGeometry = QRectF(newPos, restoredSize);
+        }
     }
 
     if (actualSeat && actualSeat->cursor())
