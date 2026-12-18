@@ -385,10 +385,19 @@ set(PRIVATE_HEADERS
 )
 
 if(NOT DISABLE_XWAYLAND)
+    pkg_search_module(XCB_RENDER REQUIRED IMPORTED_TARGET xcb-render)
+    ws_generate(
+        server
+        wayland-protocols
+        unstable/xwayland-keyboard-grab/xwayland-keyboard-grab-unstable-v1.xml
+        xwayland-keyboard-grab-unstable-v1-protocol
+    )
     list(APPEND SOURCES
         protocols/wxwayland.cpp
         protocols/wxwaylandsurface.cpp
         qtquick/wxwaylandsurfaceitem.cpp
+        protocols/wxwaylandkeyboardgrabmanagerv1.cpp
+        ${WAYLAND_PROTOCOLS_OUTPUTDIR}/xwayland-keyboard-grab-unstable-v1-protocol.c
     )
 
     list(APPEND HEADERS
@@ -397,6 +406,7 @@ if(NOT DISABLE_XWAYLAND)
         protocols/wxwaylandsurface.h
         protocols/WXWaylandSurface
         qtquick/wxwaylandsurfaceitem.h
+        protocols/wxwaylandkeyboardgrabmanagerv1.h
     )
 endif()
 
@@ -463,6 +473,7 @@ target_link_libraries(${TARGET}
         PkgConfig::PIXMAN
         PkgConfig::XKBCOMMON
         PkgConfig::XCB
+        $<$<NOT:$<BOOL:${DISABLE_XWAYLAND}>>:PkgConfig::XCB_RENDER>
         PkgConfig::EGL
 )
 

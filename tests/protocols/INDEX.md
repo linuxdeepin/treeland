@@ -236,3 +236,21 @@ payload 尚未逐项断言。新增或增强测试时，应同时更新该表和
 - 隔离：两个真实 socket 各只见一个 manager，创建及激活只改变所属会话的生产 Workspace。
 - 待验证：本次环境未运行测试；输出热插拔、urgent 与 display 重启仍无测试覆盖。
 - 详情：[README](wayland-ext-workspace-v1/README.md)。
+
+## xwayland-keyboard-grab-unstable-v1
+
+- `xwayland-keyboard-grab-unstable-v1`: C protocol requests and native pointer
+  input cover registry denial, outside motion/click/wheel routing to the grab
+  client, restoration after destroy, and unmap/dismissal-release cleanup.
+  Keyboard focus and manager detach/inert-resource/reattach behavior are checked.
+  Controller disable/enable and foreign-seat admission are checked against real
+  protocol requests and primary-seat pointer delivery.
+  A native pointer grab blocks keyboard takeover; input resumes the protocol
+  grab after it ends, and destruction restores the previous keyboard focus.
+  Real frame callbacks between motions cover QtQuick's frame-synchronous hover
+  path, including focus leakage and event-item ownership assertion regression.
+  Unmapping the grab window while a button is held keeps that press's implicit
+  grab: no hover reaches the client under the pointer, and the swallowed release
+  leaves neither a delivery nor a hover flicker.
+  Fixture relaxes XWayland admission after testing denial. Real XWayland menu
+  integration and multi-seat/lock/drag/IME transitions remain unverified.

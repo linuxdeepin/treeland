@@ -10,6 +10,9 @@
 #include "focuscontroller.h"
 #include "input/compositorinputfilter.h"
 #include "input/gesturemanager.h"
+#ifndef DISABLE_XWAYLAND
+#include "input/xwaylandgrabcontroller.h"
+#endif
 #include "session/sessioninputchannel.h"
 #include "session/sessioninputcontext.h"
 #include "idle/idlemanager.h"
@@ -90,6 +93,7 @@
 #include <wlr_all.h>
 #ifndef DISABLE_XWAYLAND
 #include <wxwayland.h>
+#include <wxwaylandkeyboardgrabmanagerv1.h>
 #include <wxwaylandsurface.h>
 #endif
 
@@ -168,10 +172,8 @@ WaylandServer::WaylandServer(QObject *parent)
     m_showDesktop = new ShowDesktop(this, m_outputManager);
     connect(m_showDesktop, &ShowDesktop::stateChanged,
             this, &WaylandServer::showDesktopStateChanged);
-    m_bootstrapInputFilter = new CompositorInputFilter(
-        new SessionInputContext(nullptr, this, this), this, m_idleManager, m_captureManager, m_outputManager);
-    connect(m_bootstrapInputFilter, &CompositorInputFilter::modifierKeyReleased,
-            this, &WaylandServer::modifierKeyReleased);
+    m_bootstrapInputFilter = createInputFilter(
+        new SessionInputContext(nullptr, this, this), nullptr, nullptr, nullptr, this);
 }
 
 WaylandServer::~WaylandServer()
@@ -735,6 +737,17 @@ void WaylandServer::installPointerProtocols()
 {
     m_server->attach<WRemoteSubsurfaceManagerV1>();
     m_server->attach<WCursorShapeManagerV1>();
+#ifndef DISABLE_XWAYLAND
+    m_xwaylandKeyboardGrabManagerV1 = new WXWaylandKeyboardGrabManagerV1(m_server);
+    m_xwaylandKeyboardGrabManagerV1->setFilter([this](WClient *client) {
+        for (auto *xwayland : m_server->findInterfaces<WXWayland>()) {
+            if (xwayland->isValid() && xwayland->waylandClient() == client)
+                return true;
+        }
+        return false;
+    });
+    m_server->attach(m_xwaylandKeyboardGrabManagerV1);
+#endif
 }
 
 void WaylandServer::installCommonProtocols()
@@ -1501,9 +1514,11 @@ void WaylandServer::installRuntimeProtocols(WXdgOutputManager *xdgOutputManager)
     m_activeNotifyManagerInterfaceV1 = server()->attach<TreelandActiveNotifyManagerInterfaceV1>();
     m_keyboardShortcutsInhibitManagerV1 = server()->attach<KeyboardShortcutsInhibitManagerV1>();
     m_bootstrapInputFilter->setShortcutProtocols(nullptr, m_keyboardShortcutsInhibitManagerV1);
-    for (const auto &owner : m_sessionManager->sessions())
-        configureInputFilter(owner->desktop()->inputChannel()->filter(),
-                             owner->desktop()->inputChannel()->shortcutProtocol());
+    for (const auto &owner : m_sessionManager->sessions()) {
+        auto *channel = owner->desktop()->inputChannel();
+        configureInputProtocols(channel->filter(), channel->shortcutProtocol(),
+                                channel->xwaylandGrabController());
+    }
 }
 
 DesktopEnvironment *WaylandServer::desktop() const
@@ -1521,19 +1536,33 @@ QList<DesktopEnvironment *> WaylandServer::desktopEnvironments() const
 }
 
 CompositorInputFilter *WaylandServer::createInputFilter(InputContext *context, GestureManager *gestures,
-                                                       ShortcutController *controller, QObject *parent)
+                                                       ShortcutController *shortcutController,
+                                                       XWaylandGrabController *grabController, QObject *parent)
 {
     auto *filter = new CompositorInputFilter(context, parent, m_idleManager,
                                               m_captureManager, m_outputManager);
     filter->setGestureManager(gestures);
-    filter->setController(controller);
-    configureInputFilter(filter);
+    filter->setShortcutController(shortcutController);
+    filter->setXWaylandGrabController(grabController);
+#ifndef DISABLE_XWAYLAND
+    if (grabController) {
+        connect(this, &WaylandServer::currentModeChanged,
+                grabController, &XWaylandGrabController::syncPolicy);
+        connect(m_captureManager, &CaptureManager::selectingChanged,
+                grabController, &XWaylandGrabController::syncPolicy);
+    }
+#endif
     connect(filter, &CompositorInputFilter::modifierKeyReleased,
             this, &WaylandServer::modifierKeyReleased);
     return filter;
 }
 
-void WaylandServer::configureInputFilter(CompositorInputFilter *filter, ShortcutManagerV3 *shortcuts) const
+void WaylandServer::configureInputProtocols(CompositorInputFilter *filter, ShortcutManagerV3 *shortcuts,
+                                           [[maybe_unused]] XWaylandGrabController *grabController) const
 {
     filter->setShortcutProtocols(shortcuts, m_keyboardShortcutsInhibitManagerV1);
+#ifndef DISABLE_XWAYLAND
+    if (grabController)
+        grabController->setManager(m_xwaylandKeyboardGrabManagerV1);
+#endif
 }

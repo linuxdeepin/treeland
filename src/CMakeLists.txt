@@ -209,6 +209,8 @@ qt_add_qml_module(libtreeland
         input/compositorinputfilter.cpp
         input/inputcontext.h
         input/compositorinputfilter.h
+        $<$<NOT:$<BOOL:${DISABLE_XWAYLAND}>>:input/xwaylandgrabcontroller.cpp>
+        $<$<NOT:$<BOOL:${DISABLE_XWAYLAND}>>:input/xwaylandgrabcontroller.h>
         input/inputmanager.cpp
         input/inputmanager.h
         interfaces/baseplugininterface.h

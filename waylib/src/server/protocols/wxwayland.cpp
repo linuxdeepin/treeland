@@ -11,7 +11,10 @@
 #include "wsocket.h"
 #include "wxwaylandsurface.h"
 
+#include "wayliblogging.h"
+
 #include <xcb/xcb.h>
+#include <xcb/render.h>
 #include <xcb/xcbext.h>
 
 #include <wlr_all.h>
@@ -43,6 +46,8 @@ public:
 
     void init();
 
+    void applyRootCursor();
+
     wl_client *waylandClient() const override {
         return q_func()->handle()->server->client;
     }
@@ -71,6 +76,10 @@ public:
     W_DECLARE_PUBLIC(WXWayland)
 
     xcb_screen_t *screen = nullptr;
+
+    xcb_render_pictformat_t rootCursorFormat = XCB_NONE;
+    QImage rootCursorImage;
+    QPoint rootCursorHotspot;
 
     wlr_compositor *compositor;
     bool lazy = true;
@@ -139,12 +148,93 @@ bool xwayland_user_event_handler(wlr_xwayland *xwayland, xcb_generic_event_t *ev
     return false;
 }
 
+// Find the picture format that matches QImage::Format_ARGB32_Premultiplied.
+static xcb_render_pictformat_t argb32PictFormat(xcb_connection_t *connection)
+{
+    xcb_render_query_pict_formats_reply_t *reply =
+        xcb_render_query_pict_formats_reply(connection,
+                                           xcb_render_query_pict_formats(connection),
+                                           nullptr);
+    if (!reply)
+        return XCB_NONE;
+
+    xcb_render_pictformat_t format = XCB_NONE;
+    auto it = xcb_render_query_pict_formats_formats_iterator(reply);
+    for (; it.rem; xcb_render_pictforminfo_next(&it)) {
+        const auto *info = it.data;
+        if (info->depth != 32 || info->type != XCB_RENDER_PICT_TYPE_DIRECT)
+            continue;
+        // The direct masks are 16 bit wide, the channel order lives in the
+        // shifts. red=16, green=8, blue=0, alpha=24 is 0xAARRGGBB, which is what
+        // QImage::Format_ARGB32_Premultiplied holds.
+        const xcb_render_directformat_t &direct = info->direct;
+        if (direct.red_shift == 16 && direct.green_shift == 8 && direct.blue_shift == 0
+            && direct.alpha_shift == 24) {
+            format = info->id;
+            break;
+        }
+    }
+    free(reply);
+
+    return format;
+}
+
+void WXWaylandPrivate::applyRootCursor()
+{
+    W_Q(WXWayland);
+
+    xcb_connection_t *connection = q->xcbConnection();
+    if (!connection || !screen || rootCursorImage.isNull())
+        return;
+
+    if (rootCursorFormat == XCB_NONE)
+        rootCursorFormat = argb32PictFormat(connection);
+    if (rootCursorFormat == XCB_NONE) {
+        qCWarning(lcWlXWayland) << "Failed to define the root window cursor:"
+                                << "the X server has no ARGB32 picture format";
+        return;
+    }
+
+    const QImage image = rootCursorImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const uint16_t width = image.width();
+    const uint16_t height = image.height();
+
+    const xcb_pixmap_t pixmap = xcb_generate_id(connection);
+    xcb_create_pixmap(connection, 32, pixmap, screen->root, width, height);
+
+    const xcb_gcontext_t gc = xcb_generate_id(connection);
+    xcb_create_gc(connection, gc, pixmap, 0, nullptr);
+    xcb_put_image(connection, XCB_IMAGE_FORMAT_Z_PIXMAP, pixmap, gc, width, height,
+                  0, 0, 0, 32, uint32_t(image.sizeInBytes()), image.constBits());
+
+    const xcb_render_picture_t picture = xcb_generate_id(connection);
+    xcb_render_create_picture(connection, picture, pixmap, rootCursorFormat, 0, nullptr);
+
+    const xcb_cursor_t cursor = xcb_generate_id(connection);
+    xcb_render_create_cursor(connection, cursor, picture,
+                             rootCursorHotspot.x(), rootCursorHotspot.y());
+
+    xcb_change_window_attributes(connection, screen->root, XCB_CW_CURSOR, &cursor);
+
+    qCDebug(lcWlXWayland) << "Defined the root window cursor," << image.size()
+                         << "hotspot" << rootCursorHotspot;
+
+    // The root window keeps its own reference to the cursor.
+    xcb_free_cursor(connection, cursor);
+    xcb_render_free_picture(connection, picture);
+    xcb_free_gc(connection, gc);
+    xcb_free_pixmap(connection, pixmap);
+    xcb_flush(connection);
+}
+
 void WXWaylandPrivate::init()
 {
     W_Q(WXWayland);
 
     auto screen_iterator = xcb_setup_roots_iterator(xcb_get_setup(q->xcbConnection()));
     screen = screen_iterator.data;
+    rootCursorFormat = XCB_NONE; // Picture format IDs belong to this X server.
+    applyRootCursor();
 
     xcb_intern_atom_cookie_t cookies[WXWayland::AtomCount];
     const auto atomEnum = QMetaEnum::fromType<WXWayland::XcbAtom>();
@@ -450,6 +540,18 @@ WSeat *WXWayland::seat() const
     if (!handle()->seat)
         return nullptr;
     return WSeat::fromHandle(handle()->seat);
+}
+
+void WXWayland::setRootCursor(const QImage &image, const QPoint &hotspot)
+{
+    W_D(WXWayland);
+
+    if (d->rootCursorImage == image && d->rootCursorHotspot == hotspot)
+        return;
+
+    d->rootCursorImage = image;
+    d->rootCursorHotspot = hotspot;
+    d->applyRootCursor();
 }
 
 xcb_connection_t *WXWayland::xcbConnection() const

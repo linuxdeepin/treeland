@@ -110,4 +110,8 @@ add_subdirectory(wayland-xdg-foreign-unstable-v2)
 add_subdirectory(wayland-xdg-output-unstable-v1)
 add_subdirectory(wayland-xdg-toplevel-tag-v1)
 
+if(NOT DISABLE_XWAYLAND)
+    add_subdirectory(xwayland-keyboard-grab-unstable-v1)
+endif()
+
 include(${CMAKE_CURRENT_SOURCE_DIR}/ProtocolTestCoverageTarget.cmake)

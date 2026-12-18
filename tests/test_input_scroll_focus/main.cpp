@@ -17,6 +17,8 @@ public:
     bool available() const override { return true; }
     bool locked() const override { return false; }
     bool normal() const override { return false; }
+    bool isSelecting() const override { return false; }
+    bool ownsSeat(WSeat *) const override { return false; }
     bool switchVirtualTerminal(int) override { return false; }
     bool toggleDebugView() override { return false; }
     WSeat *primarySeat() const override { return nullptr; }

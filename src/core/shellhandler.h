@@ -154,6 +154,8 @@ private:
                                       SurfaceWrapper *wrapper);
 #ifndef DISABLE_XWAYLAND
     void updateXWaylandDesktopProperties();
+    void updateXWaylandRootCursor();
+    void watchXWaylandCursorConfig(TreelandUserConfig *config);
     void watchXWaylandDesktopOutput(Output *output);
     void watchXWaylandWorkspaceNames();
 #endif

@@ -154,7 +154,13 @@ public:
 
     inline bool doNotifyMotion(WSurface *target, QObject *eventObject, QPointF localPos, uint32_t timestamp) {
         if (target) {
-            if (pointerFocusSurface()) {
+            if (redirectedPointerSurface && pointerFocusSurface() == redirectedPointerSurface->handle()
+                && !pointerFocusEventObject && eventObject) {
+                // Explicit routing can leave focus without a QtQuick owner.
+                // Let a native grab handle motion until normal hit testing resumes.
+                if (!wlr_seat_pointer_has_grab(handle()))
+                    doEnter(target, eventObject, localPos);
+            } else if (pointerFocusSurface()) {
                 Q_ASSERT(pointerFocusEventObject == eventObject);
                 Q_ASSERT(pointerFocusSurface() == target->handle());
             } else {
@@ -214,6 +220,7 @@ public:
             Q_ASSERT(onEventObjectDestroy);
             QObject::disconnect(onEventObjectDestroy);
         }
+        redirectedPointerSurface.clear();
         pointerFocusEventObject = eventObject;
         if (eventObject) {
             onEventObjectDestroy = QObject::connect(eventObject, &QObject::destroyed,
@@ -225,6 +232,7 @@ public:
         return true;
     }
     inline void doClearPointerFocus() {
+        redirectedPointerSurface.clear();
         pointerFocusEventObject.clear();
         // Grab-aware: with an active drag/popup grab the raw
         // wlr_seat_pointer_clear_focus() would bypass the grab and break it.
@@ -420,6 +428,7 @@ public:
     QPointer<WSeatEventFilter> eventFilter;
     QPointer<QWindow> focusWindow;
     QPointer<QObject> pointerFocusEventObject;
+    QPointer<WSurface> redirectedPointerSurface;
     QPointer<WSurface> m_keyboardFocusSurface;
     // Evdev keycodes whose press was consumed by shortcut handling;
     // see WSeat::addFilteredKey().
@@ -508,6 +517,19 @@ public:
 void WSeatPrivate::on_request_set_cursor(wlr_seat_pointer_request_set_cursor_event *event)
 {
     auto focused_client = handle()->pointer_state.focused_client;
+    if (lcWlSeat().isDebugEnabled()) {
+        // Every request is logged, so a repeated or churning set_cursor stream is
+        // visible without adding temporary logging at the call site.
+        pid_t requesterPid = 0;
+        wl_client_get_credentials(event->seat_client->client, &requesterPid, nullptr, nullptr);
+        const QSize cursorSize = event->surface
+            ? QSize(event->surface->current.width, event->surface->current.height)
+            : QSize();
+        qCDebug(lcWlSeat) << "set_cursor from pid" << requesterPid << "surface" << event->surface
+                          << "size" << cursorSize
+                          << "hotspot" << QPoint(event->hotspot_x, event->hotspot_y)
+                          << "focused" << (focused_client == event->seat_client);
+    }
     /* This can be sent by any client, so we check to make sure this one is
      * actually has pointer focus first. */
     if (focused_client == event->seat_client) {
@@ -1221,6 +1243,41 @@ WSeat *WSeat::get(QInputEvent *event)
 {
     auto inputDevice = WInputDevice::from(event->device());
     return inputDevice ? inputDevice->seat() : nullptr;
+}
+
+void WSeat::clearPointerFocus()
+{
+    W_D(WSeat);
+    if (d->onEventObjectDestroy) {
+        disconnect(d->onEventObjectDestroy);
+        d->onEventObjectDestroy = {};
+    }
+    d->doClearPointerFocus();
+}
+
+bool WSeat::redirectPointerEvent(WSurface *target, const QPointF &localPosition, QInputEvent *event)
+{
+    W_D(WSeat);
+    if (!target || !target->mapped() || WSeat::get(event) != this)
+        return false;
+    if (wlr_seat_pointer_has_grab(handle()))
+        return false;
+
+    // Drop QtQuick's old event item along with its focus. A later normal motion
+    // can establish focus again even if Qt does not generate another HoverEnter.
+    if (d->pointerFocusEventObject || d->pointerFocusSurface() != target->handle()) {
+        clearPointerFocus();
+        wlr_seat_pointer_notify_enter(handle(), target->handle(), localPosition.x(), localPosition.y());
+    }
+    d->redirectedPointerSurface = target;
+    if (event->type() == QEvent::MouseMove || event->type() == QEvent::HoverMove) {
+        d->doNotifyMotion(nullptr, nullptr, localPosition, event->timestamp());
+        event->accept();
+    } else if (!sendEvent(nullptr, nullptr, nullptr, event)) {
+        return false;
+    }
+    // WCursor closes the physical frame. Cursor warps supply their own frame.
+    return true;
 }
 
 WSurface *WSeat::pointerFocusSurface() const

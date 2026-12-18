@@ -4,6 +4,9 @@
 #include <utility>
 #include "compositorinputfilter.h"
 #include "inputcontext.h"
+#ifndef DISABLE_XWAYLAND
+#include "xwaylandgrabcontroller.h"
+#endif
 #include "idle/idlemanager.h"
 #include "capture/capturemanager.h"
 #include "surface/seatsurfacemanager.h"
@@ -94,6 +97,11 @@ bool CompositorInputFilter::beforeDisposeEvent(WSeat *seat, QWindow *targetWindo
         if (!kevent->isAutoRepeat() && seat->isKeyFiltered(evdevKeycode))
             seat->removeFilteredKey(evdevKeycode);
     }
+
+#ifndef DISABLE_XWAYLAND
+    if (m_xwaylandGrabController && m_xwaylandGrabController->handleEvent(seat, event))
+        return true;
+#endif
 
     // Dismiss the popup grab when the user presses a button outside the popup
     // (e.g. on the desktop or another client). wlroots' xdg popup keyboard grab
@@ -245,7 +253,7 @@ bool CompositorInputFilter::beforeDisposeEvent(WSeat *seat, QWindow *targetWindo
             }
         }
 
-        auto *controller = m_controller;
+        auto *controller = m_shortcutController;
         if (!controller)
             return false;
         const uint32_t evdevKeycode = kevent->nativeVirtualKey();
@@ -411,7 +419,14 @@ void CompositorInputFilter::setAdmission(std::function<bool(WSeat *, QInputEvent
 }
 
 void CompositorInputFilter::setGestureManager(GestureManager *gestures) { m_gestures = gestures; }
-void CompositorInputFilter::setController(ShortcutController *controller) { m_controller = controller; }
+void CompositorInputFilter::setShortcutController(ShortcutController *shortcutController) { m_shortcutController = shortcutController; }
+
+void CompositorInputFilter::setXWaylandGrabController([[maybe_unused]] XWaylandGrabController *grabController)
+{
+#ifndef DISABLE_XWAYLAND
+    m_xwaylandGrabController = grabController;
+#endif
+}
 
 bool CompositorInputFilter::acceptsEvent(WSeat *seat, QInputEvent *event) const
 {
@@ -429,6 +444,10 @@ bool CompositorInputFilter::beforeHandleEvent(WSeat *seat, WSurface *watched, QO
 {
     if (!acceptsEvent(seat, event))
         return true;
+#ifndef DISABLE_XWAYLAND
+    if (m_xwaylandGrabController && m_xwaylandGrabController->filterHoverEvent(seat, event))
+        return true;
+#endif
     if (watched && !seat->ownsClient(watched->waylandClient()))
         return true;
     return watched && !m_context->surface(watched);

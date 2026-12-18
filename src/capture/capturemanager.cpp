@@ -34,6 +34,11 @@ void CaptureManager::onSelectionChanged()
     if (m_captureManagerV1->contextInSelection()) {
         m_captureSelector = qobject_cast<CaptureSourceSelector *>(
             m_engine->createCaptureSelector(m_rootSurfaceContainer, m_captureManagerV1));
+        if (m_captureSelector) {
+            // isSelecting() stays true until deleteLater() actually runs.
+            connect(m_captureSelector.data(), &QObject::destroyed, this, &CaptureManager::selectingChanged);
+            Q_EMIT selectingChanged();
+        }
     } else if (m_captureSelector) {
         m_captureSelector->deleteLater();
     }
