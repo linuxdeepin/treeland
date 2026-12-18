@@ -23,6 +23,11 @@ WVirtualKeyboardManagerV1::WVirtualKeyboardManagerV1([[maybe_unused]] QObject *p
     : WObject(*new WVirtualKeyboardManagerV1Private(this))
 {}
 
+WVirtualKeyboardManagerV1::~WVirtualKeyboardManagerV1()
+{
+    teardown();
+}
+
 QByteArrayView WVirtualKeyboardManagerV1::interfaceName() const
 {
     return "zwp_virtual_keyboard_manager_v1";

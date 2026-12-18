@@ -15,6 +15,7 @@ class WAYLIB_SERVER_EXPORT WVirtualKeyboardManagerV1 : public QObject, public WO
     W_DECLARE_PRIVATE(WVirtualKeyboardManagerV1)
 public:
     explicit WVirtualKeyboardManagerV1(QObject *parent = nullptr);
+    ~WVirtualKeyboardManagerV1();
 
     QByteArrayView interfaceName() const override;
     wlr_virtual_keyboard_manager_v1 *handle() const;
