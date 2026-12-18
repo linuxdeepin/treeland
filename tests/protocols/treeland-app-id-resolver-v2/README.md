@@ -55,6 +55,23 @@ xdg toplevel（真实客户端 pidfd）
 | wrapper 转换 | 读取先前记录的 splash wrapper | **同一** wrapper 的类型从 `SplashScreen` 变为 `XdgToplevel` |
 | app-id 写入 | 查询生产 wrapper | `wrapper.appId()` 等于 responder 返回的 app-id |
 | workspace 连续性 | 查询 `Workspace::surfaces()` | 转换后的 wrapper 仍在 workspace，且只有这一个测试窗口对象 |
+| 尚未映射时接管 | 对 splash 发起真实 xdg 接管并完成 map | 闪屏初始具备焦点能力；接管发出一次失去能力通知，map 后发出一次恢复通知，seat 的底层焦点指向真实 surface |
+| 最小化与恢复 | fixture 调用真实闪屏 wrapper 的最小化/恢复入口 | 最小化后失去焦点及激活能力，恢复后能力与 Qt 焦点恢复 |
+| Qt 焦点交接 | 等待生产 `prelaunchSplashChanged` 完成闪屏隐藏 | 真实 `surfaceItem` 可见且持有 Qt 活动焦点 |
+
+桌面测试还对已映射的真实客户端 surface 做定向生产对象检查：客户端创建第二个闪屏，
+fixture 通过 `SessionPrelaunch::takeSplash()` 将其接到已有的 mapped surface，断言
+能力通知依次为 false、true，且恢复能力时 `surfaceItem` 已存在。该断言只验证转换
+方法的已映射分支，不代表第二次完整的 resolver 请求/应答或 XWayland 接管覆盖。
+这是白盒探针：同一 shell surface 的重复包装不代表合法的生产窗口拓扑。断言后立即
+通过 `destroyForSurface()` 移除 probe，确认原窗口保留且 workspace 数量减少一，并恢复原窗口焦点。
+客户端销毁 `mapped_probe` 只释放协议资源，不承担转换后 wrapper 的清理。
+最后显式销毁客户端 toplevel 和两个闪屏资源，roundtrip 后确认 workspace 中已无测试
+应用或 probe 的 wrapper，避免依赖服务端进程退出回收遗留状态。
+
+闪屏创建和过渡等待均由生产信号唤醒，另设 5 秒失败超时，提前报告未完成状态；不以
+固定延时推断成功。resolver 应答前尚无 wrapper 为 xdg 客户端配置初始尺寸，客户端
+不能在收到 configure 前 map，因此不能简单将 resolver 应答推迟到 map 之后。
 
 ## 生产结果
 

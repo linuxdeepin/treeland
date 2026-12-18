@@ -133,6 +133,9 @@ void SessionPrelaunch::discard(SurfaceWrapper *wrapper, bool closeWindow)
     if (closeWindow)
         m_closed.insert(appId);
 
+    // Trigger inactivation and focus fallback before destroyForSurface()
+    // clears the per-seat focus and activation records.
+    wrapper->setHasInitializeContainer(false);
     m_runtime->rootSurfaceContainer()->destroyForSurface(wrapper);
     m_store->recordSplashMismatch(appId);
 }
