@@ -93,6 +93,10 @@ public:
 
     // External state (mode/scale/transform/enabled) separate from internal (buffer/damage)
     WOutputHelper::ExtraState extraState;
+
+    // Filled by OutputHelper::commit() before commit() runs the after-commit
+    // jobs, so a scheduleCommitJob(AfterCommitStage) callback can read it.
+    WOutputHelper::CommitRenderInfo commitRenderInfo;
 };
 
 void WOutputHelperPrivate::setContentIsDirty(bool newValue)
@@ -255,6 +259,18 @@ void WOutputHelper::scheduleCommitJob(CommitJobWithState job, CommitStage stage)
     } else {
         d->afterCommitJobs.append(entry);
     }
+}
+
+void WOutputHelper::setCommitRenderInfo(const CommitRenderInfo &info)
+{
+    W_D(WOutputHelper);
+    d->commitRenderInfo = info;
+}
+
+WOutputHelper::CommitRenderInfo WOutputHelper::commitRenderInfo() const
+{
+    W_D(const WOutputHelper);
+    return d->commitRenderInfo;
 }
 
 bool WOutputHelper::setExtraState(ExtraState state)

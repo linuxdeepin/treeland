@@ -769,10 +769,46 @@ ParseResult parseCommand(const QString &command, const QStringList &args)
         if (sub == QLatin1String("output")) {
             r.ok = true;
             r.command = DebugCommand::ScreenshotOutput;
-            if (args.size() >= 2 && !args[1].isEmpty())
-                r.outputName = args[1];
-            if (args.size() >= 3)
-                r.filePath = args[2];
+            int positional = 0;
+            for (int i = 1; i < args.size(); ++i) {
+                const QString &arg = args[i];
+                if (arg == QLatin1String("--compose")) {
+                    r.compose = true;
+                } else if (arg == QLatin1String("--layer")) {
+                    bool layerOk = false;
+                    // Layers are named by the scene item they hang on, as the
+                    // scene dump prints it: --layer #12.
+                    const QString idText = i + 1 < args.size() ? args[++i] : QString();
+                    qint64 id = 0;
+                    if (idText.startsWith(QLatin1Char('#')))
+                        id = idText.mid(1).toLongLong(&layerOk);
+                    if (!layerOk || id <= 0) {
+                        r.ok = false;
+                        r.error = QStringLiteral(
+                            "screenshot output: --layer needs a scene id like --layer #12");
+                        return r;
+                    }
+                    r.layerItemId = id;
+                } else if (arg.startsWith(QLatin1String("--"))) {
+                    r.ok = false;
+                    r.error = QStringLiteral("screenshot output: unknown option '%1'").arg(arg);
+                    return r;
+                } else if (positional == 0) {
+                    r.outputName = arg;
+                    ++positional;
+                } else if (positional == 1) {
+                    r.filePath = arg;
+                    ++positional;
+                } else {
+                    r.ok = false;
+                    r.error = QStringLiteral("screenshot output: too many arguments '%1'").arg(arg);
+                    return r;
+                }
+            }
+            if (r.compose && r.layerItemId > 0) {
+                r.ok = false;
+                r.error = QStringLiteral("screenshot output: --layer and --compose are mutually exclusive");
+            }
             return r;
         }
         if (sub == QLatin1String("window")) {

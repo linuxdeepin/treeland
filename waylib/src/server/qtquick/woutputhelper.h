@@ -10,6 +10,8 @@
 #include <wlr_all.h>
 
 #include <QObject>
+#include <QHash>
+#include <QList>
 #include <QQuickRenderTarget>
 #include <QSGRendererInterface>
 
@@ -24,6 +26,8 @@ typedef QVarLengthArray<wlr_output_layer_state> wlr_output_layer_state_array;
 
 WAYLIB_SERVER_BEGIN_NAMESPACE
 
+class WBufferRenderer;
+class WOutputLayer;
 class WOutputHelperPrivate;
 class WAYLIB_SERVER_EXPORT WOutputHelper : public QObject, public WObject
 {
@@ -80,6 +84,20 @@ public:
 
     using CommitJobWithState = std::function<void(bool success, ExtraState committedState)>;
     void scheduleCommitJob(CommitJobWithState job, CommitStage stage);
+
+    // What a real (buffer-bearing) commit is putting on screen, set by the
+    // render window's OutputHelper before commit() runs the after-commit jobs
+    // so a scheduleCommitJob(AfterCommitStage) callback can read exactly what
+    // reached the output without walking the scene. The renderers are not
+    // owned and may be destroyed; readers that hold the pointers across frames
+    // should copy them into QPointers.
+    struct CommitRenderInfo {
+        WBufferRenderer *buffer = nullptr;
+        QList<WOutputLayer *> layers;
+        QHash<WOutputLayer *, WBufferRenderer *> layerBuffers;
+    };
+    void setCommitRenderInfo(const CommitRenderInfo &info);
+    CommitRenderInfo commitRenderInfo() const;
     bool setExtraState(ExtraState state);
     ExtraState extraState() const;
 
