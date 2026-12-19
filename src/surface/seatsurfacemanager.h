@@ -56,6 +56,9 @@ public:
     const MoveResizeState &moveResizeState() const { return m_moveResizeState; }
     void beginMoveResize(SurfaceWrapper *surface, Qt::Edges edges, bool overrideResizeCursor);
     void doMoveResize(const QPointF &delta);
+    // Position keeping the cursor's grab point (relative to the window size)
+    // fixed when the window size changes mid-drag.
+    QPointF anchoredPosition(const QPointF &cursor, const QSizeF &size) const;
     void endMoveResize(bool alignLayerPosition = false,
                        MoveResizeEnd end = MoveResizeEnd::Commit,
                        bool applyDetectedTile = false);

@@ -277,10 +277,26 @@ void SeatSurfaceManager::doMoveResize(const QPointF &delta)
             targetSize = applyResizeClamp(targetSize);
         surface->resize(targetSize);
     } else {
-        auto newPos = m_moveResizeState.startGeometry.topLeft() + delta;
-        QPointF alignedPos = surface->alignToPixelGrid(newPos);
-        surface->setPosition(alignedPos);
+        surface->setPosition(surface->alignToPixelGrid(
+            anchoredPosition(m_moveResizeState.initialPosition + delta, surface->size())));
     }
+}
+
+QPointF SeatSurfaceManager::anchoredPosition(const QPointF &cursor, const QSizeF &size) const
+{
+    const QRectF &startGeo = m_moveResizeState.startGeometry;
+    const QSizeF startSize = startGeo.size();
+    if (startSize.width() <= 0 || startSize.height() <= 0
+        || size.width() <= 0 || size.height() <= 0) {
+        // No usable geometry yet: plain offset drag.
+        return startGeo.topLeft() + (cursor - m_moveResizeState.initialPosition);
+    }
+    const QPointF grabRatio((m_moveResizeState.initialPosition.x() - startGeo.left())
+                                / startSize.width(),
+                            (m_moveResizeState.initialPosition.y() - startGeo.top())
+                                / startSize.height());
+    return QPointF(cursor.x() - grabRatio.x() * size.width(),
+                   cursor.y() - grabRatio.y() * size.height());
 }
 
 void SeatSurfaceManager::endMoveResize(bool alignLayerPosition,
