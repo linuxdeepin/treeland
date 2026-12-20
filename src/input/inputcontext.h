@@ -23,6 +23,8 @@ public:
     virtual bool available() const = 0;
     virtual bool locked() const = 0;
     virtual bool normal() const = 0;
+    virtual bool isSelecting() const = 0;
+    virtual bool ownsSeat(WAYLIB_SERVER_NAMESPACE::WSeat *seat) const = 0;
     virtual bool switchVirtualTerminal(int number) = 0;
     virtual bool toggleDebugView() = 0;
     virtual WAYLIB_SERVER_NAMESPACE::WSeat *primarySeat() const = 0;

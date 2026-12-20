@@ -73,7 +73,8 @@ waylib
 │   ├── waylib.protocols.inputmethod           lcWlInputMethod
 │   ├── waylib.protocols.extforeigntoplevel    lcWlExtForeignToplevel
 │   ├── waylib.protocols.remotesubsurface      lcWlRemoteSubsurface
-│   └── waylib.protocols.textinput             lcWlTextInput
+│   ├── waylib.protocols.textinput             lcWlTextInput
+│   └── waylib.protocols.xwayland              lcWlXWayland
 ├── Layer shell
 │   ├── waylib.layer.shell          lcWlLayerShell
 │   └── waylib.layer.surface        lcWlLayerSurface

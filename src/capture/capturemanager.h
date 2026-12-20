@@ -32,6 +32,9 @@ public:
     bool isSelecting() const;
     void cancelSelection();
 
+Q_SIGNALS:
+    void selectingChanged();
+
 private:
     void onSelectionChanged();
 

@@ -10,6 +10,9 @@
 #include "input/inputmanager.h"
 #include "input/gesturemanager.h"
 #include "input/compositorinputfilter.h"
+#ifndef DISABLE_XWAYLAND
+#include "input/xwaylandgrabcontroller.h"
+#endif
 #include "modules/shortcut/shortcutcontroller.h"
 #include "modules/shortcut/shortcutmanager.h"
 
@@ -22,17 +25,20 @@
 
 SessionInputChannel::SessionInputChannel(Session *owner, WaylandServer *runtime)
     : SessionComponent(owner)
-    , m_runtime(runtime)
     , m_input(owner->desktop()->input())
     , m_gestures(new GestureManager(this))
     , m_shortcuts(new ShortcutController(this, m_gestures))
-    , m_filter(runtime->createInputFilter(new SessionInputContext(owner, runtime, this),
-                                          m_gestures, m_shortcuts, this))
+    , m_context(new SessionInputContext(owner, runtime, this))
+#ifndef DISABLE_XWAYLAND
+    , m_xwaylandGrabController(new XWaylandGrabController(m_context, this))
+#endif
+    , m_filter(runtime->createInputFilter(m_context, m_gestures, m_shortcuts,
+                                          m_xwaylandGrabController, this))
 {
     m_shortcutProtocol = new ShortcutManagerV3(this, m_shortcuts,
         [owner] { return owner->seatManager()->seats(); });
     owner->attachInterface(m_shortcutProtocol);
-    m_runtime->configureInputFilter(m_filter, m_shortcutProtocol);
+    runtime->configureInputProtocols(m_filter, m_shortcutProtocol, m_xwaylandGrabController);
     m_filter->setEnabled(false);
     m_filter->setAdmission([this](WSeat *seat, QInputEvent *event) { return admitEvent(seat, event); });
     m_input->setGestureManager(m_gestures);
@@ -44,6 +50,10 @@ SessionInputChannel::~SessionInputChannel()
 
     if (m_filter)
         delete m_filter;
+
+#ifndef DISABLE_XWAYLAND
+    delete m_xwaylandGrabController;
+#endif
 
     if (m_shortcuts)
         delete m_shortcuts;
@@ -75,13 +85,18 @@ void SessionInputChannel::activate()
             }
         }
     }
-    m_runtime->configureInputFilter(m_filter, m_shortcutProtocol);
     m_filter->setEnabled(true);
+#ifndef DISABLE_XWAYLAND
+    m_xwaylandGrabController->setEnabled(true);
+#endif
     m_input->activate();
 }
 
 void SessionInputChannel::deactivate()
 {
+#ifndef DISABLE_XWAYLAND
+    m_xwaylandGrabController->setEnabled(false);
+#endif
     m_filter->setEnabled(false);
     m_gestures->cancel();
     if (m_input)

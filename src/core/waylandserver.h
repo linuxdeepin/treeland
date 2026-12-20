@@ -76,6 +76,7 @@ class WXdgDecorationManager;
 class WXdgOutputManager;
 #ifndef DISABLE_XWAYLAND
 class WXWayland;
+class WXWaylandKeyboardGrabManagerV1;
 #endif
 class WPointerConstraintsV1;
 
@@ -94,6 +95,7 @@ class DragController;
 class GestureManager;
 class InputContext;
 class CompositorInputFilter;
+class XWaylandGrabController;
 class FocusController;
 class SurfaceProtocolController;
 class SeatManager;
@@ -229,8 +231,13 @@ public:
     LockScreenManager *lockScreenManager() const { return m_lockScreenManager; }
     OutputManager *outputHardware() const;
     CompositorInputFilter *createInputFilter(InputContext *context, GestureManager *gestures,
-                                             ShortcutController *controller, QObject *parent);
-    void configureInputFilter(CompositorInputFilter *filter, ShortcutManagerV3 *shortcuts = nullptr) const;
+                                             ShortcutController *shortcutController,
+                                             XWaylandGrabController *grabController, QObject *parent);
+#ifndef DISABLE_XWAYLAND
+    WXWaylandKeyboardGrabManagerV1 *xwaylandKeyboardGrabManager() const { return m_xwaylandKeyboardGrabManagerV1; }
+#endif
+    void configureInputProtocols(CompositorInputFilter *filter, ShortcutManagerV3 *shortcuts,
+                                 XWaylandGrabController *grabController) const;
     QQuickItem *taskSwitcher() const;
     void ensureTaskSwitcher();
     Q_INVOKABLE void setOutputScale(WOutput *output, qreal scale);
@@ -516,6 +523,9 @@ private:
     FocusController *m_focusController = nullptr;
     // Startup filter and relative-pointer transport; user seats use their input channel.
     CompositorInputFilter *m_bootstrapInputFilter = nullptr;
+#ifndef DISABLE_XWAYLAND
+    WXWaylandKeyboardGrabManagerV1 *m_xwaylandKeyboardGrabManagerV1 = nullptr;
+#endif
     IdleManager *m_idleManager = nullptr;
     CaptureManager *m_captureManager = nullptr;
     DragController *m_dragController = nullptr;

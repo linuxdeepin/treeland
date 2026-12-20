@@ -7,6 +7,7 @@
 #include "core/waylandserver.h"
 #include "core/rootsurfacecontainer.h"
 #include "desktop/desktopenvironment.h"
+#include "capture/capturemanager.h"
 #include "seat/seatmanager.h"
 
 #include <wlr_all.h>
@@ -35,6 +36,11 @@ bool SessionInputContext::locked() const
 bool SessionInputContext::normal() const
 {
     return m_runtime->currentMode() == WaylandServer::CurrentMode::Normal;
+}
+
+bool SessionInputContext::isSelecting() const
+{
+    return m_runtime->m_captureManager->isSelecting();
 }
 
 bool SessionInputContext::switchVirtualTerminal(int number)

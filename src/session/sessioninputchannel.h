@@ -17,6 +17,8 @@ class GestureManager;
 class ShortcutController;
 class ShortcutManagerV3;
 class CompositorInputFilter;
+class InputContext;
+class XWaylandGrabController;
 QT_BEGIN_NAMESPACE
 class QInputEvent;
 QT_END_NAMESPACE
@@ -35,6 +37,7 @@ public:
     GestureManager *gestures() const { return m_gestures; };
     ShortcutController *shortcuts() const { return m_shortcuts; };
     ShortcutManagerV3 *shortcutProtocol() const;
+    XWaylandGrabController *xwaylandGrabController() const { return m_xwaylandGrabController; }
 
 protected:
     void activate() override;
@@ -44,10 +47,11 @@ private:
     bool admitEvent(WAYLIB_SERVER_NAMESPACE::WSeat *seat, QInputEvent *event);
 
 private:
-    WaylandServer *const m_runtime = nullptr;
     QPointer<InputManager> m_input;
     GestureManager *const m_gestures = nullptr;
     ShortcutController *const m_shortcuts = nullptr;
+    InputContext *const m_context;
+    XWaylandGrabController *const m_xwaylandGrabController = nullptr;
     CompositorInputFilter *const m_filter = nullptr;
     QHash<WAYLIB_SERVER_NAMESPACE::WSeat *, QSet<uint32_t>> m_suppressedKeys;
     Qt::MouseButtons m_suppressedButtons;
