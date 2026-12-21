@@ -90,6 +90,7 @@ public:
     void refresh();
     Q_INVOKABLE void setScale(WAYLIB_SERVER_NAMESPACE::WOutput *output, qreal scale);
     qreal effectiveScale() const;
+    bool hasOutputs() const;
     qreal scaleAt(const QPointF &position);
     QPointF defaultPosition(Output *output);
     QString primaryOutputName() const;
