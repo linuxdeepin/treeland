@@ -25,6 +25,7 @@
 | **输入法重启** | 文本框仍持有键盘焦点时销毁 fake IM（触发 `leave`），随后重建 fake IM | 新 fake IM 收到一次 `activate`：补发激活必须发生在 `resendKeyboardFocus()` 重新 `enter` 之后，否则重启后输入法失效 | E |
 | **失焦后不激活** | 另一个客户端的窗口接管键盘焦点（回读 `WSeat::keyboardFocusSurface()` 确认），再创建 fake IM | 文本框仍 enabled 但已失焦，fake IM 收到 `activate` == 0：否则输入法会处于“激活但收不到 commit”的状态 | E |
 | **切走失焦立即停用并可再次激活** | 焦点回到原窗口激活 fake IM，再创建另一客户端窗口抢走焦点（不先发 `disable`），随后再 `disable` 并切回重新 `enable` | 焦点移走时 fake IM 立即收到 `deactivate`（不依赖客户端先发 `disable`），后续客户端补发 `disable` 不重复停用，焦点返回后能再次正常 `activate` | E |
+| **未发 cursor_rectangle 时不闪现弹窗** | `enable` + `commit` 时不发 `set_cursor_rectangle`（如 Chromium/Electron/VSCode），fake IM 立即创建并提交 `input_popup_surface_v2`，随后客户端再发 `set_cursor_rectangle(200,120,0,20)` + `commit` | 提交前不向弹窗下发伪造的 `(0,0,0,0)` `text_input_rectangle`，且生产 `InputPopup` `SurfaceWrapper` 保持不可见（避免在左上角闪现）；收到 `set_cursor_rectangle` 后立即下发该矩形并在目标位置显示 | E |
 
 ## 生产结果
 
@@ -49,4 +50,4 @@
 
 ## 已知边界 / 下一项结果
 
-未验证 `surrounding_text`、`content_type`、`cursor_rectangle` 等状态字段。
+未验证 `surrounding_text`、`content_type` 等状态字段。

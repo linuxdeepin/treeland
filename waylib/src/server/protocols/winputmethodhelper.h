@@ -60,8 +60,8 @@ private:
     void handleNewKGV2(wlr_input_method_keyboard_grab_v2 *kgv2);
     void handleNewIPSV2(wlr_input_popup_surface_v2 *ipsv2);
     void handleNewVKV1(wlr_virtual_keyboard_v1 *vkv1);
-    void updateAllPopupSurfaces(QRect cursorRect);
-    void updatePopupSurface(WInputPopupSurface *popup, QRect cursorRect);
+    void updateAllPopupSurfaces();
+    void updatePopupSurface(WInputPopupSurface *popup);
     void notifyLeave();
     void resendKeyboardFocus();
     void handleKeyboardGrabBegin();
