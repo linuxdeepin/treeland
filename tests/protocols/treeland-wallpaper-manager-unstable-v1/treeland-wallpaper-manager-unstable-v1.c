@@ -49,6 +49,9 @@ void test_fail(struct test_ctx *ctx, int index, const char *format, ...)
     vsnprintf(ctx->results[index].message, TEST_MSG_MAX, format, arguments);
     va_end(arguments);
     ctx->results[index].failed = 1;
+    // test_print_results() prints the summary again, so this report is the one
+    // that carries the failure into QTest's message.
+    TEST_ERROR("[FAIL] %s -- %s", ctx->results[index].name, ctx->results[index].message);
 }
 
 void test_pass(struct test_ctx *ctx, int index)
@@ -190,7 +193,7 @@ int protocol_test_run(const char *socket_name)
     struct test_ctx ctx;
     test_init(&ctx);
     if (!connect_client(&ctx, socket_name)) {
-        fprintf(stderr, "failed to connect or bind treeland_wallpaper_manager_v1 "
+        TEST_ERROR("failed to connect or bind treeland_wallpaper_manager_v1 "
                         "(need wl_compositor, wl_output and the manager global)\n");
         test_cleanup(&ctx);
         test_destroy(&ctx);

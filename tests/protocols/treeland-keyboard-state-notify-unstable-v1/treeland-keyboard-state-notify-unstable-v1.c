@@ -59,7 +59,7 @@ int protocol_test_run(const char *socket_name)
         client_bind(&connection, "treeland_keyboard_state_notify_manager_v1",
                            &treeland_keyboard_state_notify_manager_v1_interface, 1);
     if (!seat || !manager) {
-        fprintf(stderr, "keyboard-state-notify: failed to bind globals\n");
+        TEST_ERROR("keyboard-state-notify: failed to bind globals\n");
         goto failed;
     }
 
@@ -69,7 +69,7 @@ int protocol_test_run(const char *socket_name)
         struct treeland_keyboard_state_watcher_v1 *watcher =
             treeland_keyboard_state_notify_manager_v1_get_keyboard_state_watcher(manager, NULL);
         if (!watcher) {
-            fprintf(stderr, "keyboard-state-notify: get_keyboard_state_watcher(null seat) failed\n");
+            TEST_ERROR("keyboard-state-notify: get_keyboard_state_watcher(null seat) failed\n");
             goto failed;
         }
 
@@ -87,7 +87,7 @@ int protocol_test_run(const char *socket_name)
 
             if (ws.last_modifier !=
                     TREELAND_KEYBOARD_STATE_WATCHER_V1_MODIFIER_CAPS_LOCK) {
-                fprintf(stderr,
+                TEST_ERROR(
                         "keyboard-state-notify: expected modifier=caps_lock (%u), got %u\n",
                         TREELAND_KEYBOARD_STATE_WATCHER_V1_MODIFIER_CAPS_LOCK,
                         ws.last_modifier);
@@ -96,7 +96,7 @@ int protocol_test_run(const char *socket_name)
             }
 
             if (ws.last_state > 1) {
-                fprintf(stderr,
+                TEST_ERROR(
                         "keyboard-state-notify: invalid modifier_state %u\n",
                         ws.last_state);
                 treeland_keyboard_state_watcher_v1_destroy(watcher);
@@ -105,7 +105,7 @@ int protocol_test_run(const char *socket_name)
         }
 
         if (ws.state_changed_count != 0) {
-            fprintf(stderr,
+            TEST_ERROR(
                     "keyboard-state-notify: unexpected state_changed events: %d\n",
                     ws.state_changed_count);
             treeland_keyboard_state_watcher_v1_destroy(watcher);
@@ -121,7 +121,7 @@ int protocol_test_run(const char *socket_name)
         struct treeland_keyboard_state_watcher_v1 *watcher =
             treeland_keyboard_state_notify_manager_v1_get_keyboard_state_watcher(manager, seat);
         if (!watcher) {
-            fprintf(stderr, "keyboard-state-notify: get_keyboard_state_watcher(seat) failed\n");
+            TEST_ERROR("keyboard-state-notify: get_keyboard_state_watcher(seat) failed\n");
             goto failed;
         }
 
@@ -131,7 +131,7 @@ int protocol_test_run(const char *socket_name)
         wl_display_roundtrip(connection.display);
 
         if (ws.current_state_count != 0 || ws.state_changed_count != 0) {
-            fprintf(stderr,
+            TEST_ERROR(
                     "keyboard-state-notify: unexpected events with no modifiers set "
                     "(current_state=%d, state_changed=%d)\n",
                     ws.current_state_count, ws.state_changed_count);

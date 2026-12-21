@@ -247,9 +247,8 @@ int protocol_test_run(const char *socket_name)
         return 1;
 
     if (!has_global(&connection, "wl_drm")) {
-        fprintf(stderr, "drm: wl_drm unavailable (no DRM-capable renderer); skipped\n");
         client_disconnect(&connection);
-        return 77;
+        return TEST_SKIP("drm: wl_drm unavailable (no DRM-capable renderer); skipped");
     }
 
     struct wl_drm *drm = client_bind(&connection, "wl_drm", &wl_drm_interface, 2);
@@ -261,28 +260,27 @@ int protocol_test_run(const char *socket_name)
     client_disconnect(&connection);
 
     if (!initial_events_ok) {
-        fprintf(stderr, "drm: invalid device/capabilities/format advertisement\n");
+        TEST_ERROR("drm: invalid device/capabilities/format advertisement\n");
         return 1;
     }
     if (!authenticate_ok) {
-        fprintf(stderr, "drm: authenticate did not send authenticated\n");
+        TEST_ERROR("drm: authenticate did not send authenticated\n");
         return 1;
     }
     if (!check_create_buffer_rejected(socket_name)) {
-        fprintf(stderr, "drm: create_buffer did not report invalid_name\n");
+        TEST_ERROR("drm: create_buffer did not report invalid_name\n");
         return 1;
     }
     if (!check_create_planar_buffer_rejected(socket_name)) {
-        fprintf(stderr, "drm: create_planar_buffer did not report invalid_name\n");
+        TEST_ERROR("drm: create_planar_buffer did not report invalid_name\n");
         return 1;
     }
     const int prime_result = check_create_prime_buffer_dma(socket_name, events.device);
     if (prime_result < 0) {
-        fprintf(stderr, "drm: DMA-BUF unavailable on %s; skipped\n", events.device);
-        return 77;
+        return TEST_SKIP("drm: DMA-BUF unavailable on %s; skipped", events.device);
     }
     if (!prime_result) {
-        fprintf(stderr, "drm: create_prime_buffer DMA-BUF attach/commit failed\n");
+        TEST_ERROR("drm: create_prime_buffer DMA-BUF attach/commit failed\n");
         return 1;
     }
     return 0;

@@ -697,8 +697,8 @@ static int sees_one(const struct observer *observer)
 }
 
 #define REQUIRE(condition, name) do { \
-    if (!(condition)) { fprintf(stderr, "FAIL: %s\n", name); goto cleanup; } \
-    printf("PASS: %s\n", name); \
+    if (!(condition)) { TEST_ERROR("FAIL: %s\n", name); goto cleanup; } \
+    TEST_LOG("PASS: %s", name); \
 } while (0)
 
 /*
@@ -751,7 +751,7 @@ static int test_prelaunch_isolation(struct client_connection *a, struct client_c
     result = 0;
 cleanup:
     if (result != 0) {
-        fprintf(stderr,
+        TEST_ERROR(
                 "splash isolation failed: windows=%d/%d visible=%d/%d "
                 "sizes=%dx%d/%dx%d domains=%d sockets=%d\n",
                 state.a_windows, state.b_windows,
@@ -786,7 +786,7 @@ static int session_test_logout_relogin(const char *socket_name)
         if (a.display)
             client_disconnect(&a);
         if (!isolated) {
-            fprintf(stderr, "FAIL: logout/relogin exposed stale session globals\n");
+            TEST_ERROR("FAIL: logout/relogin exposed stale session globals\n");
             return 1;
         }
     }
@@ -816,8 +816,7 @@ int protocol_test_run(const char *socket_name)
 
     REQUIRE(invoke_on_server_thread(isolation_read, &state), "read session fixture");
     if (!state.ready) {
-        fprintf(stderr, "SKIP: no second local account available\n");
-        return 77;
+        return TEST_SKIP("SKIP   : no second local account available");
     }
     REQUIRE(client_connect(&a, socket_name) && client_connect(&b, state.socket_name),
             "connect two independent sessions");
@@ -962,7 +961,7 @@ cleanup:
             || state.a_current_workspace != 1 || state.active_bottom_zone != 40 || state.hardware_scale != 1.5
             || !state.a_shortcut || state.foreign_shortcut) result = 1;
         if (result == 0 && session_test_background_window() != 0) {
-            fprintf(stderr, "FAIL: background child-socket window did not restore across users\n");
+            TEST_ERROR("FAIL: background child-socket window did not restore across users\n");
             result = 1;
         }
         if (result == 0) {
@@ -972,7 +971,7 @@ cleanup:
                     || wl_display_roundtrip(a.display) < 0
                     || a_heads.head_count != 3 || a_heads.head_finished_count != 0
                     || !(a_seat.capabilities & WL_SEAT_CAPABILITY_POINTER)) {
-                    fprintf(stderr, "FAIL: repeated account switches changed output heads or lost the pointer capability\n");
+                    TEST_ERROR("FAIL: repeated account switches changed output heads or lost the pointer capability\n");
                     result = 1;
                     break;
                 }

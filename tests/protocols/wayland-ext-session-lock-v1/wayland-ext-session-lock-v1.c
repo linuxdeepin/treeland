@@ -190,7 +190,7 @@ static struct wl_buffer *make_buffer(int width, int height) {
 
 static int read_server_state(struct session_lock_server_state *state) {
 	if (!invoke_on_server_thread(session_lock_read_server_state, state)) {
-		fprintf(stderr, "ext-session-lock failure at stage %u: failed to read server state\n",
+		TEST_ERROR("ext-session-lock failure at stage %u: failed to read server state\n",
 			stage);
 		return 0;
 	}
@@ -205,7 +205,7 @@ static int run(void) {
 	stage = 1;
 	panel_surface = wl_compositor_create_surface(compositor);
 	if (!panel_surface) {
-		fprintf(stderr, "ext-session-lock failure at stage %u: failed to create panel surface\n",
+		TEST_ERROR("ext-session-lock failure at stage %u: failed to create panel surface\n",
 			stage);
 		return 1;
 	}
@@ -216,7 +216,7 @@ static int run(void) {
 						      ZWLR_LAYER_SHELL_V1_LAYER_TOP,
 						      "protocol-test-panel");
 	if (!panel) {
-		fprintf(stderr, "ext-session-lock failure at stage %u: failed to create panel layer surface\n",
+		TEST_ERROR("ext-session-lock failure at stage %u: failed to create panel layer surface\n",
 			stage);
 		return 1;
 	}
@@ -230,14 +230,14 @@ static int run(void) {
 	wl_surface_commit(panel_surface);
 
 	if (!wait_for_flag(&observed.panel_configure, WAIT_TIMEOUT_MS)) {
-		fprintf(stderr, "ext-session-lock failure at stage %u: panel never configured\n",
+		TEST_ERROR("ext-session-lock failure at stage %u: panel never configured\n",
 			stage);
 		return 1;
 	}
 	zwlr_layer_surface_v1_ack_configure(panel, observed.panel_serial);
 	panel_buffer = make_buffer(observed.panel_width, observed.panel_height);
 	if (!panel_buffer) {
-		fprintf(stderr, "ext-session-lock failure at stage %u: failed to create panel buffer\n",
+		TEST_ERROR("ext-session-lock failure at stage %u: failed to create panel buffer\n",
 			stage);
 		return 1;
 	}
@@ -245,7 +245,7 @@ static int run(void) {
 	wl_surface_damage(panel_surface, 0, 0, observed.panel_width, observed.panel_height);
 	wl_surface_commit(panel_surface);
 	if (wl_display_roundtrip(conn.display) < 0) {
-		fprintf(stderr, "ext-session-lock failure at stage %u: panel commit failed\n", stage);
+		TEST_ERROR("ext-session-lock failure at stage %u: panel commit failed\n", stage);
 		return 1;
 	}
 
@@ -254,7 +254,7 @@ static int run(void) {
 	if (!read_server_state(&srv))
 		return 1;
 	if (srv.valid_area_height != srv.output_height - PANEL_HEIGHT) {
-		fprintf(stderr,
+		TEST_ERROR(
 			"ext-session-lock failure at stage %u: exclusive zone not applied "
 			"(output height %d, work area height %d, expected %d)\n",
 			stage, srv.output_height, srv.valid_area_height,
@@ -266,18 +266,18 @@ static int run(void) {
 	stage = 3;
 	lock = ext_session_lock_manager_v1_lock(lock_manager);
 	if (!lock) {
-		fprintf(stderr, "ext-session-lock failure at stage %u: lock() returned NULL\n", stage);
+		TEST_ERROR("ext-session-lock failure at stage %u: lock() returned NULL\n", stage);
 		return 1;
 	}
 	ext_session_lock_v1_add_listener(lock, &lock_listener, NULL);
 
 	if (!wait_for_flag(&observed.locked, WAIT_TIMEOUT_MS)) {
 		if (observed.finished)
-			fprintf(stderr,
+			TEST_ERROR(
 				"ext-session-lock failure at stage %u: compositor rejected the lock\n",
 				stage);
 		else
-			fprintf(stderr,
+			TEST_ERROR(
 				"ext-session-lock failure at stage %u: no locked or finished event\n",
 				stage);
 		return 1;
@@ -287,27 +287,27 @@ static int run(void) {
 	stage = 4;
 	lock_surface = wl_compositor_create_surface(compositor);
 	if (!lock_surface) {
-		fprintf(stderr, "ext-session-lock failure at stage %u: failed to create lock surface\n",
+		TEST_ERROR("ext-session-lock failure at stage %u: failed to create lock surface\n",
 			stage);
 		return 1;
 	}
 	lock_surface_v1 = ext_session_lock_v1_get_lock_surface(lock, lock_surface, output);
 	if (!lock_surface_v1) {
-		fprintf(stderr, "ext-session-lock failure at stage %u: failed to get lock surface\n",
+		TEST_ERROR("ext-session-lock failure at stage %u: failed to get lock surface\n",
 			stage);
 		return 1;
 	}
 	ext_session_lock_surface_v1_add_listener(lock_surface_v1, &lock_surface_listener, NULL);
 
 	if (!wait_for_flag(&observed.lock_surface_configure, WAIT_TIMEOUT_MS)) {
-		fprintf(stderr, "ext-session-lock failure at stage %u: lock surface never configured\n",
+		TEST_ERROR("ext-session-lock failure at stage %u: lock surface never configured\n",
 			stage);
 		return 1;
 	}
 	ext_session_lock_surface_v1_ack_configure(lock_surface_v1, observed.lock_surface_serial);
 	lock_buffer = make_buffer(observed.lock_surface_width, observed.lock_surface_height);
 	if (!lock_buffer) {
-		fprintf(stderr, "ext-session-lock failure at stage %u: failed to create lock buffer\n",
+		TEST_ERROR("ext-session-lock failure at stage %u: failed to create lock buffer\n",
 			stage);
 		return 1;
 	}
@@ -316,7 +316,7 @@ static int run(void) {
 			  observed.lock_surface_width, observed.lock_surface_height);
 	wl_surface_commit(lock_surface);
 	if (wl_display_roundtrip(conn.display) < 0) {
-		fprintf(stderr, "ext-session-lock failure at stage %u: lock surface commit failed\n",
+		TEST_ERROR("ext-session-lock failure at stage %u: lock surface commit failed\n",
 			stage);
 		return 1;
 	}
@@ -326,26 +326,26 @@ static int run(void) {
 	if (!read_server_state(&srv))
 		return 1;
 	if (!srv.valid || !srv.locked) {
-		fprintf(stderr,
+		TEST_ERROR(
 			"ext-session-lock failure at stage %u: WSessionLock state invalid=%d locked=%d\n",
 			stage, srv.valid, srv.locked);
 		return 1;
 	}
 	if (!srv.wrapper_valid) {
-		fprintf(stderr, "ext-session-lock failure at stage %u: no lock surface wrapper\n",
+		TEST_ERROR("ext-session-lock failure at stage %u: no lock surface wrapper\n",
 			stage);
 		return 1;
 	}
 	if (observed.lock_surface_width != srv.output_width
 	    || observed.lock_surface_height != srv.output_height) {
-		fprintf(stderr,
+		TEST_ERROR(
 			"ext-session-lock failure at stage %u: configured %dx%d, output is %dx%d\n",
 			stage, observed.lock_surface_width, observed.lock_surface_height,
 			srv.output_width, srv.output_height);
 		return 1;
 	}
 	if (srv.wrapper_width != srv.output_width || srv.wrapper_height != srv.output_height) {
-		fprintf(stderr,
+		TEST_ERROR(
 			"ext-session-lock failure at stage %u: lock surface wrapper is %dx%d at (%d,%d), "
 			"expected the whole %dx%d output (work area height %d)\n",
 			stage, srv.wrapper_width, srv.wrapper_height, srv.wrapper_x, srv.wrapper_y,
@@ -353,7 +353,7 @@ static int run(void) {
 		return 1;
 	}
 	if (srv.wrapper_x != srv.output_x || srv.wrapper_y != srv.output_y) {
-		fprintf(stderr,
+		TEST_ERROR(
 			"ext-session-lock failure at stage %u: lock surface wrapper at (%d,%d), "
 			"expected the output origin (%d,%d)\n",
 			stage, srv.wrapper_x, srv.wrapper_y, srv.output_x, srv.output_y);

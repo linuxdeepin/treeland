@@ -99,6 +99,9 @@ void test_fail(struct test_ctx *ctx, int index, const char *format, ...)
     vsnprintf(ctx->results[index].message, TEST_MSG_MAX, format, arguments);
     va_end(arguments);
     ctx->results[index].failed = 1;
+    // test_print_results() prints the summary again, so this report is the one
+    // that carries the failure into QTest's message.
+    TEST_ERROR("[FAIL] %s -- %s", ctx->results[index].name, ctx->results[index].message);
 }
 
 int test_print_results(struct test_ctx *ctx)
@@ -523,7 +526,8 @@ static int bind_verify(struct test_ctx *ctx)
 
 static int run_create_first(struct test_ctx *ctx)
 {
-    if (!read_server_state(ctx) || ctx->server.output_count != 4)
+    const int readOk = read_server_state(ctx);
+    if (!readOk || ctx->server.output_count != 4)
         return 0;
     for (int i = 0; i < ctx->server.output_count; ++i) {
         if (!ctx->server.uuids[i][0])
@@ -1007,7 +1011,7 @@ static int output_management_apply_verify(struct test_ctx *ctx)
         ctx->configuration = NULL;
     }
     if (ctx->configurationSucceeded != 1 || ctx->configurationFailed != 0) {
-        fprintf(stderr, "output management apply failed: succeeded=%d failed=%d\n",
+        TEST_ERROR("output management apply failed: succeeded=%d failed=%d\n",
                 ctx->configurationSucceeded, ctx->configurationFailed);
         return 0;
     }
@@ -1031,7 +1035,7 @@ static int output_management_apply_verify(struct test_ctx *ctx)
     }
 
     const int mirrorIndex = find_output(&ctx->server, ctx->uuid[1]);
-    fprintf(stderr, "group state does not match the outputs after an apply: mirrors=%d copy=%d\n",
+    TEST_ERROR("group state does not match the outputs after an apply: mirrors=%d copy=%d\n",
             p->mirror_count, mirrorIndex >= 0 ? ctx->server.is_copy[mirrorIndex] : -1);
     return 0;
 }
@@ -1076,7 +1080,7 @@ static int output_management_disable_mirror_verify(struct test_ctx *ctx)
         ctx->configuration = NULL;
     }
     if (ctx->configurationSucceeded != 1 || ctx->configurationFailed != 0) {
-        fprintf(stderr, "disable apply failed: succeeded=%d failed=%d\n",
+        TEST_ERROR("disable apply failed: succeeded=%d failed=%d\n",
                 ctx->configurationSucceeded, ctx->configurationFailed);
         return 0;
     }
@@ -1095,7 +1099,7 @@ static int output_management_disable_mirror_verify(struct test_ctx *ctx)
         }
     }
 
-    fprintf(stderr,
+    TEST_ERROR(
             "mirror disable did not stick: enabled=%d head_enabled=%d mirrors=%d\n",
             find_output(&ctx->server, ctx->uuid[1]) >= 0
                 ? ctx->server.is_enabled[find_output(&ctx->server, ctx->uuid[1])]
@@ -1227,7 +1231,7 @@ int protocol_test_run(const char *socket_name)
     ctx.results = calloc((size_t)ctx.result_cap, sizeof(*ctx.results));
 
     if (!connect_client(&ctx, socket_name)) {
-        fprintf(stderr, "failed to connect to or bind treeland_output_group_manager_v1\n");
+        TEST_ERROR("failed to connect to or bind treeland_output_group_manager_v1\n");
         test_print_results(&ctx);
         test_cleanup(&ctx);
         free(ctx.results);

@@ -52,7 +52,7 @@ int protocol_test_run(const char *socket_name)
         client_bind(&connection, "treeland_active_notify_manager_v1",
                     &treeland_active_notify_manager_v1_interface, 1);
     if (!seat || !manager) {
-        fprintf(stderr, "active-notify: failed to bind globals\n");
+        TEST_ERROR("active-notify: failed to bind globals\n");
         goto failed;
     }
 
@@ -62,19 +62,19 @@ int protocol_test_run(const char *socket_name)
         struct treeland_active_notify_v1 *notify =
             treeland_active_notify_manager_v1_get_active_notify(manager, seat);
         if (!notify) {
-            fprintf(stderr, "active-notify: get_active_notify(seat) failed\n");
+            TEST_ERROR("active-notify: get_active_notify(seat) failed\n");
             goto failed;
         }
 
         treeland_active_notify_v1_add_listener(notify, &notify_listener, &ns);
         if (wl_display_roundtrip(connection.display) == -1) {
-            fprintf(stderr, "active-notify: roundtrip failed (no-input check)\n");
+            TEST_ERROR("active-notify: roundtrip failed (no-input check)\n");
             treeland_active_notify_v1_destroy(notify);
             goto failed;
         }
 
         if (ns.activity_count != 0 || ns.drag_count != 0) {
-            fprintf(stderr,
+            TEST_ERROR(
                     "active-notify: unexpected events without real input "
                     "(activity=%d, drag=%d)\n",
                     ns.activity_count, ns.drag_count);
@@ -85,27 +85,27 @@ int protocol_test_run(const char *socket_name)
         // Destroy and re-create the notifier for the same seat.
         treeland_active_notify_v1_destroy(notify);
         if (wl_display_roundtrip(connection.display) == -1) {
-            fprintf(stderr, "active-notify: roundtrip failed after destroy\n");
+            TEST_ERROR("active-notify: roundtrip failed after destroy\n");
             goto failed;
         }
 
         struct treeland_active_notify_v1 *notify2 =
             treeland_active_notify_manager_v1_get_active_notify(manager, seat);
         if (!notify2) {
-            fprintf(stderr, "active-notify: re-created get_active_notify(seat) failed\n");
+            TEST_ERROR("active-notify: re-created get_active_notify(seat) failed\n");
             goto failed;
         }
 
         struct notify_state ns2 = {0};
         treeland_active_notify_v1_add_listener(notify2, &notify_listener, &ns2);
         if (wl_display_roundtrip(connection.display) == -1) {
-            fprintf(stderr, "active-notify: roundtrip failed (recreated notifier)\n");
+            TEST_ERROR("active-notify: roundtrip failed (recreated notifier)\n");
             treeland_active_notify_v1_destroy(notify2);
             goto failed;
         }
 
         if (ns2.activity_count != 0 || ns2.drag_count != 0) {
-            fprintf(stderr,
+            TEST_ERROR(
                     "active-notify: unexpected events on re-created notifier "
                     "(activity=%d, drag=%d)\n",
                     ns2.activity_count, ns2.drag_count);

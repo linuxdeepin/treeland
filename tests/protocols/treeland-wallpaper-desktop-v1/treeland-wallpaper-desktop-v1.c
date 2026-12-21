@@ -152,7 +152,7 @@ int protocol_test_run(const char *socket_name)
 
 done:
     if (result != 0) {
-        fprintf(stderr,
+        TEST_ERROR(
                 "wallpaper desktop failed at %s: shell=(registered=%d) "
                 "manager=(reference=%d output=%d configured=%d) "
                 "\n",

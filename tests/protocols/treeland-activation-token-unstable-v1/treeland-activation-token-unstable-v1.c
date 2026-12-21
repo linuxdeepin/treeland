@@ -56,11 +56,11 @@ static int check_accepted(const char *socket_name)
     manager = client_bind(&connection, MANAGER_INTERFACE,
                           &treeland_activation_token_manager_v1_interface, 1);
     if (!manager) {
-        fprintf(stderr, "activation-token: manager global missing\n");
+        TEST_ERROR("activation-token: manager global missing\n");
         goto done;
     }
     if (wl_display_roundtrip(connection.display) == -1) {
-        fprintf(stderr, "activation-token: manager bind was rejected\n");
+        TEST_ERROR("activation-token: manager bind was rejected\n");
         goto done;
     }
 
@@ -68,22 +68,22 @@ static int check_accepted(const char *socket_name)
     token_one = treeland_activation_token_manager_v1_request_token(manager);
     token_two = treeland_activation_token_manager_v1_request_token(manager);
     if (!token_one || !token_two) {
-        fprintf(stderr, "activation-token: request_token proxy failed\n");
+        TEST_ERROR("activation-token: request_token proxy failed\n");
         goto done;
     }
     treeland_activation_token_v1_add_listener(token_one, &token_listener, &state);
     treeland_activation_token_v1_add_listener(token_two, &token_listener, &state);
 
     if (wl_display_roundtrip(connection.display) == -1) {
-        fprintf(stderr, "activation-token: roundtrip failed after request_token\n");
+        TEST_ERROR("activation-token: roundtrip failed after request_token\n");
         goto done;
     }
     if (state.count != 2 || state.tokens[0][0] == '\0' || state.tokens[1][0] == '\0') {
-        fprintf(stderr, "activation-token: expected two tokens, got %d\n", state.count);
+        TEST_ERROR("activation-token: expected two tokens, got %d\n", state.count);
         goto done;
     }
     if (strcmp(state.tokens[0], state.tokens[1]) == 0) {
-        fprintf(stderr, "activation-token: both request_token calls returned the same token\n");
+        TEST_ERROR("activation-token: both request_token calls returned the same token\n");
         goto done;
     }
 
@@ -94,23 +94,23 @@ static int check_accepted(const char *socket_name)
                              &xdg_activation_v1_interface,
                              xdg_activation_v1_interface.version);
     if (!activation) {
-        fprintf(stderr, "activation-token: xdg_activation_v1 bind failed\n");
+        TEST_ERROR("activation-token: xdg_activation_v1 bind failed\n");
         goto done;
     }
 
     if (!xdg_toplevel_client_create_pending(&connection, &toplevel)) {
-        fprintf(stderr, "activation-token: toplevel create_pending failed\n");
+        TEST_ERROR("activation-token: toplevel create_pending failed\n");
         goto done;
     }
     toplevel_created = 1;
     if (!xdg_toplevel_client_complete_map(&connection, &toplevel)) {
-        fprintf(stderr, "activation-token: toplevel complete_map failed\n");
+        TEST_ERROR("activation-token: toplevel complete_map failed\n");
         goto done;
     }
 
     xdg_activation_v1_activate(activation, state.tokens[0], toplevel.surface);
     if (wl_display_roundtrip(connection.display) == -1) {
-        fprintf(stderr, "activation-token: roundtrip failed after activate\n");
+        TEST_ERROR("activation-token: roundtrip failed after activate\n");
         goto done;
     }
 
@@ -120,11 +120,11 @@ static int check_accepted(const char *socket_name)
         goto done;
     }
     if (!server_state.activate_requested) {
-        fprintf(stderr, "activation-token: no activateRequested captured\n");
+        TEST_ERROR("activation-token: no activateRequested captured\n");
         goto done;
     }
     if (server_state.disposition != DISPOSITION_ACTIVE) {
-        fprintf(stderr, "activation-token: expected disposition Active(%d), got %d\n",
+        TEST_ERROR("activation-token: expected disposition Active(%d), got %d\n",
                 DISPOSITION_ACTIVE, server_state.disposition);
         goto done;
     }
@@ -155,7 +155,7 @@ static int check_cross_session(const char *socket_name)
                          "activation-token: failed to read server state"))
         return 1;
     if (!server_state.second_session) {
-        fprintf(stderr, "activation-token: no second session available, cross-session check skipped\n");
+        TEST_LOG("activation-token: no second session available, cross-session check skipped");
         return 0;
     }
 
@@ -183,39 +183,39 @@ static int check_cross_session(const char *socket_name)
     manager_a = client_bind(&holder_a, MANAGER_INTERFACE,
                             &treeland_activation_token_manager_v1_interface, 1);
     if (!manager_a || wl_display_roundtrip(holder_a.display) == -1) {
-        fprintf(stderr, "activation-token: first session could not bind its manager\n");
+        TEST_ERROR("activation-token: first session could not bind its manager\n");
         goto done;
     }
     token_a = treeland_activation_token_manager_v1_request_token(manager_a);
     treeland_activation_token_v1_add_listener(token_a, &token_listener, &state_a);
     if (wl_display_roundtrip(holder_a.display) == -1 || state_a.count != 1
         || state_a.tokens[0][0] == '\0') {
-        fprintf(stderr, "activation-token: first session did not mint a token\n");
+        TEST_ERROR("activation-token: first session did not mint a token\n");
         goto done;
     }
 
     // Session B: the second user's client binds its own manager and mints a
     // token, proving the per-session instances coexist.
     if (!client_connect(&holder_b, server_state.second_socket)) {
-        fprintf(stderr, "activation-token: second session socket is not connectable\n");
+        TEST_ERROR("activation-token: second session socket is not connectable\n");
         goto done;
     }
     holder_b_connected = 1;
     manager_b = client_bind(&holder_b, MANAGER_INTERFACE,
                             &treeland_activation_token_manager_v1_interface, 1);
     if (!manager_b) {
-        fprintf(stderr, "activation-token: manager missing in the second session\n");
+        TEST_ERROR("activation-token: manager missing in the second session\n");
         goto done;
     }
     if (wl_display_roundtrip(holder_b.display) == -1) {
-        fprintf(stderr, "activation-token: second session could not bind its manager\n");
+        TEST_ERROR("activation-token: second session could not bind its manager\n");
         goto done;
     }
     token_b = treeland_activation_token_manager_v1_request_token(manager_b);
     treeland_activation_token_v1_add_listener(token_b, &token_listener, &state_b);
     if (wl_display_roundtrip(holder_b.display) == -1 || state_b.count != 1
         || state_b.tokens[0][0] == '\0') {
-        fprintf(stderr, "activation-token: second session did not mint a token\n");
+        TEST_ERROR("activation-token: second session did not mint a token\n");
         goto done;
     }
 
@@ -228,25 +228,25 @@ static int check_cross_session(const char *socket_name)
                              &xdg_activation_v1_interface,
                              xdg_activation_v1_interface.version);
     if (!activation) {
-        fprintf(stderr, "activation-token: xdg_activation_v1 bind failed in the second session\n");
+        TEST_ERROR("activation-token: xdg_activation_v1 bind failed in the second session\n");
         goto done;
     }
     if (!xdg_toplevel_client_create_pending(&consumer, &toplevel)
         || !xdg_toplevel_client_complete_map(&consumer, &toplevel)) {
-        fprintf(stderr, "activation-token: second-session toplevel failed\n");
+        TEST_ERROR("activation-token: second-session toplevel failed\n");
         goto done;
     }
     toplevel_created = 1;
     xdg_activation_v1_activate(activation, state_a.tokens[0], toplevel.surface);
     if (wl_display_roundtrip(consumer.display) == -1) {
-        fprintf(stderr, "activation-token: roundtrip failed after the cross-session activate\n");
+        TEST_ERROR("activation-token: roundtrip failed after the cross-session activate\n");
         goto done;
     }
     if (TEST_READ_SERVER(activation_token_read_server_state, &server_state,
                          "activation-token: failed to read server state"))
         goto done;
     if (server_state.disposition != DISPOSITION_INVALID) {
-        fprintf(stderr,
+        TEST_ERROR(
                 "activation-token: a first-session token resolved in the second session (disposition %d)\n",
                 server_state.disposition);
         goto done;

@@ -151,7 +151,7 @@ int protocol_test_run(const char *socket_name)
     return 0;
 
 failed:
-    fprintf(stderr,
+    TEST_ERROR(
             "wine-window-management failure at stage %d: window_id=%u(%d) pos=(%d,%d) serial=%u(%d) "
             "topmost=%u(%d) z=%d effective_top=%d parent_items=%d\n",
             stage, received_window_id, received_window_id_count,

@@ -431,21 +431,20 @@ int protocol_test_run(const char *socket_name)
 #ifdef TREELAND_PROTOCOL_EXPECT_DMABUF_READY
         close_exported_fds(&events);
 #endif
-        fprintf(stderr, "wlr-export-dmabuf: failed to map a real output surface or dispatch capture\n");
+        TEST_ERROR("wlr-export-dmabuf: failed to map a real output surface or dispatch capture\n");
         return 1;
     }
 
 #ifdef TREELAND_PROTOCOL_EXPECT_DMABUF_READY
     if (events.cancel_count) {
         close_exported_fds(&events);
-        fprintf(stderr, "wlr-export-dmabuf: GPU runner has no exportable DMA-BUF output; skipped\n");
-        return 77;
+        return TEST_SKIP("wlr-export-dmabuf: GPU runner has no exportable DMA-BUF output; skipped");
     }
     const uint32_t required_mask = events.object_total == 32 ? UINT32_MAX : (1u << events.object_total) - 1;
     if (events.frame_count != 1 || events.ready_count != 1 || events.cancel_count != 0
         || !events.ordering_valid || !events.object_payload_valid
         || events.object_mask != required_mask) {
-        fprintf(stderr,
+        TEST_ERROR(
                 "wlr-export-dmabuf: invalid ready sequence frame=%u object=%u/%u ready=%u cancel=%u "
                 "ordering=%d payload=%d mask=%#x\n",
                 events.frame_count, events.object_count, events.object_total, events.ready_count,
@@ -456,18 +455,17 @@ int protocol_test_run(const char *socket_name)
     const int readback = readback_exported_red(&events);
     close_exported_fds(&events);
     if (readback < 0) {
-        fprintf(stderr, "wlr-export-dmabuf: GPU runner lacks EGL DMA-BUF import/readback; skipped\n");
-        return 77;
+        return TEST_SKIP("wlr-export-dmabuf: GPU runner lacks EGL DMA-BUF import/readback; skipped");
     }
     if (!readback) {
-        fprintf(stderr, "wlr-export-dmabuf: exported output center was not the mapped red surface\n");
+        TEST_ERROR("wlr-export-dmabuf: exported output center was not the mapped red surface\n");
         return 1;
     }
 #else
     if (events.frame_count != 0 || events.object_count != 0 || events.ready_count != 0
         || events.cancel_count != 1
         || events.cancel_reason != ZWLR_EXPORT_DMABUF_FRAME_V1_CANCEL_REASON_TEMPORARY) {
-        fprintf(stderr,
+        TEST_ERROR(
                 "wlr-export-dmabuf: pixman expected one temporary cancel, got frame=%u object=%u ready=%u "
                 "cancel=%u reason=%u\n",
                 events.frame_count, events.object_count, events.ready_count, events.cancel_count,

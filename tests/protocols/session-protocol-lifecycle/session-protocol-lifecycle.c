@@ -18,12 +18,14 @@ int protocol_test_run(const char *socket_name)
         if (!invoke_on_server_thread(lifecycle_prepare, &state))
             return 1;
         if (state.ready <= 0) {
-            fprintf(stderr, "Session protocol lifecycle fixture unavailable\n");
             client_disconnect(&survivor);
-            return state.ready == 0 && cycle == 0 ? 77 : 1;
+            if (state.ready == 0 && cycle == 0)
+                return TEST_SKIP("Session protocol lifecycle fixture unavailable");
+            TEST_ERROR("Session protocol lifecycle fixture unavailable\n");
+            return 1;
         }
         if (state.observed != 10) {
-            fprintf(stderr, "FAIL: expected ten native lifecycle observations, got %d\n", state.observed);
+            TEST_ERROR("FAIL: expected ten native lifecycle observations, got %d\n", state.observed);
             return 1;
         }
         struct client_connection departing = {0};
@@ -44,14 +46,14 @@ int protocol_test_run(const char *socket_name)
             return 1;
 
         if (!invoke_on_server_thread(lifecycle_detach, &state) || !state.detached_once) {
-            fprintf(stderr, "FAIL: Session::detachInterface did not destroy exactly once\n");
+            TEST_ERROR("FAIL: Session::detachInterface did not destroy exactly once\n");
             return 1;
         }
         if (!invoke_on_server_thread(lifecycle_remove, &state)
             || state.destroyed != 8 || !state.interfaces_removed
             || !state.shutdown_with_reference || !state.shutdown_idempotent
             || state.mapped_windows != 2 || !state.windows_released) {
-            fprintf(stderr, "FAIL: Session teardown retained native managers or interfaces\n");
+            TEST_ERROR("FAIL: Session teardown retained native managers or interfaces\n");
             return 1;
         }
         // A commit after logout must fail on both the root and descendant
@@ -61,7 +63,7 @@ int protocol_test_run(const char *socket_name)
         if (wl_display_roundtrip(departing.display) >= 0
             || wl_display_roundtrip(child.display) >= 0
             || wl_display_roundtrip(survivor.display) < 0) {
-            fprintf(stderr, "FAIL: Session teardown disconnected the wrong client domain\n");
+            TEST_ERROR("FAIL: Session teardown disconnected the wrong client domain\n");
             return 1;
         }
         wl_data_source_destroy(source);

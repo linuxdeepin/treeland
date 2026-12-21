@@ -150,7 +150,7 @@ int protocol_test_run(const char *socket_name)
     return 0;
 
 failed:
-    fprintf(stderr,
+    TEST_ERROR(
             "wine-window-state failure at stage %d: state=0x%x events=%d "
             "wrapper=%d minimized=%d attention=%d visible=%d\n",
             stage, client.last_state, client.state_events,

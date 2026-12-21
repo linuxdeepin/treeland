@@ -262,7 +262,7 @@ int protocol_test_run(const char *socket_name)
 
 done:
     if (result != 0) {
-        fprintf(stderr,
+        TEST_ERROR(
                 "capture desktop failed: content=(paint=%d visible=%d %dx%d) selector=(%d,%d,%d) source=(surface=%d %dx%d) "
                 "event=(ready=%d failed=%d type=%u %ux%u) buffer=(%d done=%d fmt=0x%x %ux%u stride=%u)\n",
                 selection.content_in_paint_order,

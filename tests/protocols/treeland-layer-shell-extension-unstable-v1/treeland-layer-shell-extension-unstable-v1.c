@@ -37,7 +37,7 @@ int protocol_test_run(const char *socket_name)
         TREELAND_LAYER_SHELL_EXTENSION_OBJECT_V1_RESIZE_EDGE_BOTTOM, 0, 0, 0, 0);
     if (wl_display_roundtrip(connection.display) < 0 || events.rejected != 1
         || events.reason != TREELAND_LAYER_SHELL_EXTENSION_OBJECT_V1_RESIZE_ERROR_BAD_SERIAL) {
-        fprintf(stderr, "layer-shell-extension: invalid resize was not rejected\n");
+        TEST_ERROR("layer-shell-extension: invalid resize was not rejected\n");
         return 1;
     }
     treeland_layer_shell_extension_object_v1_destroy(object);

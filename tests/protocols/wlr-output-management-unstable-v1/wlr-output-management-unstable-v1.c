@@ -420,7 +420,7 @@ int protocol_test_run(const char *socket_name)
 done:
     if (result) {
         read_server_state(&state);
-        fprintf(stderr,
+        TEST_ERROR(
                 "wlr-output-management failure at stage %d: serial=%u events=(head=%p mode=%p done=%d finished=%d name=%d description=%d enabled=%d current-mode=%d position=%d transform=%d scale=%d adaptive-sync=%d mode-size=%d mode-refresh=%d succeeded=%d failed=%d cancelled=%d) server=(outputs=%d enabled=%d position=%d,%d transform=%d scale-milli=%d pending=%d/%d/%d request=%d/%d/%d/%d)\n",
                 stage, events.serial, (void *)events.head, (void *)events.mode,
                 events.manager_done_count, events.manager_finished_count, events.head_name_count,

@@ -89,7 +89,7 @@ int protocol_test_run(const char *socket_name)
         &connection, "zwlr_gamma_control_manager_v1", &zwlr_gamma_control_manager_v1_interface, 1);
     struct wl_output *output = client_bind(&connection, "wl_output", &wl_output_interface, 1);
     if (!manager || !output) {
-        fprintf(stderr, "wlr-gamma-control: manager or headless output missing\n");
+        TEST_ERROR("wlr-gamma-control: manager or headless output missing\n");
         goto failed;
     }
 
@@ -97,7 +97,7 @@ int protocol_test_run(const char *socket_name)
     struct zwlr_gamma_control_v1 *control =
         zwlr_gamma_control_manager_v1_get_gamma_control(manager, output);
     if (!control) {
-        fprintf(stderr, "wlr-gamma-control: could not create control proxy\n");
+        TEST_ERROR("wlr-gamma-control: could not create control proxy\n");
         goto failed;
     }
     zwlr_gamma_control_v1_add_listener(control, &control_listener, &events);
@@ -107,32 +107,30 @@ int protocol_test_run(const char *socket_name)
         goto failed;
     }
     if (events.failed_count || events.gamma_size_count != 1 || events.gamma_size < 2) {
-        fprintf(stderr, "wlr-gamma-control: DRM output has no usable gamma LUT; skipped\n");
         zwlr_gamma_control_v1_destroy(control);
         zwlr_gamma_control_manager_v1_destroy(manager);
         wl_output_destroy(output);
         client_disconnect(&connection);
-        return 77;
+        return TEST_SKIP("wlr-gamma-control: DRM output has no usable gamma LUT; skipped");
     }
     const int lut_fd = create_gamma_lut(events.gamma_size);
     if (lut_fd < 0) {
-        fprintf(stderr, "wlr-gamma-control: could not allocate LUT; skipped\n");
         zwlr_gamma_control_v1_destroy(control);
         zwlr_gamma_control_manager_v1_destroy(manager);
         wl_output_destroy(output);
         client_disconnect(&connection);
-        return 77;
+        return TEST_SKIP("wlr-gamma-control: could not allocate LUT; skipped");
     }
     zwlr_gamma_control_v1_set_gamma(control, lut_fd);
     if (wl_display_roundtrip(connection.display) < 0 || events.failed_count) {
-        fprintf(stderr, "wlr-gamma-control: WaylandServer failed to commit DRM gamma LUT\n");
+        TEST_ERROR("wlr-gamma-control: WaylandServer failed to commit DRM gamma LUT\n");
         zwlr_gamma_control_v1_destroy(control);
         goto failed;
     }
 #else
     if (wl_display_roundtrip(connection.display) < 0 || events.gamma_size_count != 0
         || events.failed_count != 1) {
-        fprintf(stderr, "wlr-gamma-control: headless output must report exactly one failed event\n");
+        TEST_ERROR("wlr-gamma-control: headless output must report exactly one failed event\n");
         zwlr_gamma_control_v1_destroy(control);
         goto failed;
     }

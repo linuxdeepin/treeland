@@ -144,7 +144,7 @@ int protocol_test_run(const char *socket_name)
 done:
     if (result) {
         read_server_state(&state);
-        fprintf(stderr,
+        TEST_ERROR(
                 "wlr-output-power failure at stage %d: events=(mode=%d last=%u failed=%d second-mode=%d second-failed=%d) server=(outputs=%d enabled=%d active=%d in-layout=%d)\n",
                 stage, events.mode_count, events.last_mode, events.failed_count,
                 second_events.mode_count, second_events.failed_count,

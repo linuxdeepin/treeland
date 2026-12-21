@@ -126,7 +126,7 @@ int protocol_test_run(const char *socket_name)
     return 0;
 
 failed:
-    fprintf(stderr,
+    TEST_ERROR(
             "screensaver desktop failure at stage %d: wrapper=%d workspace=%d visible=%d idled=%d resumed=%d\n",
             stage, state.wrapper_created, state.wrapper_in_workspace, state.wrapper_visible,
             idle.idled, idle.resumed);

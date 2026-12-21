@@ -47,6 +47,9 @@ void test_fail(struct test_ctx *ctx, int index, const char *format, ...)
     vsnprintf(ctx->results[index].message, TEST_MSG_MAX, format, arguments);
     va_end(arguments);
     ctx->results[index].failed = 1;
+    // test_print_results() prints the summary again, so this report is the one
+    // that carries the failure into QTest's message.
+    TEST_ERROR("[FAIL] %s -- %s", ctx->results[index].name, ctx->results[index].message);
 }
 
 void test_pass(struct test_ctx *ctx, int index)
@@ -321,8 +324,8 @@ static int test_role_sync(const char *socket_name)
     int success = 0;
     int enabled;
 #define CHECK_ROLE_CASE(name, expression) do { \
-    if (!(expression)) { fprintf(stderr, "[FAIL] %s\n", name); goto cleanup; } \
-    printf("[PASS] %s\n", name); \
+    if (!(expression)) { TEST_ERROR("[FAIL] %s\n", name); goto cleanup; } \
+    TEST_LOG("[PASS] %s", name); \
 } while (0)
     CHECK_ROLE_CASE("role.connect", client_connect(&connection, socket_name));
     client.manager = client_bind(&connection, "treeland_dde_shell_manager_v2",
@@ -398,7 +401,7 @@ int protocol_test_run(const char *socket_name)
     struct test_ctx ctx = {0};
     test_init(&ctx);
     if (!connect_client(&ctx, socket_name)) {
-        fprintf(stderr, "failed to connect to or bind treeland_dde_shell_manager_v2\n");
+        TEST_ERROR("failed to connect to or bind treeland_dde_shell_manager_v2\n");
         test_cleanup(&ctx);
         test_finish(&ctx);
         return 1;

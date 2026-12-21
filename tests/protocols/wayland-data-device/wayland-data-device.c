@@ -814,7 +814,7 @@ static int transfer(const char *name, struct client_connection *target,
                    name, expected_size, size, state->sends - sends);
         return 0;
     }
-    fprintf(stderr, "PASS: %s\n", name);
+    TEST_LOG("PASS: %s", name);
     return 1;
 }
 
