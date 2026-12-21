@@ -2948,7 +2948,8 @@ void SurfaceWrapper::restorePlacement(Output *targetOutput,
                                       const QRectF &targetGeometry,
                                       const QRectF &targetNormalGeometry,
                                       const QRectF &targetNormalArea,
-                                      const QRectF &targetTilingGeometry)
+                                      const QRectF &targetTilingGeometry,
+                                      bool allowClearNormalGeometry)
 {
     if (m_wrapperAboutToRemove || !targetOutput)
         return;
@@ -3013,6 +3014,8 @@ void SurfaceWrapper::restorePlacement(Output *targetOutput,
         }
         if (targetNormalGeometry.isValid() && !targetNormalGeometry.isEmpty())
             setNormalGeometry(targetNormalGeometry);
+        else if (allowClearNormalGeometry)
+            setNormalGeometry(QRectF());
         if (!effectiveNormalArea.isEmpty())
             setNormalGeometryArea(effectiveNormalArea);
         break;
@@ -3029,6 +3032,8 @@ void SurfaceWrapper::restorePlacement(Output *targetOutput,
         }
         if (targetNormalGeometry.isValid() && !targetNormalGeometry.isEmpty())
             setNormalGeometry(targetNormalGeometry);
+        else if (allowClearNormalGeometry)
+            setNormalGeometry(QRectF());
         if (!effectiveNormalArea.isEmpty())
             setNormalGeometryArea(effectiveNormalArea);
         break;
@@ -3057,6 +3062,8 @@ void SurfaceWrapper::restorePlacement(Output *targetOutput,
         }
         if (targetNormalGeometry.isValid() && !targetNormalGeometry.isEmpty())
             setNormalGeometry(targetNormalGeometry);
+        else if (allowClearNormalGeometry)
+            setNormalGeometry(QRectF());
         if (!effectiveNormalArea.isEmpty())
             setNormalGeometryArea(effectiveNormalArea);
         break;
