@@ -69,6 +69,7 @@ void protocol_test_setup(WaylandServer *server)
 - 在 C 客户端中实现 `int protocol_test_run(const char *socket_name);`。
 - registry 与连接使用 `client_connect()`、`client_bind()`、`client_disconnect()`。
 - 客户端代码只允许 C、`wayland-client` 与 scanner 生成的 C API；不要 include Qt 或 Treeland 的 C++ API。
+- 客户端失败一律经 `client-connection.h` 报告：条件用 `TEST_CHECK(expr)`（失败时记录 `file:line: check failed: expr` 并返回 0），自由文本用 `TEST_ERROR(fmt, ...)`（同样带 `file:line`）；各 client 的 `test_fail()` 内部就是 `TEST_ERROR("[FAIL] %s -- %s", name, message)`，所以登记到 `ctx->results` 的用例失败会自动带位置。报告同时会打印到 stderr，同一行诊断不要再 `printf()` 一次；纯打印（`[PASS]` 等进度行）用 `TEST_LOG(fmt, ...)`。环境不具备而跳过时用 `TEST_SKIP(fmt, ...)`：打印原因并返回 77，CTest 报 `SKIP`；禁止先 `TEST_ERROR()` 再 `return 77`，那会同时留下失败报告和跳过结果。不要直接 `fprintf(stderr, ...)` 后静默 `return 1`：入口 `protocol()` 用 `QFAIL` 把记录下的报告作为失败信息，没有报告时只能输出 `protocol client returned N without a report`，CI 日志中 `***Failed` 之后（`--output-on-failure`）能看到的失败原因也只有这些行。
 - `invoke_on_server_thread()` 只用于读取生产状态，或注入没有对应客户端请求的定向 fixture 激励。绝不用它伪造请求结果。
 
 ## 测试形态与证据
@@ -79,7 +80,7 @@ void protocol_test_setup(WaylandServer *server)
 - 覆盖范围或剩余边界变化时，更新该协议目录的 `README.md` 与 `tests/protocols/INDEX.md`。
 
 ## 验证
-`tests/protocols/` 整棵树只在 `BUILD_TESTING`（默认 `ON`）时构建。`debian/rules` 固定传 `-DBUILD_TESTING=OFF` 并用 `override_dh_auto_test` 跳过测试步骤，所以 deb 构建不编译也不运行协议测试；测试在 CI 里跑：`.github/workflows/treeland-deepin-build.yml` 用 `pkg.treeland.check` profile 装齐 `dbus-daemon`、`dde-dconfig-daemon` 等依赖后 `cmake -DBUILD_TESTING=ON` + `ctest`，`.github/workflows/treeland-archlinux-build.yml` 跑 `ctest --preset ci`。`TREELAND_ENABLE_GPU_PROTOCOL_TESTS`（DMA-BUF 渲染器）和 `TREELAND_ENABLE_UINPUT_PROTOCOL_TESTS` 默认 `OFF`，对应可选用例不注册到 CTest；开启 uinput 测试后，没有 `/dev/uinput` 写权限或可用 `dde-seatd` 时运行时 skip。`DISABLE_XWAYLAND=ON` 时不构建或注册 xwindow-control 测试。
+`tests/protocols/` 整棵树只在 `BUILD_TESTING`（默认 `ON`）时构建。`debian/rules` 固定传 `-DBUILD_TESTING=OFF` 并用 `override_dh_auto_test` 跳过测试步骤，所以 deb 构建不编译也不运行协议测试；测试在 CI 里跑：`.github/workflows/treeland-deepin-build.yml` 用 `pkg.treeland.check` profile 装齐 `dbus-daemon`、`dde-dconfig-daemon` 等依赖后 `cmake -DBUILD_TESTING=ON`，`.github/workflows/treeland-archlinux-build.yml` 用 `ci` preset；两者都直接跑 `ctest --output-on-failure`（失败用例的输出紧跟在 `***Failed` 行之后），失败原因只看控制台日志，不上传 artifact。不开 `--repeat`，避免重跑通过掩盖 flaky。测试日志默认只保留 warning 及以上，排查时在本地设 `TREELAND_TEST_VERBOSE=1` 重跑以获得完整日志。`TREELAND_ENABLE_GPU_PROTOCOL_TESTS`（DMA-BUF 渲染器）和 `TREELAND_ENABLE_UINPUT_PROTOCOL_TESTS` 默认 `OFF`，对应可选用例不注册到 CTest；开启 uinput 测试后，没有 `/dev/uinput` 写权限或可用 `dde-seatd` 时运行时 skip。`DISABLE_XWAYLAND=ON` 时不构建或注册 xwindow-control 测试。
 
 新增目录或修改 preset 后重新 configure：
 
@@ -95,7 +96,7 @@ ctest --test-dir build --output-on-failure \
   -R '^test_treeland_keyboard_state_notify_unstable_v1$'
 ```
 
-加 `-V` 查看合成器与 Wayland 日志。运行整组：
+测试入口默认设置 `QT_LOGGING_RULES="*.debug=false;*.info=false"`，并把 `dbus-daemon`、`dde-dconfig-daemon` 的输出丢到 `/dev/null`，只留 warning 以上。需要完整日志时设 `TREELAND_TEST_VERBOSE=1`（或自己设 `QT_LOGGING_RULES`），再加 `-V` 查看合成器与 Wayland 日志。`main()` 在 `QTest::qExec` 之前失败时必须用 `TestEnvironment::reportSetupFailure()`（`tests/protocols/framework/test-environment.h`）打印 `SETUP FAIL: <步骤>`，不要静默 `return 1`。运行整组：
 
 ```bash
 ctest --test-dir build --output-on-failure -L protocols
