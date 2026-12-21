@@ -649,7 +649,7 @@ int protocol_test_run(const char *socket_name)
     return 0;
 
 failed:
-    fprintf(stderr, "input-method-v2 failure at stage %d: IM=(activate=%u surrounding=%u cause=%u content=%u done=%u unavailable=%u) text=(enter=%u commit=%u delete=%u preedit=%u leave=%u preedit_at_leave=%u) restarted_im=(activate=%u deactivate=%u surrounding=%u done=%u unavailable=%u) two_text_inputs=(activate=%u deactivate=%u done=%u unavailable=%u)\n",
+    TEST_ERROR("input-method-v2 failure at stage %d: IM=(activate=%u surrounding=%u cause=%u content=%u done=%u unavailable=%u) text=(enter=%u commit=%u delete=%u preedit=%u leave=%u preedit_at_leave=%u) restarted_im=(activate=%u deactivate=%u surrounding=%u done=%u unavailable=%u) two_text_inputs=(activate=%u deactivate=%u done=%u unavailable=%u)\n",
             stage, first_events.activate, first_events.surrounding_text,
             first_events.text_change_cause, first_events.content_type, first_events.done,
             first_events.unavailable, text_events.enter, text_events.commit_string,

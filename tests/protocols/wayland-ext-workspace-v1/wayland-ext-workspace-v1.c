@@ -139,7 +139,10 @@ static void destroy_client(struct client *client)
         wl_output_destroy(client->output);
     client_disconnect(&client->conn);
 }
-#define REQUIRE(condition, name) do {     if (!(condition)) { TEST_ERROR("FAIL: %s\n", name); failed = 1; goto cleanup; }     printf("PASS: %s\n", name); } while (0)
+#define REQUIRE(condition, name) do { \
+    if (!(condition)) { TEST_ERROR("FAIL: %s\n", name); failed = 1; goto cleanup; } \
+    TEST_LOG("PASS: %s", name); \
+} while (0)
 #define READ() invoke_on_server_thread(workspace_test_read, &production)
 
 int protocol_test_run(const char *socket_name)
@@ -148,7 +151,7 @@ int protocol_test_run(const char *socket_name)
     struct workspace_test_state production = {0};
     int failed = 0;
     if (!READ() || !production.background_socket[0])
-        return 77;
+        return TEST_SKIP("workspace: the background session has no socket; skipped");
     REQUIRE(production.independent, "one native manager per session");
     REQUIRE(connect_client(&a, socket_name) && connect_client(&b, production.background_socket), "exactly one visible manager per socket");
     REQUIRE(a.groups == 1 && b.groups == 1 && a.count == 2 && b.count == 2 && a.done && b.done, "initial enumeration and done");

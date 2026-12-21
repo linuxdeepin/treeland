@@ -291,7 +291,7 @@ int protocol_test_run(const char *socket_name)
     return 0;
 
 failed:
-    fprintf(stderr,
+    TEST_ERROR(
             "shortcut desktop failure at stage %d: wrapper=%d workspace=%d visible=%d focus=%d "
             "captured=%d key=%s failed=%d bind_failure=%d activated=%d name=%s flags=%u\n",
             stage, state.wrapper_created, state.wrapper_in_workspace, state.wrapper_visible,

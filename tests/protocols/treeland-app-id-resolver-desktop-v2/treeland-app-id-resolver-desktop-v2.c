@@ -102,7 +102,7 @@ int protocol_test_run(const char *socket_name)
     result = 0;
 done:
     if (result != 0) {
-        fprintf(stderr,
+        TEST_ERROR(
                 "app-id resolver desktop failed: identify=(received=%d id=%u pidfd=%d) "
                 "wrapper=(splash=%d workspace=%d xdg=%d app-id=%d count=%d output=%d)\n",
                 resolver_state.identify_received,

@@ -50,13 +50,13 @@ int protocol_test_run(const char *socket_name)
     struct treeland_appearance_manager_v1 *manager = client_bind(&connection,
         "treeland_appearance_manager_v1", &treeland_appearance_manager_v1_interface, 1);
     if (!appearance || !manager) {
-        fprintf(stderr, "appearance: missing global\n");
+        TEST_ERROR("appearance: missing global\n");
         client_disconnect(&connection);
         return 1;
     }
     treeland_appearance_v1_add_listener(appearance, &appearance_listener, &state);
     if (wl_display_roundtrip(connection.display) < 0 || !state.initial_color_scheme_events) {
-        fprintf(stderr, "appearance: initial state was not sent\n");
+        TEST_ERROR("appearance: initial state was not sent\n");
         return 1;
     }
     const unsigned before = state.initial_color_scheme_events;
@@ -64,7 +64,7 @@ int protocol_test_run(const char *socket_name)
         TREELAND_APPEARANCE_MANAGER_V1_COLOR_SCHEME_DARK);
     if (wl_display_roundtrip(connection.display) < 0 || state.initial_color_scheme_events <= before
         || state.color_scheme != TREELAND_APPEARANCE_V1_COLOR_SCHEME_DARK) {
-        fprintf(stderr, "appearance: manager update was not observed\n");
+        TEST_ERROR("appearance: manager update was not observed\n");
         return 1;
     }
     treeland_appearance_manager_v1_destroy(manager);

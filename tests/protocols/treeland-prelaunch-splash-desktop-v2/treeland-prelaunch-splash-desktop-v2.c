@@ -342,7 +342,7 @@ static int icon_hidden(const struct desktop_preview_icon_probe *probe)
 
 static void report_probe(const char *stage, const struct desktop_preview_icon_probe *probe)
 {
-    fprintf(stderr,
+    TEST_ERROR(
             "  %s: preview=%d item=%d matches=%d visible=%d size=%dx%d row=%d capture=%d "
             "rgba=(%d,%d,%d,%d) warnings=%d\n",
             stage,
@@ -364,7 +364,7 @@ static void report_probe(const char *stage, const struct desktop_preview_icon_pr
 #define MAP_STEP(step) \
     do { \
         if (!(step)) { \
-            fprintf(stderr, "map_window failed: %s\n", #step); \
+            TEST_ERROR("map_window failed: %s\n", #step); \
             wl_buffer_destroy(buffer); \
             return 0; \
         } \
@@ -602,7 +602,7 @@ int protocol_test_run(const char *socket_name)
     result = 0;
 done:
     if (result != 0) {
-        fprintf(stderr,
+        TEST_ERROR(
                 "prelaunch splash desktop failed at %s: splash=(created=%d xdg=%d item-gone=%d "
                 "icon=%d %dx%d) destruction=(destroyed=%d in-workspace=%d) "
                 "identifiers=(splash=%u plain=%u) output=%d\n",

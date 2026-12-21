@@ -37,7 +37,7 @@ int protocol_test_run(const char *socket_name)
         return 1;
     zwp_keyboard_shortcuts_inhibitor_v1_add_listener(inhibitor, &listener, &events);
     if (wl_display_roundtrip(connection.display) < 0 || events.active != 1) {
-        fprintf(stderr, "keyboard-shortcuts-inhibit: active event missing\n");
+        TEST_ERROR("keyboard-shortcuts-inhibit: active event missing\n");
         return 1;
     }
     zwp_keyboard_shortcuts_inhibitor_v1_destroy(inhibitor);

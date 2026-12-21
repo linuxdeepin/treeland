@@ -9,7 +9,7 @@
 
 #define REQUIRE(condition, message) do { \
     if (!(condition)) { \
-        fprintf(stderr, "FAIL: %s\n", message); \
+        TEST_ERROR("FAIL: %s\n", message); \
         goto cleanup; \
     } \
 } while (0)
@@ -22,8 +22,7 @@ int protocol_test_run(const char *socket_name)
 
     REQUIRE(invoke_on_server_thread(socket_lifecycle_prepare, &state), "prepare socket fixture");
     if (state.ready == 0) {
-        fprintf(stderr, "SKIP   : D-Bus caller belongs to the global Session\n");
-        return 77;
+        return TEST_SKIP("SKIP   : D-Bus caller belongs to the global Session");
     }
     REQUIRE(state.ready == 1, "create a Session and listeners for the D-Bus caller");
     REQUIRE(client_connect(&unaffected, socket_name), "connect to the unrelated Session");

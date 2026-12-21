@@ -52,7 +52,7 @@ static struct zxdg_toplevel_decoration_v1 *request_decoration(
 static int read_server_state(struct decoration_server_state *state)
 {
     if (!invoke_on_server_thread(decoration_read_server_state, state) || !state->valid) {
-        fprintf(stderr, "decoration: server state unavailable\n");
+        TEST_ERROR("decoration: server state unavailable\n");
         return 1;
     }
     return 0;
@@ -69,7 +69,7 @@ static int expect_effects(double radius, int shadow_visible, int border_visible,
         && (!shadow_visible || state.shadow_radius == 24)
         && (!border_visible || state.border_width == 2))
         return 0;
-    fprintf(stderr,
+    TEST_ERROR(
             "decoration: %s: radius=%g (frame=%g presentation=%g) shadow=%d (%g px) border=%d (%g px)\n",
             step, state.radius, state.frame_radius, state.presentation_radius,
             state.shadow_visible, state.shadow_radius, state.border_visible, state.border_width);
@@ -95,7 +95,7 @@ static int expect_maximized_configure(struct client_connection *connection,
     struct decoration_server_state state = { 0 };
     if (read_server_state(&state))
         return 1;
-    fprintf(stderr,
+    TEST_ERROR(
             "decoration: configure %dx%d after %s, expected %dx%d "
             "(maximized %dx%d, title bar %d)\n",
             toplevel->configure_width, toplevel->configure_height, step,
@@ -123,7 +123,7 @@ static int set_titlebar_mode(struct client_connection *connection,
         if (wl_display_roundtrip(connection->display) < 0)
             return 1;
     }
-    fprintf(stderr, "decoration: title bar padding did not become %d\n", expectedHeight);
+    TEST_ERROR("decoration: title bar padding did not become %d\n", expectedHeight);
     return 1;
 }
 
@@ -137,13 +137,13 @@ int protocol_test_run(const char *socket_name)
     struct treeland_decoration_manager_v1 *manager = client_bind(&connection,
         "treeland_decoration_manager_v1", &treeland_decoration_manager_v1_interface, 1);
     if (!manager) {
-        fprintf(stderr, "decoration: manager missing\n");
+        TEST_ERROR("decoration: manager missing\n");
         return 1;
     }
     struct treeland_decoration_context_v1 *context =
         treeland_decoration_manager_v1_get_decoration_context(manager, toplevel.surface);
     if (!context) {
-        fprintf(stderr, "decoration: context creation failed\n");
+        TEST_ERROR("decoration: context creation failed\n");
         return 1;
     }
     treeland_decoration_context_v1_set_corner_radius(context, 12);
@@ -153,7 +153,7 @@ int protocol_test_run(const char *socket_name)
     if (read_server_state(&state))
         return 1;
     if (state.radius != 12.0) {
-        fprintf(stderr, "decoration: corner radius was not applied (radius=%g)\n", state.radius);
+        TEST_ERROR("decoration: corner radius was not applied (radius=%g)\n", state.radius);
         return 1;
     }
 
@@ -207,7 +207,7 @@ int protocol_test_run(const char *socket_name)
     if (read_server_state(&state))
         return 1;
     if (state.radius != 0.0) {
-        fprintf(stderr, "decoration: radius 0 was not applied (radius=%g)\n", state.radius);
+        TEST_ERROR("decoration: radius 0 was not applied (radius=%g)\n", state.radius);
         return 1;
     }
 
@@ -215,7 +215,7 @@ int protocol_test_run(const char *socket_name)
     struct zxdg_decoration_manager_v1 *decorationManager = client_bind(&connection,
         "zxdg_decoration_manager_v1", &zxdg_decoration_manager_v1_interface, 1);
     if (!decorationManager) {
-        fprintf(stderr, "decoration: xdg-decoration manager missing\n");
+        TEST_ERROR("decoration: xdg-decoration manager missing\n");
         return 1;
     }
     xdg_toplevel_set_maximized(toplevel.toplevel);
@@ -224,7 +224,7 @@ int protocol_test_run(const char *socket_name)
         request_decoration(&connection, decorationManager, toplevel.toplevel,
                            ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE, &mode);
     if (!decoration || mode.mode != ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE) {
-        fprintf(stderr, "decoration: server-side decoration not negotiated (received=%d mode=%u)\n",
+        TEST_ERROR("decoration: server-side decoration not negotiated (received=%d mode=%u)\n",
                 mode.received, mode.mode);
         return 1;
     }
@@ -233,7 +233,7 @@ int protocol_test_run(const char *socket_name)
     if (read_server_state(&state))
         return 1;
     if (state.titlebar_height <= 0) {
-        fprintf(stderr, "decoration: server-side decoration drew no title bar\n");
+        TEST_ERROR("decoration: server-side decoration drew no title bar\n");
         return 1;
     }
     if (expect_maximized_configure(&connection, &toplevel, "the title bar appeared"))

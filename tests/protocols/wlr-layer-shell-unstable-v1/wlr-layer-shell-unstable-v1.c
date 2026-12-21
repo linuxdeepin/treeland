@@ -144,7 +144,7 @@ static int test_right_dock_submenu_flip(struct client_connection *c,
     struct layer_shell_popup_state ps = {0};
 
     if (!wm_base) {
-        fprintf(stderr, "right-dock-submenu: missing xdg_wm_base v3\n");
+        TEST_ERROR("right-dock-submenu: missing xdg_wm_base v3\n");
         goto cleanup;
     }
     xdg_wm_base_add_listener(wm_base, &wm_base_cb, NULL);
@@ -204,7 +204,7 @@ static int test_right_dock_submenu_flip(struct client_connection *c,
     if (wl_display_roundtrip(c->display) < 0 || !parent_xdg_ev.configure || !parent_pop_ev.configure)
         goto cleanup;
     if (parent_pop_ev.x != -200 || parent_pop_ev.y != 100) {
-        fprintf(stderr, "right-dock-submenu: unexpected parent popup configure (%d,%d)\n",
+        TEST_ERROR("right-dock-submenu: unexpected parent popup configure (%d,%d)\n",
                 parent_pop_ev.x, parent_pop_ev.y);
         goto cleanup;
     }
@@ -246,7 +246,7 @@ static int test_right_dock_submenu_flip(struct client_connection *c,
     if (wl_display_roundtrip(c->display) < 0 || !child_xdg_ev.configure || !child_pop_ev.configure)
         goto cleanup;
     if (child_pop_ev.x != -200 || child_pop_ev.y != 20) {
-        fprintf(stderr, "right-dock-submenu: submenu was not flipped to left: configure=(%d,%d)\n",
+        TEST_ERROR("right-dock-submenu: submenu was not flipped to left: configure=(%d,%d)\n",
                 child_pop_ev.x, child_pop_ev.y);
         goto cleanup;
     }
@@ -264,7 +264,7 @@ static int test_right_dock_submenu_flip(struct client_connection *c,
         || ps.child_x + ps.child_w > ps.output_x + ps.output_w
         || ps.child_x + ps.child_w > ps.parent_x
         || ps.child_y != ps.parent_y + 20) {
-        fprintf(stderr,
+        TEST_ERROR(
                 "right-dock-submenu: server geometry overlap/out-of-bounds: "
                 "ready=%d out=(%d,%d %dx%d) layer=(%d,%d %dx%d) parent=(%d,%d %dx%d) child=(%d,%d %dx%d)\n",
                 ps.ready, ps.output_x, ps.output_y, ps.output_w, ps.output_h,
@@ -295,7 +295,7 @@ static int test_right_dock_submenu_flip(struct client_connection *c,
         || child_pop_ev.repositioned != 1 || child_pop_ev.reposition_token != 42
         || child_pop_ev.configure <= prev_cfg
         || child_pop_ev.x != -200 || child_pop_ev.y != 60) {
-        fprintf(stderr,
+        TEST_ERROR(
                 "right-dock-submenu: reposition failed: repos=%u token=%u cfg=(%d,%d)\n",
                 child_pop_ev.repositioned, child_pop_ev.reposition_token,
                 child_pop_ev.x, child_pop_ev.y);
@@ -308,7 +308,7 @@ static int test_right_dock_submenu_flip(struct client_connection *c,
     if (!invoke_on_server_thread(layer_shell_read_popup_state, &ps) || !ps.ready || !ps.child_ready
         || ps.child_x + ps.child_w > ps.parent_x
         || ps.child_y != ps.parent_y + 60) {
-        fprintf(stderr,
+        TEST_ERROR(
                 "right-dock-submenu: repositioned server geometry mismatch: parent=(%d,%d) child=(%d,%d %dx%d)\n",
                 ps.parent_x, ps.parent_y, ps.child_x, ps.child_y, ps.child_w, ps.child_h);
         goto cleanup;
@@ -373,7 +373,7 @@ static int test_bottom_dock_popup_flip_y(struct client_connection *c,
     struct layer_shell_popup_state ps = {0};
 
     if (!wm_base) {
-        fprintf(stderr, "bottom-dock-flip-y: missing xdg_wm_base v3\n");
+        TEST_ERROR("bottom-dock-flip-y: missing xdg_wm_base v3\n");
         goto cleanup;
     }
     xdg_wm_base_add_listener(wm_base, &wm_base_cb, NULL);
@@ -436,8 +436,8 @@ static int test_bottom_dock_popup_flip_y(struct client_connection *c,
     if (wl_display_roundtrip(c->display) < 0 || !popup_xdg_ev.configure || !pop_ev.configure)
         goto cleanup;
     if (pop_ev.x != 300 || pop_ev.y != -227) {
-        fprintf(stderr, "bottom-dock-flip-y: expected flipped configure (300,-227), got (%d,%d)\n",
-                pop_ev.x, pop_ev.y);
+        TEST_ERROR("bottom-dock-flip-y: expected flipped configure (300,-227), got (%d,%d)\n",
+                   pop_ev.x, pop_ev.y);
         goto cleanup;
     }
     xdg_surface_ack_configure(popup_xdg, popup_xdg_ev.serial);
@@ -455,12 +455,11 @@ static int test_bottom_dock_popup_flip_y(struct client_connection *c,
         || ps.parent_y != ps.layer_y - 227
         || ps.parent_y + ps.parent_h != ps.layer_y + 13
         || ps.parent_y + ps.parent_h >= ps.output_y + ps.output_h) {
-        fprintf(stderr,
-                "bottom-dock-flip-y: unexpected server geometry: "
-                "ready=%d out=(%d,%d %dx%d) layer=(%d,%d %dx%d) popup=(%d,%d %dx%d)\n",
-                ps.ready, ps.output_x, ps.output_y, ps.output_w, ps.output_h,
-                ps.layer_x, ps.layer_y, ps.layer_w, ps.layer_h,
-                ps.parent_x, ps.parent_y, ps.parent_w, ps.parent_h);
+        TEST_ERROR("bottom-dock-flip-y: unexpected server geometry: "
+                   "ready=%d out=(%d,%d %dx%d) layer=(%d,%d %dx%d) popup=(%d,%d %dx%d)\n",
+                   ps.ready, ps.output_x, ps.output_y, ps.output_w, ps.output_h,
+                   ps.layer_x, ps.layer_y, ps.layer_w, ps.layer_h,
+                   ps.parent_x, ps.parent_y, ps.parent_w, ps.parent_h);
         goto cleanup;
     }
 
@@ -484,9 +483,8 @@ static int test_bottom_dock_popup_flip_y(struct client_connection *c,
         || pop_ev.repositioned != 1 || pop_ev.reposition_token != 77
         || pop_ev.configure <= prev_cfg
         || pop_ev.x != 300 || pop_ev.y != -197) {
-        fprintf(stderr,
-                "bottom-dock-flip-y: reposition failed: repos=%u token=%u cfg=(%d,%d)\n",
-                pop_ev.repositioned, pop_ev.reposition_token, pop_ev.x, pop_ev.y);
+        TEST_ERROR("bottom-dock-flip-y: reposition failed: repos=%u token=%u cfg=(%d,%d)\n",
+                   pop_ev.repositioned, pop_ev.reposition_token, pop_ev.x, pop_ev.y);
         goto cleanup;
     }
     xdg_surface_ack_configure(popup_xdg, popup_xdg_ev.serial);
@@ -497,10 +495,9 @@ static int test_bottom_dock_popup_flip_y(struct client_connection *c,
         || ps.parent_x != ps.layer_x + 300
         || ps.parent_y != ps.layer_y - 197
         || ps.parent_y + ps.parent_h != ps.layer_y + 43) {
-        fprintf(stderr,
-                "bottom-dock-flip-y: repositioned server geometry mismatch: "
-                "layer=(%d,%d) popup=(%d,%d %dx%d)\n",
-                ps.layer_x, ps.layer_y, ps.parent_x, ps.parent_y, ps.parent_w, ps.parent_h);
+        TEST_ERROR("bottom-dock-flip-y: repositioned server geometry mismatch: "
+                   "layer=(%d,%d) popup=(%d,%d %dx%d)\n",
+                   ps.layer_x, ps.layer_y, ps.parent_x, ps.parent_y, ps.parent_w, ps.parent_h);
         goto cleanup;
     }
 
@@ -684,7 +681,7 @@ int protocol_test_run(const char *socket) {
         goto fail_removal;
 
     xdg_toplevel_client_destroy(&window); zwlr_layer_surface_v1_destroy(floating); zwlr_layer_surface_v1_destroy(layer); zwlr_layer_shell_v1_destroy(shell); wl_buffer_destroy(floatingBuffer); wl_buffer_destroy(buffer); wl_surface_destroy(floatingSurface); wl_surface_destroy(surface); wl_output_destroy(output); wl_shm_destroy(shm); wl_compositor_destroy(compositor); client_disconnect(&c); return 0;
-fail_exclusive_zone: fprintf(stderr, "wlr-layer-shell exclusive-zone failure at stage %u: top_exclusive=%d valid_top=%d normal_y=%d\n", stage, ez.output_top_exclusive, ez.valid_top, ez.normal_y);
-fail_removal: fprintf(stderr, "wlr-layer-shell output-removal failure at stage %u: primary=(before=%d after=%d) outputs=(before=%d after=%d) closed=(floating=%u explicit=%u) window=(mapped=%d owns-primary=%d owns-output=%d inside-own-output=%d)\n", stage, removal.primary_before, removal.primary_after, removal.outputs_before, removal.outputs_after, ef.closed, e.closed, window_state.mapped, window_state.owns_primary, window_state.owns_output, window_state.inside_own_output); if(window.toplevel)xdg_toplevel_client_destroy(&window); if(floating)zwlr_layer_surface_v1_destroy(floating); if(floatingBuffer)wl_buffer_destroy(floatingBuffer); if(floatingSurface)wl_surface_destroy(floatingSurface); zwlr_layer_surface_v1_destroy(layer); zwlr_layer_shell_v1_destroy(shell); wl_buffer_destroy(buffer); wl_surface_destroy(surface); wl_output_destroy(output); wl_shm_destroy(shm); wl_compositor_destroy(compositor); client_disconnect(&c); return 1;
-fail_layer: fprintf(stderr, "wlr-layer-shell failure at stage %u: configure=%u serial=%u size=%ux%u state=(wrapper=%d container=%d layer=%d anchor=%d exclusive-zone=%d top-margin=%d keyboard-exclusive=%d focused=%d)\n", stage, e.configure, e.serial, e.width, e.height, state.wrapper, state.container, state.layer, state.anchor, state.exclusive_zone, state.top_margin, state.keyboard_exclusive, state.focused); zwlr_layer_surface_v1_destroy(layer); if(buffer)wl_buffer_destroy(buffer); if(surface)wl_surface_destroy(surface); fail: if(stage < 2) fprintf(stderr, "wlr-layer-shell failure at stage %u: missing required global or wl_surface\n", stage); if(shell)zwlr_layer_shell_v1_destroy(shell); if(output)wl_output_destroy(output); if(shm)wl_shm_destroy(shm); if(compositor)wl_compositor_destroy(compositor); client_disconnect(&c); return 1;
+fail_exclusive_zone: TEST_ERROR("wlr-layer-shell exclusive-zone failure at stage %u: top_exclusive=%d valid_top=%d normal_y=%d\n", stage, ez.output_top_exclusive, ez.valid_top, ez.normal_y);
+fail_removal: TEST_ERROR("wlr-layer-shell output-removal failure at stage %u: primary=(before=%d after=%d) outputs=(before=%d after=%d) closed=(floating=%u explicit=%u) window=(mapped=%d owns-primary=%d owns-output=%d inside-own-output=%d)\n", stage, removal.primary_before, removal.primary_after, removal.outputs_before, removal.outputs_after, ef.closed, e.closed, window_state.mapped, window_state.owns_primary, window_state.owns_output, window_state.inside_own_output); if(window.toplevel)xdg_toplevel_client_destroy(&window); if(floating)zwlr_layer_surface_v1_destroy(floating); if(floatingBuffer)wl_buffer_destroy(floatingBuffer); if(floatingSurface)wl_surface_destroy(floatingSurface); zwlr_layer_surface_v1_destroy(layer); zwlr_layer_shell_v1_destroy(shell); wl_buffer_destroy(buffer); wl_surface_destroy(surface); wl_output_destroy(output); wl_shm_destroy(shm); wl_compositor_destroy(compositor); client_disconnect(&c); return 1;
+fail_layer: TEST_ERROR("wlr-layer-shell failure at stage %u: configure=%u serial=%u size=%ux%u state=(wrapper=%d container=%d layer=%d anchor=%d exclusive-zone=%d top-margin=%d keyboard-exclusive=%d focused=%d)\n", stage, e.configure, e.serial, e.width, e.height, state.wrapper, state.container, state.layer, state.anchor, state.exclusive_zone, state.top_margin, state.keyboard_exclusive, state.focused); zwlr_layer_surface_v1_destroy(layer); if(buffer)wl_buffer_destroy(buffer); if(surface)wl_surface_destroy(surface); fail: if(stage < 2) TEST_ERROR("wlr-layer-shell failure at stage %u: missing required global or wl_surface\n", stage); if(shell)zwlr_layer_shell_v1_destroy(shell); if(output)wl_output_destroy(output); if(shm)wl_shm_destroy(shm); if(compositor)wl_compositor_destroy(compositor); client_disconnect(&c); return 1;
 }

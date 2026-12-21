@@ -181,7 +181,7 @@ int protocol_test_run(const char *socket_name)
     int px = 0, py = 0;
 
     if (!client_connect(&ctx.connection, socket_name)) {
-        fprintf(stderr, "region-watch: failed to connect to the test server\n");
+        TEST_ERROR("region-watch: failed to connect to the test server\n");
         goto failed;
     }
     ctx.display = ctx.connection.display;
@@ -202,25 +202,25 @@ int protocol_test_run(const char *socket_name)
             wl_output_add_listener(info->proxy, &output_listener, info);
     }
     if (!ctx.manager || wl_display_roundtrip(ctx.display) < 0) {
-        fprintf(stderr, "region-watch: failed to bind required globals\n");
+        TEST_ERROR("region-watch: failed to bind required globals\n");
         goto failed;
     }
 
     primary = find_primary_output();
     if (!primary || !primary->proxy) {
-        fprintf(stderr, "region-watch: no usable primary output found\n");
+        TEST_ERROR("region-watch: no usable primary output found\n");
         goto failed;
     }
 
     if (!query_output_position(primary, &px, &py)) {
-        fprintf(stderr, "region-watch: failed to query output layout positions\n");
+        TEST_ERROR("region-watch: failed to query output layout positions\n");
         goto failed;
     }
 
     // manager.get_region_watch
     ctx.watch = treeland_region_watch_manager_v1_get_region_watch(ctx.manager);
     if (!ctx.watch) {
-        fprintf(stderr, "region-watch: get_region_watch failed\n");
+        TEST_ERROR("region-watch: get_region_watch failed\n");
         goto failed;
     }
     treeland_region_watch_v1_add_listener(ctx.watch, &watch_listener, &ctx);
@@ -234,7 +234,7 @@ int protocol_test_run(const char *socket_name)
                                         primary->proxy);
     if (!read_server_state(&ctx, &state)
         || !check_state(&state, 1, px, py, primary->mode_w, primary->mode_h)) {
-        fprintf(stderr, "region-watch: set_region(top) state mismatch: rect=(%d,%d %dx%d), expected (%d,%d %dx%d)\n",
+        TEST_ERROR("region-watch: set_region(top) state mismatch: rect=(%d,%d %dx%d), expected (%d,%d %dx%d)\n",
                 state.x, state.y, state.width, state.height,
                 px, py, primary->mode_w, primary->mode_h);
         goto failed;
@@ -243,7 +243,7 @@ int protocol_test_run(const char *socket_name)
     // The protocol requires evaluating the overlap state after each
     // set_region: with no windows the watcher must report the clear state.
     if (ctx.leave_count != 1 || ctx.enter_count != 0) {
-        fprintf(stderr, "region-watch: expected one leave after set_region, got %d/%d\n",
+        TEST_ERROR("region-watch: expected one leave after set_region, got %d/%d\n",
                 ctx.enter_count, ctx.leave_count);
         goto failed;
     }
@@ -251,11 +251,11 @@ int protocol_test_run(const char *socket_name)
     // Map a toplevel: the region now overlaps a real window.
     if (!xdg_toplevel_client_create_with_solid_buffer(&ctx.connection, &toplevel,
                                                       800, 600, 0xff3366cc)) {
-        fprintf(stderr, "region-watch: failed to map the xdg toplevel\n");
+        TEST_ERROR("region-watch: failed to map the xdg toplevel\n");
         goto failed;
     }
     if (!recheck(&ctx) || ctx.enter_count != 1 || ctx.leave_count != 1) {
-        fprintf(stderr, "region-watch: enter not delivered after mapping a window (%d/%d)\n",
+        TEST_ERROR("region-watch: enter not delivered after mapping a window (%d/%d)\n",
                 ctx.enter_count, ctx.leave_count);
         xdg_toplevel_client_destroy(&toplevel);
         goto failed;
@@ -266,7 +266,7 @@ int protocol_test_run(const char *socket_name)
     if (wl_display_roundtrip(ctx.display) < 0)
         goto failed;
     if (!recheck(&ctx) || ctx.leave_count != 2) {
-        fprintf(stderr, "region-watch: leave not delivered after closing the window (%d)\n",
+        TEST_ERROR("region-watch: leave not delivered after closing the window (%d)\n",
                 ctx.leave_count);
         goto failed;
     }
@@ -278,12 +278,12 @@ int protocol_test_run(const char *socket_name)
                                         primary->proxy);
     if (!read_server_state(&ctx, &state)
         || !check_state(&state, 1, px, py, primary->mode_w, 40)) {
-        fprintf(stderr, "region-watch: set_region strip mismatch: rect=(%d,%d %dx%d), expected (%d,%d %dx40)\n",
+        TEST_ERROR("region-watch: set_region strip mismatch: rect=(%d,%d %dx%d), expected (%d,%d %dx40)\n",
                 state.x, state.y, state.width, state.height, px, py, primary->mode_w);
         goto failed;
     }
     if (ctx.leave_count != 3) {
-        fprintf(stderr, "region-watch: expected re-sent leave after strip set_region, got %d\n",
+        TEST_ERROR("region-watch: expected re-sent leave after strip set_region, got %d\n",
                 ctx.leave_count);
         goto failed;
     }
@@ -301,11 +301,11 @@ int protocol_test_run(const char *socket_name)
                                         primary->proxy);
     if (!read_server_state(&ctx, &state)
         || !check_state(&state, 1, px, py, primary->mode_w, primary->mode_h)) {
-        fprintf(stderr, "region-watch: watcher unusable after manager destroy\n");
+        TEST_ERROR("region-watch: watcher unusable after manager destroy\n");
         goto failed;
     }
     if (ctx.leave_count != 4) {
-        fprintf(stderr, "region-watch: expected leave after post-removal set_region, got %d\n",
+        TEST_ERROR("region-watch: expected leave after post-removal set_region, got %d\n",
                 ctx.leave_count);
         goto failed;
     }

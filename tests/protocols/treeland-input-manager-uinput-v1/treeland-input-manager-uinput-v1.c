@@ -74,7 +74,7 @@ int protocol_test_run(const char *socket_name)
 
     if (!read_state(&state) || !state.created || !state.keyboard_added
         || capabilities.available_types != TREELAND_INPUT_MANAGER_V1_DEVICE_TYPE_KEYBOARD) {
-        fprintf(stderr, "input-manager uinput: keyboard did not reach WBackend/input-manager\n");
+        TEST_ERROR("input-manager uinput: keyboard did not reach WBackend/input-manager\n");
         goto failed;
     }
     stage = 3;
@@ -86,7 +86,7 @@ int protocol_test_run(const char *socket_name)
 
     if (!read_state(&state) || !state.keyboard_removed
         || capabilities.unavailable_types != TREELAND_INPUT_MANAGER_V1_DEVICE_TYPE_KEYBOARD) {
-        fprintf(stderr, "input-manager uinput: keyboard removal did not reach input-manager\n");
+        TEST_ERROR("input-manager uinput: keyboard removal did not reach input-manager\n");
         goto failed;
     }
 
@@ -96,7 +96,7 @@ int protocol_test_run(const char *socket_name)
     return 0;
 
 failed:
-    fprintf(stderr,
+    TEST_ERROR(
             "input-manager uinput failed at stage %d: created=%d added=%d removed=%d "
             "available=0x%x unavailable=0x%x counts=(%d,%d)\n",
             stage, state.created, state.keyboard_added, state.keyboard_removed,

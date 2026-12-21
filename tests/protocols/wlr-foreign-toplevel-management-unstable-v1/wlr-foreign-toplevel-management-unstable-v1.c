@@ -155,7 +155,7 @@ int protocol_test_run(const char *socket_name)
     struct zwlr_foreign_toplevel_manager_v1 *manager = client_bind(
         &connection, "zwlr_foreign_toplevel_manager_v1", &zwlr_foreign_toplevel_manager_v1_interface, 3);
     if (!seat || !manager) {
-        fprintf(stderr, "wlr-foreign-toplevel: missing seat or standard manager global\n");
+        TEST_ERROR("wlr-foreign-toplevel: missing seat or standard manager global\n");
         goto failed;
     }
     stage = 1;
@@ -174,7 +174,7 @@ int protocol_test_run(const char *socket_name)
         || !events.title_count || !events.app_id_count || !events.state_count || !events.done_count
         || strcmp(events.title, "foreign protocol test") != 0
         || strcmp(events.app_id, "org.deepin.ForeignProtocolTest") != 0) {
-        fprintf(stderr, "wlr-foreign-toplevel: initial toplevel events or production wrapper missing\n");
+        TEST_ERROR("wlr-foreign-toplevel: initial toplevel events or production wrapper missing\n");
         goto failed;
     }
 
@@ -232,7 +232,7 @@ int protocol_test_run(const char *socket_name)
 
 failed:
     read_state(&state);
-    fprintf(stderr,
+    TEST_ERROR(
             "wlr-foreign-toplevel failure at stage %u: handle=%p events=(toplevel=%u title=%u app-id=%u state=%u done=%u finished=%u) server=(output=%d wrapper=%d workspace=%d minimized=%d maximized=%d fullscreen=%d activated=%d focused=%d maximize-request=%d/%d after-request=%d)\n",
             stage, (void *)events.handle, events.toplevel_count, events.title_count,
             events.app_id_count, events.state_count, events.done_count, events.finished_count,
