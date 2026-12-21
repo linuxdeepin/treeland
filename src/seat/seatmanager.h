@@ -52,6 +52,8 @@ public:
     WSeat *fallbackSeat() const;
 
     void activateSessionSeats(SessionSeatManager *domain);
+    void registerTransientSeat(SessionSeatManager *domain, WSeat *seat);
+    void unregisterTransientSeat(WSeat *seat);
     void releaseSessionSeats(SessionSeatManager *domain);
 
     // Device assignment
@@ -119,6 +121,8 @@ private:
     WAYLIB_SERVER_NAMESPACE::WBackend *m_backend = nullptr;
     WServer *m_server = nullptr;
     QMap<QString, WSeat*> m_seats;
+    // Session-local virtual seats never participate in hardware assignment.
+    QMap<QString, WSeat *> m_transientSeats;
     QMap<QString, QList<QRegularExpression>> m_deviceRules;
     WSeat *m_defaultSeat = nullptr;
     QStringList m_seatNames;

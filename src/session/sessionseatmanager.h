@@ -13,6 +13,7 @@
 #include <QPointer>
 
 class IMCandidatePanelManager;
+struct wlr_transient_seat_v1;
 struct wlr_virtual_pointer_v1_new_pointer_event;
 WAYLIB_SERVER_BEGIN_NAMESPACE
 class WSeat;
@@ -36,6 +37,7 @@ public:
 
 private:
     void createInputMethodProtocols();
+    void createTransientSeat(wlr_transient_seat_v1 *request);
     void handleNewVirtualPointer(wlr_virtual_pointer_v1_new_pointer_event *event);
 
 private:

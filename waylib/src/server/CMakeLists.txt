@@ -210,6 +210,7 @@ set(SOURCES
     protocols/wcursorshapemanagerv1.cpp
     protocols/wpointerconstraintsv1.cpp
     protocols/wpointergesturesv1.cpp
+    protocols/wtransientseatv1.cpp
     protocols/wvirtualpointerv1.cpp
     protocols/wrelativepointermanagerv1.cpp
     protocols/woutputmanagerv1.cpp
@@ -324,6 +325,7 @@ set(HEADERS
     protocols/WPointerConstraintsV1
     protocols/wremotesubsurfacemanagerv1.h
     protocols/wpointergesturesv1.h
+    protocols/wtransientseatv1.h
     protocols/wvirtualpointerv1.h
     protocols/wrelativepointermanagerv1.h
     protocols/WRelativePointerManagerV1

@@ -148,12 +148,12 @@ void SeatManager::removeSeat(WSeat *seat)
 
 WSeat *SeatManager::getSeat(const QString &name) const
 {
-    return m_seats.value(name);
+    return m_seats.value(name, m_transientSeats.value(name));
 }
 
 QList<WSeat*> SeatManager::seats() const
 {
-    return m_seats.values();
+    return m_seats.values() + m_transientSeats.values();
 }
 
 QStringList SeatManager::configuredSeatNames() const { return m_seatNames; }
@@ -767,11 +767,36 @@ void SeatManager::clearDeviceCache(WInputDevice *device)
     m_deviceCache.remove(device);
 }
 
+void SeatManager::registerTransientSeat(SessionSeatManager *domain, WSeat *seat)
+{
+    if (domain != m_activeDomain)
+        return;
+
+    if (!seat->cursor()) {
+        auto *cursor = new WCursor(seat);
+        if (m_layout)
+            cursor->setLayout(m_layout);
+        seat->setCursor(cursor);
+    }
+    seat->setKeyboardFocusWindow(m_renderWindow);
+    m_transientSeats.insert(seat->name(), seat);
+    Q_EMIT seatAdded(seat);
+}
+
+void SeatManager::unregisterTransientSeat(WSeat *seat)
+{
+    if (m_transientSeats.value(seat->name()) != seat)
+        return;
+
+    m_transientSeats.remove(seat->name());
+    Q_EMIT seatRemoved(seat);
+}
+
 void SeatManager::activateSessionSeats(SessionSeatManager *domain)
 {
     if (m_activeDomain == domain)
         return;
-    const auto previous = m_seats;
+    const auto previous = seats();
     QMap<QString, WCursor *> cursors;
     cursors.swap(m_parkedCursors);
     for (auto *seat : previous) {
@@ -786,6 +811,11 @@ void SeatManager::activateSessionSeats(SessionSeatManager *domain)
         wlr_seat_client *client;
         wl_list_for_each(client, &seat->handle()->clients, link)
             wlr_seat_touch_notify_cancel(seat->handle(), client);
+        if (seat->isTransient()) {
+            unregisterTransientSeat(seat);
+            delete seat->cursor();
+            continue;
+        }
         // Parking a session's hardware must not revoke its protocol devices.
         seat->setDeviceCapabilityUpdatesEnabled(false);
         if (m_backend) {
@@ -807,6 +837,10 @@ void SeatManager::activateSessionSeats(SessionSeatManager *domain)
     m_deviceCache.clear();
     m_activeDomain = domain;
     for (auto *seat : domain->seats()) {
+        if (seat->isTransient()) {
+            registerTransientSeat(domain, seat);
+            continue;
+        }
         m_seats.insert(seat->name(), seat);
         if (auto *cursor = cursors.take(seat->name()))
             seat->setCursor(cursor);
@@ -828,6 +862,10 @@ void SeatManager::releaseSessionSeats(SessionSeatManager *domain)
     // it has been activated.
     const auto ownedSeats = domain->seats();
     for (auto *seat : ownedSeats) {
+        if (seat->isTransient()) {
+            unregisterTransientSeat(seat);
+            continue;
+        }
         if (m_seats.value(seat->name()) != seat)
             continue;
         Q_EMIT seatRemoved(seat);

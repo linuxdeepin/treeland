@@ -497,6 +497,7 @@ public:
     WGlobal::CursorShape cursorShape = WGlobal::CursorShape::Invalid;
 
     QPointer<WSurface> dragSurface;
+    bool transient = false;
     WScopedListener dragDestroyListener;
 
     bool alwaysUpdateHoverTarget = false;
@@ -1798,7 +1799,8 @@ void WSeat::create(WServer *server)
     // destroy follow display
     const auto name = d->name.toUtf8();
     m_handle = wlr_seat_create(server->handle(), name.constData());
-    Q_ASSERT(m_handle);
+    if (!m_handle)
+        return;
     handle()->data = this;
     d->connect();
 
@@ -1824,6 +1826,20 @@ void WSeat::create(WServer *server)
 
     if (d->m_keyboardFocusSurface)
         d->doSetKeyboardFocus(d->m_keyboardFocusSurface->handle());
+}
+
+bool WSeat::isTransient() const
+{
+    W_DC(WSeat);
+    return d->transient;
+}
+
+void WSeat::makeTransient(wlr_transient_seat_v1 *request)
+{
+    W_D(WSeat);
+    Q_ASSERT(handle() && !d->transient);
+    d->transient = true;
+    wlr_transient_seat_v1_ready(request, handle());
 }
 
 void WSeat::destroy(WServer *)
@@ -1856,7 +1872,10 @@ void WSeat::destroy(WServer *)
     if (handle() && handle()->data == this)
         handle()->data = nullptr;
 
-    wlr_seat_destroy(handle());
+    // A transient resource owns the native seat and triggers detach from
+    // inside wlr_seat_destroy(). Never re-enter it from that callback.
+    if (!d->transient)
+        wlr_seat_destroy(handle());
     m_handle = nullptr;
 }
 

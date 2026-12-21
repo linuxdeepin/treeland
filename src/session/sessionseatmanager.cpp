@@ -23,8 +23,11 @@
 #include <wtextinputv1_p.h>
 #include <wtextinputv2_p.h>
 #include <wtextinputv3_p.h>
+#include <wtransientseatv1.h>
 #include <wvirtualkeyboardv1_p.h>
 #include <wvirtualpointerv1.h>
+
+#include <algorithm>
 
 WAYLIB_SERVER_USE_NAMESPACE
 
@@ -49,6 +52,12 @@ SessionSeatManager::SessionSeatManager(Session *session)
     connect(virtualPointer, &WVirtualPointerManagerV1::newVirtualPointer,
             this, &SessionSeatManager::handleNewVirtualPointer, Qt::DirectConnection);
     session->attachInterface(virtualPointer);
+
+    auto *transient = new WTransientSeatManagerV1;
+    transient->setFilter(std::bind_front(&Session::ownsClient, session));
+    connect(transient, &WTransientSeatManagerV1::createSeat,
+            this, &SessionSeatManager::createTransientSeat, Qt::DirectConnection);
+    session->attachInterface(transient);
 }
 
 SessionSeatManager::~SessionSeatManager()
@@ -86,6 +95,9 @@ void SessionSeatManager::addSeat(WSeat *seat, bool fallback)
     seat->setEventFilter(nullptr);
     seat->setEventFilter(session()->desktop()->inputChannel()->filter());
     session()->attachInterface(seat);
+    if (!seat->handle())
+        return;
+
     m_seats.append(seat);
     if (fallback || !m_fallback)
         m_fallback = seat;
@@ -106,12 +118,18 @@ void SessionSeatManager::addSeat(WSeat *seat, bool fallback)
 void SessionSeatManager::removeSeat(WSeat *seat)
 {
     delete m_helpers.take(seat);
-    if (m_candidatePanels)
-        m_candidatePanels->setInputMethodHelper(m_helpers.isEmpty() ? nullptr : m_helpers.first());
-
     m_seats.removeAll(seat);
-    if (m_fallback == seat)
-        m_fallback = m_seats.isEmpty() ? nullptr : m_seats.first();
+    if (m_fallback == seat) {
+        m_fallback = nullptr;
+        for (const auto &candidate : std::as_const(m_seats)) {
+            if (candidate && !candidate->isTransient()) {
+                m_fallback = candidate;
+                break;
+            }
+        }
+        if (m_candidatePanels)
+            m_candidatePanels->setInputMethodHelper(m_helpers.value(m_fallback.data()));
+    }
 
     session()->detachInterface(seat);
 }
@@ -131,6 +149,38 @@ void SessionSeatManager::createInputMethodProtocols()
     session()->attachInterface(m_inputMethodProtocols.textInputV2);
     session()->attachInterface(m_inputMethodProtocols.textInputV3);
     session()->attachInterface(m_inputMethodProtocols.virtualKeyboard);
+}
+
+void SessionSeatManager::createTransientSeat(wlr_transient_seat_v1 *request)
+{
+    if (session()->isShuttingDown() || !m_fallback) {
+        wlr_transient_seat_v1_deny(request);
+        return;
+    }
+
+    static quint64 nextId = 0;
+    QString name;
+    do {
+        name = QStringLiteral("transient-%1").arg(nextId++, 0, 16);
+    } while (std::ranges::any_of(m_seats, [&name](const auto &seat) {
+        return seat && seat->name() == name;
+    }));
+
+    auto *seat = new WSeat(name);
+    seat->setFilter(std::bind_front(&Session::ownsClient, session()));
+    addSeat(seat, false);
+    if (!seat->handle()) {
+        session()->detachInterface(seat);
+        wlr_transient_seat_v1_deny(request);
+        return;
+    }
+
+    seat->listeners()->add(&seat->handle()->events.destroy, this, [this, seat](void *) {
+        WaylandServer::instance()->seatManager()->unregisterTransientSeat(seat);
+        removeSeat(seat);
+    });
+    seat->makeTransient(request);
+    WaylandServer::instance()->seatManager()->registerTransientSeat(this, seat);
 }
 
 void SessionSeatManager::handleNewVirtualPointer(wlr_virtual_pointer_v1_new_pointer_event *event)

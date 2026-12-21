@@ -69,6 +69,9 @@ SeatUserDConfig *InputManager::seatUserConfig(WSeat *seat) const
 
 void InputManager::setupSeat(WSeat *seat)
 {
+    if (seat->isTransient())
+        return;
+
     auto *config = seatUserConfig(seat);
     connect(config, &SeatUserDConfig::valueChanged,
             this, &InputManager::refresh, Qt::UniqueConnection);
@@ -423,6 +426,8 @@ void InputManager::applyNumLockToKeyboards()
 {
     const auto seats = m_seats();
     for (WSeat *seat : seats) {
+        if (seat->isTransient())
+            continue;
         auto *config = seatUserConfig(seat);
         if (configurationReady(config))
             setNumLockForSeat(seat, config->keyboardNumLock());
@@ -563,6 +568,9 @@ void InputManager::onInputAssigned(WInputDevice *input)
 
 void InputManager::onSeatRemoved(WSeat *seat)
 {
+    if (seat->isTransient())
+        return;
+
     auto *config = seatUserConfig(seat);
     disconnect(config, nullptr, this, nullptr);
 }

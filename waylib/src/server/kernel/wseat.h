@@ -22,6 +22,8 @@ class QPointingDevice;
 class QQuickItem;
 QT_END_NAMESPACE
 
+struct wlr_transient_seat_v1;
+
 typedef uint wl_pointer_axis_source_t;
 typedef uint wl_pointer_axis_relative_direction_t;
 typedef uint wl_pointer_button_state_t;
@@ -67,6 +69,8 @@ public:
     wlr_seat *handle() const;
 
     QString name() const;
+    bool isTransient() const;
+    void makeTransient(wlr_transient_seat_v1 *request);
 
     void setCursor(WCursor *cursor);
     WCursor *cursor() const;
