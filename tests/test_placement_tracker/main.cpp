@@ -4,7 +4,6 @@
 #include "core/rootsurfacecontainer.h"
 #include "core/shellhandler.h"
 #include "core/treeland.h"
-#include "core/treelandinit.h"
 #include "core/waylandserver.h"
 #include "dconfig/dconfigmanager.h"
 #include "modules/prelaunch-splash/prelaunchsplash.h"
@@ -17,8 +16,8 @@
 #include "session/sessionprotocols.h"
 #include "surface/seatsurfacemanager.h"
 #include "surface/surfacewrapper.h"
-#include "test-accounts-service.h"
 #include "test-dconfig-service.h"
+#include "test-environment.h"
 #include "treelandconfig.hpp"
 #include "workspace/workspace.h"
 #include "xdg-toplevel-client.h"
@@ -1109,34 +1108,20 @@ int main(int argc, char *argv[])
 {
     qputenv("QML_DISABLE_DISK_CACHE", "1");
     qputenv("TREELAND_DISABLE_WALLPAPER", "1");
+    TestEnvironment::quietLogging();
 
     TestDConfigService dconfigService;
     const auto stopDConfig = qScopeGuard([&dconfigService] { dconfigService.stop(); });
-    if (!dconfigService.start())
+    auto *application = TestEnvironment::startServices(argc, argv, dconfigService);
+    if (!application)
         return 1;
-    auto application = Treeland::preInit(argc, argv);
-    Treeland::postInit();
-    if (!dconfigService.waitForService())
-        return 1;
-    TestAccountsService accountsService;
-    if (!accountsService.registerObjects())
+    if (!TestEnvironment::registerServices())
         return 1;
 
-    DConfigManager dConfigManager(application.get());
+    DConfigManager dConfigManager(application);
     Treeland::Treeland treeland;
 
-    if (!WaylandServer::instance()) {
-        QEventLoop loop;
-        QTimer poller;
-        QObject::connect(&poller, &QTimer::timeout, &loop, [&loop] {
-            if (WaylandServer::instance())
-                loop.quit();
-        });
-        poller.start(50);
-        QTimer::singleShot(15000, &loop, &QEventLoop::quit);
-        loop.exec();
-    }
-    if (!WaylandServer::instance())
+    if (!TestEnvironment::waitForWaylandServer())
         return 1;
 
     PlacementTrackerTest test;

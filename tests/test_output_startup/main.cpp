@@ -3,7 +3,6 @@
 
 #include "core/rootsurfacecontainer.h"
 #include "core/treeland.h"
-#include "core/treelandinit.h"
 #include "core/waylandserver.h"
 #include "dconfig/dconfigmanager.h"
 #include "modules/output-group/outputgroupmanagerinterfacev1.h"
@@ -11,8 +10,12 @@
 #include "output/outputmanager.h"
 #include "outputconfig.hpp"
 #include "server-bridge.h"
-#include "test-accounts-service.h"
+#include "session/session.h"
+#include "session/sessionoutputchannel.h"
+#include "session/sessionmanager.h"
+#include "session/sessionoutputmanager.h"
 #include "test-dconfig-service.h"
+#include "test-environment.h"
 #include "treelandconfig.hpp"
 
 #include <wbackend.h>
@@ -25,6 +28,10 @@
 #include <QAbstractItemModel>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDBusInterface>
+#include <QDBusMessage>
+#include <QDBusObjectPath>
+#include <QDBusVariant>
 #include <QEventLoop>
 #include <QList>
 #include <QMetaObject>
@@ -97,6 +104,35 @@ void installHeadlessIdentityHook(WBackend *backend)
     // wlr_multi_backend forwards new_output to WBackend::outputAdded().
     wl_list_insert(&headless->events.new_output.listener_list, &g_nextIdentity.listener.link);
     g_nextIdentity.installed = true;
+}
+
+// Writes a value to the DConfig service directly, so a config wrapper later
+// created for the same output loads it as an already stored value.
+bool storeOutputServiceValue(const QString &outputId, const QString &key, const QVariant &value)
+{
+    QDBusMessage request = QDBusMessage::createMethodCall(
+        QStringLiteral("org.desktopspec.ConfigManager"),
+        QStringLiteral("/"),
+        QStringLiteral("org.desktopspec.ConfigManager"),
+        QStringLiteral("acquireManager"));
+    request.setArguments({ QStringLiteral("org.deepin.dde.treeland"),
+                           QStringLiteral("org.deepin.dde.treeland.output"),
+                           QStringLiteral("/") + outputId });
+    const QDBusMessage reply = QDBusConnection::systemBus().call(request);
+    const QString path = reply.arguments().value(0).value<QDBusObjectPath>().path();
+    if (path.isEmpty())
+        return false;
+
+    QDBusInterface manager(QStringLiteral("org.desktopspec.ConfigManager"),
+                           path,
+                           QStringLiteral("org.desktopspec.ConfigManager.Manager"),
+                           QDBusConnection::systemBus());
+    if (!manager.isValid())
+        return false;
+    const QDBusMessage stored = manager.call(QStringLiteral("setValue"),
+                                             key,
+                                             QVariant::fromValue(QDBusVariant(value)));
+    return stored.type() != QDBusMessage::ErrorMessage;
 }
 
 template<typename ConfigType>
@@ -251,6 +287,30 @@ private Q_SLOTS:
         QCOMPARE(groups.first().mirrorUuids, QStringList { QString::fromLatin1(kUuid2) });
     }
 
+    void storedUuidIsKeptWhenTheConfigIsNotReadyYet()
+    {
+        const QString outputId = QStringLiteral("StartupStoredSN-ST");
+        const QString storedUuid = QStringLiteral("88888888-8888-8888-8888-888888888888");
+        // Store the identity before the output appears, so the config wrapper is
+        // created by outputAdded() and starts uninitialized.
+        QVERIFY(storeOutputServiceValue(outputId, QStringLiteral("uuid"), storedUuid));
+
+        auto *server = WaylandServer::instance();
+        QVERIFY(server);
+        auto *outputManager = server->outputHardware();
+        auto *configManager = DConfigManager::instance();
+        QVERIFY(outputManager && configManager);
+
+        WOutput *wout = addHeadlessOutputWithIdentity("StartupStored", "SN-ST");
+        QVERIFY(wout);
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->outputs().size(), 3, 10s);
+
+        auto *cfg = configManager->outputConfig(outputId);
+        QVERIFY(waitForConfigReady(cfg));
+        QCOMPARE(cfg->uuid(), storedUuid);
+        QVERIFY(outputManager->findOutputByUuid(storedUuid));
+    }
+
     void hotplugMirrorMemberCreatesMirrorDirectly()
     {
         auto *server = WaylandServer::instance();
@@ -346,6 +406,132 @@ private Q_SLOTS:
         QVERIFY(!layout->outputs().contains(wout));
         QCOMPARE(rowsInsertedSpy.count(), 1);
         QCOMPARE(rowsRemovedSpy.count(), 0);
+    }
+
+    void singleOutputSelectionIsReappliedAfterOwnWrite()
+    {
+        auto *server = WaylandServer::instance();
+        auto *outputManager = server->outputHardware();
+        auto *root = server->rootSurfaceContainer();
+        auto *layout = root ? root->outputLayout() : nullptr;
+        auto *groupManager = find_server_interface<OutputGroupManagerInterfaceV1>(server);
+        QVERIFY(server && outputManager && root && layout && groupManager);
+
+        for (const auto &group : groupManager->effectiveGroups())
+            QVERIFY(groupManager->dissolveGroup(group.name));
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+
+        Output *out1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+        Output *out2 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid2));
+        QVERIFY(out1 && out1->output() && out2 && out2->output());
+        out2->enable();
+        if (!layout->outputs().contains(out2->output()))
+            layout->autoAdd(out2->output());
+        QTRY_VERIFY_WITH_TIMEOUT(out2->output()->isEnabled(), 5s);
+
+        server->globalConfig()->setSingleOutputId(out1->getOutputId());
+        QTRY_VERIFY_WITH_TIMEOUT(!out2->output()->isEnabled(), 5s);
+
+        const auto session = server->sessionManager()->globalSession();
+        QVERIFY(session && session->outputManager());
+        auto *channel = session->findChild<SessionOutputChannel *>();
+        auto *protocol = session->outputManager()->protocol();
+        QVERIFY(channel && channel->isActive() && protocol);
+
+        // Simulate output-management leaving single-output mode: enable the
+        // other output, then finish an apply through the output-management
+        // path so OutputManager itself stores the new single-output state.
+        out2->enable();
+        if (!layout->outputs().contains(out2->output()))
+            layout->autoAdd(out2->output());
+        QTRY_VERIFY_WITH_TIMEOUT(out2->output()->isEnabled(), 5s);
+        wlr_output_configuration_v1 *config = wlr_output_configuration_v1_create();
+        QVERIFY(config);
+        channel->configure(protocol, config, false);
+        wlr_output_configuration_v1_destroy(config);
+        QTRY_VERIFY_WITH_TIMEOUT(server->globalConfig()->singleOutputId().isEmpty(), 5s);
+
+        // Selecting the same output afterwards is an external change and must
+        // be reconciled instead of being treated as already applied.
+        server->globalConfig()->setSingleOutputId(out1->getOutputId());
+        QTRY_VERIFY_WITH_TIMEOUT(!out2->output()->isEnabled(), 5s);
+    }
+
+    void selectingMirrorAsSingleOutputDoesNotAddOtherMirrorsToLayout()
+    {
+        auto *server = WaylandServer::instance();
+        auto *outputManager = server ? server->outputHardware() : nullptr;
+        auto *root = server ? server->rootSurfaceContainer() : nullptr;
+        auto *layout = root ? root->outputLayout() : nullptr;
+        auto *configManager = DConfigManager::instance();
+        auto *groupManager = server
+            ? find_server_interface<OutputGroupManagerInterfaceV1>(server)
+            : nullptr;
+        QVERIFY(server && outputManager && root && layout && configManager && groupManager);
+
+        for (const auto &group : groupManager->effectiveGroups())
+            QVERIFY(groupManager->dissolveGroup(group.name));
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+        server->globalConfig()->setSingleOutputId(QString());
+        flushConfig(server->globalConfig());
+        QTRY_VERIFY_WITH_TIMEOUT(layout->outputs().size() == 2, 5s);
+
+        const QString out3Id = QStringLiteral("StartupMirrorSingleSN-MS3");
+        auto *cfg3 = configManager->outputConfig(out3Id);
+        QVERIFY(waitForConfigReady(cfg3));
+        const QString out3Uuid = QStringLiteral("00000000-0000-0000-0000-000000000105");
+        cfg3->setUuid(out3Uuid);
+        WOutput *wout3 = addHeadlessOutputWithIdentity("StartupMirrorSingle", "SN-MS3");
+        QVERIFY(wout3);
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->outputs().size(), 3, 10s);
+
+        Output *out1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+        Output *out2 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid2));
+        Output *out3 = outputManager->findOutputByUuid(out3Uuid);
+        QVERIFY(out1 && out2 && out3);
+        QVERIFY(out1->output() && out2->output() && out3->output());
+        QTRY_VERIFY_WITH_TIMEOUT(out1->output()->isEnabled()
+                                     && out2->output()->isEnabled()
+                                     && out3->output()->isEnabled(),
+                                 5s);
+
+        const QString groupName = groupManager->createGroup(
+            out3Uuid,
+            { QString::fromLatin1(kUuid1), QString::fromLatin1(kUuid2) });
+        QVERIFY(!groupName.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Copy, 5s);
+
+        Output *source = outputManager->findOutputByUuid(out3Uuid);
+        Output *selectedMirror = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+        Output *otherMirror = outputManager->findOutputByUuid(QString::fromLatin1(kUuid2));
+        QVERIFY(source && source->isSource() && source->output());
+        QVERIFY(selectedMirror && !selectedMirror->isSource() && selectedMirror->output());
+        QVERIFY(otherMirror && !otherMirror->isSource() && otherMirror->output());
+
+        const QString selectedId = selectedMirror->getOutputId();
+        WOutput *selectedWOutput = selectedMirror->output();
+        WOutput *otherWOutput = otherMirror->output();
+        QVERIFY(selectedWOutput->isEnabled());
+        QVERIFY(otherWOutput->isEnabled());
+        QVERIFY(layout->outputs().contains(source->output()));
+        QVERIFY(!layout->outputs().contains(otherWOutput));
+
+        QList<WOutput *> addedToLayout;
+        const auto layoutAdded = QObject::connect(
+            layout,
+            &WOutputLayout::outputAdded,
+            this,
+            [&addedToLayout](WOutput *output) { addedToLayout.append(output); });
+        const auto disconnectLayoutAdded =
+            qScopeGuard([layoutAdded] { QObject::disconnect(layoutAdded); });
+
+        server->globalConfig()->setSingleOutputId(selectedId);
+
+        QTRY_VERIFY_WITH_TIMEOUT(layout->outputs().contains(selectedWOutput), 5s);
+        QTRY_VERIFY_WITH_TIMEOUT(!otherWOutput->isEnabled(), 5s);
+        QVERIFY(!layout->outputs().contains(otherWOutput));
+        QVERIFY2(!addedToLayout.contains(otherWOutput),
+                 "non-selected mirror was transiently added to the output layout");
     }
 
     void hotplugPromotedSourceDemotesPreviousSource()
@@ -936,26 +1122,24 @@ int main(int argc, char *argv[])
 {
     qputenv("QML_DISABLE_DISK_CACHE", "1");
     qputenv("TREELAND_DISABLE_WALLPAPER", "1");
+    TestEnvironment::quietLogging();
 
     TestDConfigService dconfigService;
     const auto stopDConfig = qScopeGuard([&dconfigService] { dconfigService.stop(); });
-    if (!dconfigService.start())
+    auto *application = TestEnvironment::startServices(argc, argv, dconfigService);
+    if (!application)
         return 1;
-    auto application = Treeland::preInit(argc, argv);
-    Treeland::postInit();
-    if (!dconfigService.waitForService())
-        return 1;
-    TestAccountsService accountsService;
-    if (!accountsService.registerObjects())
+    if (!TestEnvironment::registerServices())
         return 1;
 
-    DConfigManager dConfigManager(application.get());
+    DConfigManager dConfigManager(application);
 
     auto *globalConfig = dConfigManager.globalConfig();
     auto *cfg1 = dConfigManager.outputConfig(QStringLiteral("HEADLESS-1"));
     auto *cfg2 = dConfigManager.outputConfig(QStringLiteral("HEADLESS-2"));
     if (!waitForConfigReady(globalConfig) || !waitForConfigReady(cfg1)
         || !waitForConfigReady(cfg2)) {
+        TestEnvironment::reportSetupFailure("the output DConfig objects did not become ready");
         return 1;
     }
 
@@ -972,18 +1156,7 @@ int main(int argc, char *argv[])
 
     Treeland::Treeland treeland;
 
-    if (!WaylandServer::instance()) {
-        QEventLoop loop;
-        QTimer poller;
-        QObject::connect(&poller, &QTimer::timeout, &loop, [&loop] {
-            if (WaylandServer::instance())
-                loop.quit();
-        });
-        poller.start(50);
-        QTimer::singleShot(15000, &loop, &QEventLoop::quit);
-        loop.exec();
-    }
-    if (!WaylandServer::instance())
+    if (!TestEnvironment::waitForWaylandServer())
         return 1;
 
     OutputStartupTest test;
