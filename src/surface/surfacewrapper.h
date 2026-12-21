@@ -350,7 +350,8 @@ public:
                           const QRectF &targetGeometry,
                           const QRectF &targetNormalGeometry,
                           const QRectF &targetNormalArea,
-                          const QRectF &targetTilingGeometry);
+                          const QRectF &targetTilingGeometry,
+                          bool allowClearNormalGeometry = false);
 
     bool cornerRadiusEnabled() const;
     qreal radius() const;

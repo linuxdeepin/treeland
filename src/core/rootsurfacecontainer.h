@@ -116,6 +116,7 @@ public:
     bool isSurfaceInMoveResize(const SurfaceWrapper *surface) const;
 
     OutputListModel *outputModel() const;
+    bool isActiveLayoutOutput(const Output *output) const;
     void moveSurfacesToOutput(const QList<SurfaceWrapper *> &surfaces,
                               Output *targetOutput,
                               Output *sourceOutput = nullptr);
@@ -148,7 +149,6 @@ private:
     // Center it on the primary output once; later output changes do not move it.
     void placeCursorOnPrimaryOutput();
     void updateCursorOutput();
-    bool isActiveLayoutOutput(const Output *output) const;
     // `reason` names the trigger and is reported by treeland-debug: GeometryChanged
     // and AddOutput are the shapes that empty the list, EnabledChanged is the one
     // that refills it.

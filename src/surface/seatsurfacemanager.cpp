@@ -219,12 +219,19 @@ void SeatSurfaceManager::beginMoveResize(SurfaceWrapper *surface, Qt::Edges edge
         // Keep the interrupted drag's geometry and count it as a committed user edit.
         endMoveResize(/*alignLayerPosition=*/false, MoveResizeEnd::Commit);
     const bool isMove = edges == Qt::Edges();
+    const auto initialState = surface->surfaceState();
+    const auto initialTileMode = surface->tileMode();
+    const QRectF initialNormalGeo = surface->normalGeometry();
+    const QRectF initialNormalArea = surface->normalGeometryArea();
+    const QRectF initialTilingGeo = surface->tilingGeometry();
+    QPointer<Output> initialOutput = surface->ownsOutput();
+    const bool initialPositionAutomatic = surface->positionAutomatic();
     // Move of a tiled/maximized window: instantly de-tile to Normal BEFORE
     // recording startGeometry, so startGeometry captures normalGeometry and no
     // state-change animation contends with doMoveResize's setPosition.
     if (isMove) {
-        const auto st = surface->surfaceState();
-        if (st == SurfaceWrapper::State::Tiling || st == SurfaceWrapper::State::Maximized)
+        if (initialState == SurfaceWrapper::State::Tiling
+            || initialState == SurfaceWrapper::State::Maximized)
             surface->setSurfaceStateDirectly(SurfaceWrapper::State::Normal);
     }
 
@@ -247,6 +254,13 @@ void SeatSurfaceManager::beginMoveResize(SurfaceWrapper *surface, Qt::Edges edge
     m_moveResizeState.edgeTilePreviewActive = false;
     m_moveResizeState.edgeTileInnerBorder = false;
     m_moveResizeState.detectedTileOutput = nullptr;
+    m_moveResizeState.initialState = initialState;
+    m_moveResizeState.initialTileMode = initialTileMode;
+    m_moveResizeState.initialNormalGeometry = initialNormalGeo;
+    m_moveResizeState.initialNormalGeometryArea = initialNormalArea;
+    m_moveResizeState.initialTilingGeometry = initialTilingGeo;
+    m_moveResizeState.initialOutput = initialOutput;
+    m_moveResizeState.initialPositionAutomatic = initialPositionAutomatic;
 
     surface->setXwaylandPositionFromSurface(false);
     surface->setPositionAutomatic(false);
@@ -321,19 +335,49 @@ void SeatSurfaceManager::endMoveResize(bool alignLayerPosition,
                                        MoveResizeEnd end,
                                        bool applyDetectedTile)
 {
+    finishMoveResize(alignLayerPosition, end, applyDetectedTile, /*restoreCanceledState=*/false);
+}
+
+void SeatSurfaceManager::finishMoveResize(bool alignLayerPosition,
+                                          MoveResizeEnd end,
+                                          bool applyDetectedTile,
+                                          bool restoreCanceledState)
+{
     stopEdgeTileDelay();
     if (!m_moveResizeState.surface)
         return;
 
     auto surface = m_moveResizeState.surface;
-    const bool alignPosition = alignLayerPosition && m_moveResizeState.edges != Qt::Edges()
+    const Qt::Edges edges = m_moveResizeState.edges;
+    const QRectF startGeo = m_moveResizeState.startGeometry;
+    const auto initialState = m_moveResizeState.initialState;
+    const auto initialTileMode = m_moveResizeState.initialTileMode;
+    const QRectF initialNormalGeo = m_moveResizeState.initialNormalGeometry;
+    const QRectF initialNormalArea = m_moveResizeState.initialNormalGeometryArea;
+    const QRectF initialTilingGeo = m_moveResizeState.initialTilingGeometry;
+    const QPointer<Output> initialOutput = m_moveResizeState.initialOutput;
+    const bool initialPositionAutomatic = m_moveResizeState.initialPositionAutomatic;
+    const bool alignPosition = alignLayerPosition && edges != Qt::Edges()
         && surface->type() == SurfaceWrapper::Type::Layer && surface->ownsOutput();
     const auto detectedMode = m_moveResizeState.detectedTileMode;
     const bool wasPreviewActive = m_moveResizeState.edgeTilePreviewActive;
     const bool previewActive = applyDetectedTile && wasPreviewActive;
+    const bool restoreTiled = restoreCanceledState && edges == Qt::Edges()
+        && (initialState == SurfaceWrapper::State::Maximized
+            || initialState == SurfaceWrapper::State::Tiling);
+    const QPointF canceledMovePos = (restoreCanceledState && edges == Qt::Edges())
+        ? surface->alignToPixelGrid(
+              anchoredPosition(m_moveResizeState.initialPosition, surface->size()))
+        : QPointF();
+
+    // Restore resize size before clearing move/resize state to preserve
+    // synchronous fixed-edge adjustment in filterSurfaceGeometryChanged.
+    if (restoreCanceledState && edges != Qt::Edges())
+        surface->resize(surface->alignGeometryToPixelGrid(startGeo).size());
 
     // Clear state first so endInteractiveMoveResize / filterSurfaceGeometryChanged
-    // won't re-enter during the subsequent setSurfaceState(Tiling) from applyTileMode.
+    // won't re-enter during the subsequent setSurfaceState(Tiling) from applyTileMode
+    // or restorePlacement().
     m_moveResizeState.surface = nullptr;
     m_moveResizeState.edges = Qt::Edges();
     m_moveResizeState.startGeometry = QRectF();
@@ -344,6 +388,13 @@ void SeatSurfaceManager::endMoveResize(bool alignLayerPosition,
     m_moveResizeState.edgeTilePreviewActive = false;
     m_moveResizeState.edgeTileInnerBorder = false;
     m_moveResizeState.detectedTileOutput = nullptr;
+    m_moveResizeState.initialState = SurfaceWrapper::State::Normal;
+    m_moveResizeState.initialTileMode = SurfaceWrapper::TileMode::None;
+    m_moveResizeState.initialNormalGeometry = QRectF();
+    m_moveResizeState.initialNormalGeometryArea = QRectF();
+    m_moveResizeState.initialTilingGeometry = QRectF();
+    m_moveResizeState.initialOutput.clear();
+    m_moveResizeState.initialPositionAutomatic = false;
 
     if (wasPreviewActive && m_rootContainer)
         m_rootContainer->updateEdgeTilePreview(SurfaceWrapper::TileMode::None, nullptr);
@@ -364,7 +415,31 @@ void SeatSurfaceManager::endMoveResize(bool alignLayerPosition,
         surface->shellSurface()->setResizeing(false);
         surface->setXwaylandPositionFromSurface(true);
     }
-    if (!previewActive || detectedMode == SurfaceWrapper::TileMode::None) {
+    if (restoreTiled) {
+        Output *targetOutput = (initialOutput && m_rootContainer
+                                && m_rootContainer->isActiveLayoutOutput(initialOutput))
+            ? initialOutput.data()
+            : surface->ownsOutput();
+        if (targetOutput) {
+            surface->restorePlacement(targetOutput,
+                                      initialState,
+                                      initialTileMode,
+                                      QRectF(),
+                                      initialNormalGeo,
+                                      initialNormalArea,
+                                      initialTilingGeo,
+                                      /*allowClearNormalGeometry=*/true);
+        } else {
+            surface->setPosition(canceledMovePos);
+        }
+        surface->setPositionAutomatic(initialPositionAutomatic);
+    } else if (restoreCanceledState) {
+        if (edges == Qt::Edges())
+            surface->setPosition(canceledMovePos);
+        surface->setPositionAutomatic(initialPositionAutomatic);
+        if (m_rootContainer)
+            m_rootContainer->ensureSurfaceNormalPositionValid(surface);
+    } else if (!previewActive || detectedMode == SurfaceWrapper::TileMode::None) {
         // Ensure window is still visible on screen after a plain move/resize.
         if (m_rootContainer)
             m_rootContainer->ensureSurfaceNormalPositionValid(surface);
@@ -388,21 +463,10 @@ SurfaceWrapper *SeatSurfaceManager::moveResizeSurface() const
 
 void SeatSurfaceManager::cancelMoveResize()
 {
-    if (!m_moveResizeState.surface)
-        return;
-
-    auto surface = m_moveResizeState.surface;
-    auto startGeo = m_moveResizeState.startGeometry;
-
-    // Restore original geometry before ending; endMoveResize() defaults to
-    // applyDetectedTile = false so any detected edge-tile preview is discarded.
-    if (m_moveResizeState.edges != Qt::Edges()) {
-        surface->resize(surface->alignGeometryToPixelGrid(startGeo).size());
-    } else {
-        surface->setPosition(surface->alignToPixelGrid(startGeo.topLeft()));
-    }
-
-    endMoveResize(/*alignLayerPosition=*/false, MoveResizeEnd::Discard);
+    finishMoveResize(/*alignLayerPosition=*/false,
+                     MoveResizeEnd::Discard,
+                     /*applyDetectedTile=*/false,
+                     /*restoreCanceledState=*/true);
 }
 
 void SeatSurfaceManager::setResizeClamp(qreal minW, qreal maxW, qreal minH, qreal maxH)
