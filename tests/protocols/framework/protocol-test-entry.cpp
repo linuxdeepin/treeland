@@ -3,20 +3,16 @@
 #include "dconfig/dconfigmanager.h"
 #include "session/sessionmanager.h"
 #include "core/treeland.h"
-#include "core/treelandinit.h"
 #include "core/rootsurfacecontainer.h"
 #include "output/outputmanager.h"
-#include "test-accounts-service.h"
 #include "server-bridge-api.h"
 #include "test-dconfig-service.h"
-#include "test-logind-service.h"
+#include "test-environment.h"
 #include "core/waylandserver.h"
 #include "session/session.h"
 
-#include <QGuiApplication>
 #include <QEventLoop>
 #include <QMetaObject>
-#include <QTimer>
 #include <QSemaphore>
 #include <QtTest>
 #include <wbackend.h>
@@ -34,6 +30,7 @@
 
 void protocol_test_setup(WaylandServer *server);
 extern "C" int protocol_test_run(const char *socketName);
+extern "C" const char *test_failure_message(void);
 extern "C" bool protocol_test_ready(WaylandServer *server) __attribute__((weak));
 extern "C" bool protocol_test_preflight() __attribute__((weak));
 extern "C" bool protocol_test_skip() __attribute__((weak));
@@ -146,13 +143,25 @@ private Q_SLOTS:
             g_clientSkipped = true;
             QSKIP("protocol client requested skip");
         }
-        QCOMPARE(m_context.result, 0);
+        if (m_context.result != 0)
+            QFAIL(clientFailure(m_context.result).constData());
     }
 
 Q_SIGNALS:
     void clientFinished();
 
 private:
+    // The client's own reports name the failing check and where it is; the
+    // exit code alone only says that something failed.
+    static QByteArray clientFailure(int result)
+    {
+        QByteArray failure = "protocol client returned " + QByteArray::number(result);
+        const char *reports = test_failure_message();
+        if (reports && *reports)
+            return failure + ":\n" + reports;
+        return failure + " without a report; use TEST_CHECK() or TEST_ERROR() in the client";
+    }
+
     static void *runClient(void *data)
     {
         auto *context = static_cast<ClientThreadContext *>(data);
@@ -207,55 +216,34 @@ int main(int argc, char *argv[])
     // The compositor exits via std::_Exit(), so no destructor would ever stop a
     // wallpaper factory child; simply do not start one.
     qputenv("TREELAND_DISABLE_WALLPAPER", "1");
+    TestEnvironment::quietLogging();
     if (protocol_test_preflight && !protocol_test_preflight()) {
         std::fflush(nullptr);
         std::_Exit(77);
     }
     TestDConfigService dconfigService;
-    if (!dconfigService.start()) {
-        dconfigService.stop();
+    auto *application = TestEnvironment::startServices(argc, argv, dconfigService);
+    if (!application)
         return 1;
-    }
-    auto application = Treeland::preInit(argc, argv);
-    Treeland::postInit();
-    if (!dconfigService.waitForService()) {
-        dconfigService.stop();
-        return 1;
-    }
-    TestAccountsService accountsService;
-    TestLogindService logindService;
-    if (!accountsService.registerObjects() || !logindService.registerObjects()) {
+    if (!TestEnvironment::registerServices(true)) {
         dconfigService.stop();
         return 1;
     }
 
-    DConfigManager dConfigManager(application.get());
+    DConfigManager dConfigManager(application);
     Treeland::Treeland treeland;
 
-    // Treeland::Treeland completes initialization asynchronously: WaylandServer is
-    // only created once the initial user DConfig objects have finished
-    // initializing. Spin the event loop until then.
-    WaylandServer *server = WaylandServer::instance();
-    if (!server) {
-        QEventLoop loop;
-        QTimer poller;
-        QObject::connect(&poller, &QTimer::timeout, &loop, [&loop, &server] {
-            server = WaylandServer::instance();
-            if (server)
-                loop.quit();
-        });
-        poller.start(50);
-        QTimer::singleShot(15000, &loop, &QEventLoop::quit);
-        loop.exec();
-    }
+    WaylandServer *server = TestEnvironment::waitForWaylandServer();
     if (!server) {
         std::fflush(nullptr);
         std::_Exit(1);
     }
 
     const auto session = server->sessionManager()->globalSession();
-    if (!session || !session->socket() || !session->socket()->isValid())
+    if (!session || !session->socket() || !session->socket()->isValid()) {
+        TestEnvironment::reportSetupFailure("the global session has no valid Wayland socket");
         return 1;
+    }
 
     const QByteArray socketName = session->socket()->fullServerName().toUtf8();
     ProtocolTestRunner runner;

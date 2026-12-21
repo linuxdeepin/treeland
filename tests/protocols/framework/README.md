@@ -148,6 +148,7 @@ tests/protocols/
 │   ├── client-connection.*          # C ABI、registry/bind、disconnect
 │   ├── server-bridge-api.h          # C client 调用 compositor 线程的接口
 │   ├── test-dconfig-service.*          # 临时 D-Bus 与 DConfig 模拟（含子进程回收）
+│   ├── test-environment.*              # 各 target 共用的启动序列与失败上报
 │   └── server-bridge.*          # headless output、wl_shm 等 server helpers
 ├── INDEX.md                            # 可观察契约、覆盖边界与审计
 ├── protocol-specification-template.md  # 新协议说明模板
@@ -175,3 +176,10 @@ tests/protocols/
 4. E 级测试必须读取真实生产对象或最终客户端效果；fixture 直接发 event 只能证明 P/I。
 5. 只以 configure、roundtrip、signal、event、model change 或 future completion 同步。
 6. 在对应协议规范和 `README.md` 的 XML 审计表中记录新增覆盖和剩余边界。
+7. 客户端失败用 `TEST_CHECK()`/`TEST_ERROR()` 报告（自动带 `file:line`），入口会把这些报告放进
+   `QFAIL` 信息，CI 日志 `***Failed` 之后即可看到；`QTest::qExec` 之前的失败用
+   `TestEnvironment::reportSetupFailure()` 输出 `SETUP FAIL:`。报告已经打印过一次，同一行诊断
+   不要再 `printf()`，纯打印（进度、`[PASS]` 行）用 `TEST_LOG()`。客户端因环境不具备而跳过时
+   用 `TEST_SKIP()`：它打印原因并返回 77，CTest 报 `SKIP`，不要用 `TEST_ERROR()` 记录后 `return 77`
+   （那样既是失败报告又要跳过）。默认日志只保留 warning 以上，
+   `TREELAND_TEST_VERBOSE=1` 恢复全部日志（含 D-Bus/DConfig 守护进程输出）。

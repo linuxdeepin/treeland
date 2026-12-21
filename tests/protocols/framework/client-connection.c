@@ -2,7 +2,61 @@
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 #include "client-connection.h"
 
+#include <pthread.h>
+#include <stdarg.h>
 #include <string.h>
+
+enum { TEST_FAILURE_REPORT_MAX = 512, TEST_FAILURE_MESSAGE_MAX = 4096 };
+
+static pthread_mutex_t failure_lock = PTHREAD_MUTEX_INITIALIZER;
+static char failure_message[TEST_FAILURE_MESSAGE_MAX];
+static size_t failure_length;
+
+void test_failure_log(const char *format, ...)
+{
+    char line[TEST_FAILURE_REPORT_MAX];
+    va_list arguments;
+    va_start(arguments, format);
+    vsnprintf(line, sizeof(line), format, arguments);
+    va_end(arguments);
+    size_t length = strlen(line);
+    while (length > 0 && line[length - 1] == '\n')
+        line[--length] = '\0';
+    fprintf(stderr, "%s\n", line);
+}
+
+void test_failure_record(const char *file, int line, const char *format, ...)
+{
+    char report[TEST_FAILURE_REPORT_MAX];
+    va_list arguments;
+    va_start(arguments, format);
+    vsnprintf(report, sizeof(report), format, arguments);
+    va_end(arguments);
+    size_t length = strlen(report);
+    while (length > 0 && report[length - 1] == '\n')
+        report[--length] = '\0';
+
+    char location[TEST_FAILURE_REPORT_MAX] = "";
+    if (file)
+        snprintf(location, sizeof(location), "%s:%d: ", file, line);
+    fprintf(stderr, "%s%s\n", location, report);
+
+    // Keep the earliest reports: later ones are usually consequences of them.
+    pthread_mutex_lock(&failure_lock);
+    const size_t room = sizeof(failure_message) - failure_length;
+    if (room > 1) {
+        const int written = snprintf(failure_message + failure_length, room, "%s%s%s",
+                                     failure_length ? "\n" : "", location, report);
+        if (written > 0)
+            failure_length += (size_t)written < room ? (size_t)written : room - 1;
+    }
+    pthread_mutex_unlock(&failure_lock);
+}
+
+const char *test_failure_message(void)
+{
+    return failure_message;
+}
 
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name,
                             const char *interface, uint32_t version)
