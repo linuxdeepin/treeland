@@ -7,6 +7,7 @@
 #include <wglobal.h>
 #include <WServer>
 #include <limits.h>
+#include <optional>
 
 Q_MOC_INCLUDE("woutput.h")
 
@@ -41,6 +42,7 @@ public:
     void autoAdd(WOutput *output);
     void move(WOutput *output, const QPoint &pos);
     void remove(WOutput *output);
+    std::optional<QPoint> position(WOutput *output) const;
 
     QList<WOutput*> getIntersectedOutputs(const QRect &geometry) const;
 
