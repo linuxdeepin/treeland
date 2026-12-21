@@ -229,7 +229,7 @@ bool WXdgToplevelSurface::hasCapability(Capability cap) const
     case Maximized: {
         const QSize min = minSize();
         const QSize max = maxSize();
-        return min.width() < max.width() && min.height() < max.height();
+        return min.width() < max.width() || min.height() < max.height();
     }
     case Focus:
     case Activate:

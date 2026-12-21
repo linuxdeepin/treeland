@@ -123,15 +123,20 @@ Control {
 
             Loader {
                 objectName: "minimizeBtn"
-                sourceComponent: D.WindowButton {
-                    icon.name: "window_minimize"
-                    textColor: root.textColor
+                sourceComponent: Item {
                     height: root.height
+                    width: minimizeBtn.implicitWidth
+                    D.WindowButton {
+                        id: minimizeBtn
+                        icon.name: "window_minimize"
+                    textColor: root.textColor
+                        height: parent.height
                     focusPolicy: Qt.NoFocus
                     D.ColorSelector.inactived: !surface.isActivated
 
                     onClicked: {
                         surface.minimize()
+                    }
                     }
                 }
             }
@@ -140,16 +145,21 @@ Control {
                 id: maxOrWindedBtn
                 objectName: "maxOrWindedBtn"
                 active: root.canToggleMaximize
-                sourceComponent: D.WindowButton {
-                    icon.name: surface.shellSurface.isMaximized ? "window_restore" : "window_maximize"
-                    textColor: root.textColor
+                sourceComponent: Item {
                     height: root.height
+                    width: maximizeBtn.implicitWidth
+                    D.WindowButton {
+                        id: maximizeBtn
+                        icon.name: surface.shellSurface.isMaximized ? "window_restore" : "window_maximize"
+                    textColor: root.textColor
+                        height: parent.height
                     focusPolicy: Qt.NoFocus
                     D.ColorSelector.inactived: !surface.isActivated
 
                     onClicked: {
                         WaylandServer.activateSurface(surface)
                         surface.toggleMaximized()
+                    }
                     }
                 }
             }
