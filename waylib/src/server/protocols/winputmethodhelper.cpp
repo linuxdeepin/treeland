@@ -273,13 +273,9 @@ void WInputMethodHelper::setEnabledTextInput(WTextInput *ti)
     if (d->enabledTextInput == ti)
         return;
     d->enabledTextInput = ti;
-    WSurface *focus = ti ? ti->focusedSurface() : nullptr;
-    const auto popups = d->popupSurfaces;
-    for (auto *popup : popups)
-        popup->setParentSurface(focus);
-    if (ti && focus) {
-        updateAllPopupSurfaces(ti->cursorRect());
-    }
+    updateAllPopupSurfaces();
+    if (ti && ti->focusedSurface() && ti->features().testFlag(IME::F_CursorRect))
+        Q_EMIT textInputCursorRectChanged(ti->cursorRect());
 }
 
 WInputMethodV2 *WInputMethodHelper::inputMethod() const
@@ -415,12 +411,9 @@ void WInputMethodHelper::handleNewKGV2(wlr_input_method_keyboard_grab_v2 *kgv2)
 void WInputMethodHelper::handleNewIPSV2(wlr_input_popup_surface_v2 *ipsv2)
 {
     W_D(WInputMethodHelper);
-    auto *ti = enabledTextInput();
-    WSurface *focus = ti ? ti->focusedSurface() : nullptr;
-    auto *surface = new WInputPopupSurface(ipsv2, focus);
+    auto *surface = new WInputPopupSurface(ipsv2, nullptr);
     d->popupSurfaces.append(surface);
-    if (ti && focus)
-        updatePopupSurface(surface, ti->cursorRect());
+    updatePopupSurface(surface);
     Q_EMIT inputPopupSurfaceV2Added(surface);
     auto *listeners = surface->listeners(this);
     listeners->add(&ipsv2->events.destroy, this,
@@ -657,9 +650,9 @@ void WInputMethodHelper::handleTICommitted()
     }
     qCDebug(lcWlInputMethod) << "Focused text input" << ti << "committed."
                             << "Cursor rectangle:" << ti->cursorRect();
+    const IME::Features features = ti->features();
     auto im = inputMethod();
     if (im) {
-        IME::Features features = ti->features();
         if (features.testFlag(IME::F_SurroundingText)) {
             im->sendSurroundingText(ti->surroundingText(), ti->surroundingCursor(), ti->surroundingAnchor());
         }
@@ -669,8 +662,10 @@ void WInputMethodHelper::handleTICommitted()
         }
         im->sendDone();
     }
-    updateAllPopupSurfaces(ti->cursorRect());
-    Q_EMIT textInputCursorRectChanged(ti->cursorRect());
+    if (features.testFlag(IME::F_CursorRect)) {
+        updateAllPopupSurfaces();
+        Q_EMIT textInputCursorRectChanged(ti->cursorRect());
+    }
 }
 
 void WInputMethodHelper::handleIMCommitted()
@@ -705,17 +700,26 @@ void WInputMethodHelper::notifyLeave()
         disableTI(d->enabledTextInput);
 }
 
-void WInputMethodHelper::updateAllPopupSurfaces(QRect cursorRect)
+void WInputMethodHelper::updateAllPopupSurfaces()
 {
-    for (auto popup : std::as_const(d_func()->popupSurfaces)) {
-        updatePopupSurface(popup, cursorRect);
-    }
+    const auto popups = d_func()->popupSurfaces;
+    for (auto *popup : popups)
+        updatePopupSurface(popup);
 }
 
-void WInputMethodHelper::updatePopupSurface(WInputPopupSurface *popup, QRect cursorRect)
+void WInputMethodHelper::updatePopupSurface(WInputPopupSurface *popup)
 {
     Q_ASSERT(popup->handle());
-    popup->sendCursorRect(cursorRect);
+    auto *ti = enabledTextInput();
+    // Only attach input popups once the enabled text input reports F_CursorRect:
+    // clients like Chromium/Electron/VSCode enable text-input-v3 before sending
+    // set_cursor_rectangle, so attaching earlier would show the popup at (0, 0)
+    // until the first preedit triggers a cursor rectangle commit.
+    WSurface *focus = (ti && ti->features().testFlag(IME::F_CursorRect))
+        ? ti->focusedSurface() : nullptr;
+    popup->setParentSurface(focus);
+    if (focus)
+        popup->sendCursorRect(ti->cursorRect());
 }
 
 WAYLIB_SERVER_END_NAMESPACE
