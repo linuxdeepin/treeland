@@ -38,6 +38,22 @@ struct text_input_v3_focus_state {
 
 void text_input_v3_read_focus_state(void *data);
 
+/*
+ * E-level readback: visibility and position of the active InputPopup
+ * SurfaceWrapper. Used to assert that a mapped input popup stays hidden while
+ * a text-input-v3 client has not yet sent set_cursor_rectangle, and becomes
+ * visible at the real cursor position once set_cursor_rectangle + commit arrives.
+ */
+struct text_input_v3_popup_state {
+	int valid;
+	int mapped;
+	int visible;
+	int x;
+	int y;
+};
+
+void text_input_v3_read_popup_state(void *data);
+
 #ifdef __cplusplus
 }
 #endif

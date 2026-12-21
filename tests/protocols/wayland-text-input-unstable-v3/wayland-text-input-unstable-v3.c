@@ -26,6 +26,10 @@
 
 #include <string.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 enum { TEXT_INPUT_V3_MAX_LOG = 64 };
 
@@ -227,6 +231,59 @@ static const struct zwp_input_method_v2_listener im_listener = {
 	.unavailable = im_unavailable,
 };
 
+struct popup_events {
+	unsigned int text_input_rectangle;
+	int32_t x;
+	int32_t y;
+	int32_t width;
+	int32_t height;
+};
+
+static void popup_text_input_rectangle(void *data, struct zwp_input_popup_surface_v2 *popup,
+                                       int32_t x, int32_t y, int32_t width, int32_t height)
+{
+	(void)popup;
+	struct popup_events *events = data;
+	++events->text_input_rectangle;
+	events->x = x;
+	events->y = y;
+	events->width = width;
+	events->height = height;
+}
+
+static const struct zwp_input_popup_surface_v2_listener popup_listener = {
+	.text_input_rectangle = popup_text_input_rectangle,
+};
+
+static struct wl_buffer *create_popup_shm_buffer(struct wl_shm *shm, int width, int height)
+{
+	const int stride = width * 4;
+	const size_t size = (size_t)stride * (size_t)height;
+	char name[64];
+	snprintf(name, sizeof(name), "/treeland_ti_v3_popup_%d", (int)getpid());
+	const int fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+	shm_unlink(name);
+	if (fd < 0)
+		return NULL;
+	if (ftruncate(fd, (off_t)size) < 0) {
+		close(fd);
+		return NULL;
+	}
+	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)size);
+	close(fd);
+	if (!pool)
+		return NULL;
+	struct wl_buffer *buffer = wl_shm_pool_create_buffer(
+		pool, 0, width, height, stride, WL_SHM_FORMAT_ARGB8888);
+	wl_shm_pool_destroy(pool);
+	return buffer;
+}
+
+static int read_popup(struct text_input_v3_popup_state *state) {
+	return TEST_READ_SERVER(text_input_v3_read_popup_state, state,
+		"text-input-v3: failed to read popup state");
+}
+
 static int read_server(struct text_input_v3_server_state *state) {
 	return TEST_READ_SERVER(text_input_v3_read_server_state, state,
 		"text-input-v3: failed to read server state");
@@ -250,6 +307,13 @@ int protocol_test_run(const char *socket_name) {
 	struct zwp_text_input_manager_v3 *manager = NULL;
 	struct zwp_text_input_v3 *ti = NULL;
 	struct wl_seat *im_seat = NULL;
+	struct wl_compositor *im_compositor = NULL;
+	struct wl_shm *im_shm = NULL;
+	struct wl_surface *popup_surface = NULL;
+	struct wl_buffer *popup_buffer = NULL;
+	struct zwp_input_popup_surface_v2 *popup = NULL;
+	struct popup_events popup_events = { 0 };
+	struct text_input_v3_popup_state popup_state = { 0 };
 	struct zwp_input_method_manager_v2 *im_manager = NULL;
 	struct zwp_input_method_v2 *im = NULL;
 	struct text_input_v3_server_state srv;
@@ -578,6 +642,76 @@ int protocol_test_run(const char *socket_name) {
 	}
 	stage = 16;
 
+	/*
+	 * Regression: Chromium/Electron/VSCode enables text-input-v3 without
+	 * calling set_cursor_rectangle (features & F_CursorRect == 0) and only
+	 * commits the real cursor rectangle after the first preedit. While
+	 * F_CursorRect is unset, the compositor must not send a bogus (0,0,0,0)
+	 * rectangle or show the mapped input popup at the top-left corner; once
+	 * set_cursor_rectangle + commit arrives, the popup receives the rectangle
+	 * and becomes visible at the real cursor anchor.
+	 */
+	im_compositor = client_bind(&im_connection, "wl_compositor", &wl_compositor_interface, 1);
+	im_shm = client_bind(&im_connection, "wl_shm", &wl_shm_interface, 1);
+	if (im_compositor == NULL || im_shm == NULL)
+		goto failed;
+	popup_surface = wl_compositor_create_surface(im_compositor);
+	popup_buffer = create_popup_shm_buffer(im_shm, 100, 40);
+	popup = popup_surface ? zwp_input_method_v2_get_input_popup_surface(im, popup_surface) : NULL;
+	if (popup_surface == NULL || popup_buffer == NULL || popup == NULL)
+		goto failed;
+	zwp_input_popup_surface_v2_add_listener(popup, &popup_listener, &popup_events);
+	wl_surface_attach(popup_surface, popup_buffer, 0, 0);
+	wl_surface_commit(popup_surface);
+	if (wl_display_roundtrip(im_connection.display) < 0)
+		goto failed;
+	if (popup_events.text_input_rectangle != 0) {
+		TEST_ERROR("text-input-v3: unexpected text_input_rectangle=%u before set_cursor_rectangle\n",
+		           popup_events.text_input_rectangle);
+		goto failed;
+	}
+	if (read_popup(&popup_state) || !popup_state.valid || !popup_state.mapped || popup_state.visible) {
+		TEST_ERROR("text-input-v3: popup before cursor_rect valid=%d mapped=%d visible=%d pos=(%d,%d)\n",
+		           popup_state.valid, popup_state.mapped, popup_state.visible,
+		           popup_state.x, popup_state.y);
+		goto failed;
+	}
+	stage = 17;
+
+	zwp_text_input_v3_set_cursor_rectangle(ti, 200, 120, 0, 20);
+	zwp_text_input_v3_commit(ti);
+	if (wl_display_roundtrip(app.display) < 0
+	    || wl_display_roundtrip(im_connection.display) < 0)
+		goto failed;
+	if (popup_events.text_input_rectangle != 1
+	    || popup_events.x != 200 || popup_events.y != 120
+	    || popup_events.width != 0 || popup_events.height != 20) {
+		TEST_ERROR("text-input-v3: popup rect count=%u (%d,%d %dx%d)\n",
+		           popup_events.text_input_rectangle, popup_events.x, popup_events.y,
+		           popup_events.width, popup_events.height);
+		goto failed;
+	}
+	if (read_popup(&popup_state) || !popup_state.valid || !popup_state.mapped
+	    || !popup_state.visible || popup_state.x < 200 || popup_state.y < 120) {
+		TEST_ERROR("text-input-v3: popup after cursor_rect valid=%d mapped=%d visible=%d pos=(%d,%d)\n",
+		           popup_state.valid, popup_state.mapped, popup_state.visible,
+		           popup_state.x, popup_state.y);
+		goto failed;
+	}
+	stage = 18;
+
+	zwp_input_popup_surface_v2_destroy(popup);
+	popup = NULL;
+	wl_buffer_destroy(popup_buffer);
+	popup_buffer = NULL;
+	wl_surface_destroy(popup_surface);
+	popup_surface = NULL;
+	wl_shm_destroy(im_shm);
+	im_shm = NULL;
+	wl_compositor_destroy(im_compositor);
+	im_compositor = NULL;
+	zwp_input_method_v2_destroy(im);
+	im = NULL;
 	zwp_input_method_manager_v2_destroy(im_manager);
 	zwp_text_input_v3_destroy(ti);
 	zwp_text_input_manager_v3_destroy(manager);
@@ -595,6 +729,16 @@ failed:
 	           "preedit=%u '%s' commit=%u '%s' done=%u enter=%u leave=%u log='%s'\n",
 	           stage, events.preedit_string, events.preedit, events.commit_string,
 	           events.committed, events.done, events.enter, events.leave, events.log);
+	if (popup)
+		zwp_input_popup_surface_v2_destroy(popup);
+	if (popup_buffer)
+		wl_buffer_destroy(popup_buffer);
+	if (popup_surface)
+		wl_surface_destroy(popup_surface);
+	if (im_shm)
+		wl_shm_destroy(im_shm);
+	if (im_compositor)
+		wl_compositor_destroy(im_compositor);
 	if (im)
 		zwp_input_method_v2_destroy(im);
 	if (im_manager)
