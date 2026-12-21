@@ -87,6 +87,11 @@ void SessionOutputManager::refresh()
     publishConfiguration();
 }
 
+bool SessionOutputManager::hasOutputs() const
+{
+    return !m_hardware->outputs().isEmpty();
+}
+
 qreal SessionOutputManager::effectiveScale() const
 {
     qreal scale = 1.0;

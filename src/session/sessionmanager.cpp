@@ -594,6 +594,9 @@ void SessionManager::syncSessionScaleSettings()
         if (!session || !session->m_settingManager)
             continue;
 
+        if (!session->outputManager()->hasOutputs())
+            continue;
+
         const qreal scale = session->outputManager()->effectiveScale();
         const auto settings = QPointer(session->m_settingManager);
         QMetaObject::invokeMethod(settings, [settings, scale] {
