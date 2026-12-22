@@ -41,6 +41,15 @@ Workspace::Workspace(TreelandUserConfig *config, QObject *parent)
             this, &Workspace::reloadFromConfig);
 }
 
+Workspace::~Workspace()
+{
+    if (m_switcher) {
+        m_switcher->setParentItem(nullptr);
+        delete m_switcher.data();
+        m_switcher = nullptr;
+    }
+}
+
 TreelandUserConfig *Workspace::config() const
 {
     return m_config;

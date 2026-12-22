@@ -670,6 +670,8 @@ private:
     bool hasAuxiliaryItems() const;
     RootSurfaceContainer *rootContainer() const;
     StackingLayer sourceStackingLayer() const;
+    bool inCaptureMaskSubtree() const;
+    int expectedStackingZ(StackingLayer layer) const;
     void applyStackingLayer();
     void propagateStackingLayerToSubSurfaces();
     void updateClipRect();

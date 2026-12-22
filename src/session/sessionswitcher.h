@@ -25,6 +25,7 @@ class SessionSwitcher : public QObject
 public:
     SessionSwitcher(Workspace *workspace, QmlEngine *engine, WaylandServer *runtime,
                     DesktopEnvironment *desktop);
+    ~SessionSwitcher() override;
 
     void activate();
     void deactivate();

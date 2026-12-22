@@ -21,6 +21,11 @@ SessionSwitcher::SessionSwitcher(Workspace *workspace, QmlEngine *engine, Waylan
 {
 }
 
+SessionSwitcher::~SessionSwitcher()
+{
+    close();
+}
+
 void SessionSwitcher::setShortcutController(ShortcutController *controller, ShortcutManagerV3 *protocol)
 {
     Q_ASSERT(!m_shortcuts);
@@ -63,6 +68,9 @@ void SessionSwitcher::close()
     QMetaObject::invokeMethod(m_taskSwitcher, "cancelExitAnimation");
     QMetaObject::invokeMethod(m_taskSwitcher, "clearAppFilter");
     m_taskSwitcher->setVisible(false);
+    m_taskSwitcher->setParentItem(nullptr);
+    if (m_desktop)
+        m_desktop->setTaskSwitcherItem(nullptr);
     m_taskSwitcher->deleteLater();
     m_taskSwitcher = nullptr;
     auto *server = m_runtime;

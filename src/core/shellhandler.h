@@ -165,6 +165,7 @@ private:
                                const QString &targetAppId);
 #endif
     void addRootSurface(SurfaceWrapper *wrapper);
+    void onRootSurfaceAboutToRemove(SurfaceWrapper *surface);
     void updateWrapperParent(SurfaceWrapper *wrapper,
                              WAYLIB_SERVER_NAMESPACE::WSurface *parentSurface);
 #ifndef DISABLE_XWAYLAND

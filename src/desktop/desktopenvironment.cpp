@@ -40,7 +40,14 @@ DesktopEnvironment::DesktopEnvironment(TreelandUserConfig *config, Workspace *wo
             this, &DesktopEnvironment::updateActivatedWindow);
 }
 
-DesktopEnvironment::~DesktopEnvironment() = default;
+DesktopEnvironment::~DesktopEnvironment()
+{
+    if (m_dockPreview) {
+        m_dockPreview->setParentItem(nullptr);
+        delete m_dockPreview.data();
+        m_dockPreview = nullptr;
+    }
+}
 
 TreelandUserConfig *DesktopEnvironment::config() const { return m_config; }
 Workspace *DesktopEnvironment::workspace() const { return m_workspace; }
@@ -77,6 +84,7 @@ void DesktopEnvironment::attachWindowManagement(ForeignToplevelManagerInterfaceV
     // visibility is driven by activate()/deactivate(), not a container wrapper.
     m_dockPreview = m_runtime->qmlEngine()->createDockPreview(
         m_runtime->rootSurfaceContainer(), this);
+    m_dockPreview->setParent(this);
     m_dockPreview->setZ(stackingZ(StackingLayer::Popup, DockPreviewZOffset));
     m_dockPreview->setVisible(m_active);
     connect(manager, &ForeignToplevelManagerInterfaceV3::requestDockClose,

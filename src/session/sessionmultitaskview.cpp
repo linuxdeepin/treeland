@@ -118,6 +118,7 @@ void SessionMultitaskView::reset()
         disconnect(m_view, nullptr, this, nullptr);
         if (m_desktop)
             m_desktop->setMultitaskViewItem(nullptr);
+        m_view->setParentItem(nullptr);
         delete m_view.data();
         m_view = nullptr;
     }

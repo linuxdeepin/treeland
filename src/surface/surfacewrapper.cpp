@@ -3341,15 +3341,9 @@ const QList<SurfaceWrapper *> &SurfaceWrapper::subSurfaces() const
 
 RootSurfaceContainer *SurfaceWrapper::rootContainer() const
 {
-    if (auto *root = qobject_cast<RootSurfaceContainer *>(parentItem()))
-        return root;
-    // Scene-internal proxies (SurfaceProxy) never join the root stacking table.
-    if (m_isProxy || m_type == Type::LockScreen)
+    if (m_isProxy)
         return nullptr;
-    // Before the wrapper is added to root its parentItem is still null; allow
-    // the global lookup so layer/animation setup during construction works.
-    auto *server = WaylandServer::instance();
-    return server ? server->rootSurfaceContainer() : nullptr;
+    return qobject_cast<RootSurfaceContainer *>(parentItem());
 }
 
 QQuickItem *SurfaceWrapper::titleBar() const
@@ -3905,6 +3899,14 @@ StackingLayer SurfaceWrapper::sourceStackingLayer() const
         }
         break;
     }
+#ifndef DISABLE_XWAYLAND
+    case Type::XWayland: {
+        auto *x11Surface = qobject_cast<WXWaylandSurface *>(m_shellSurface.data());
+        if (x11Surface && x11Surface->isPopupLike())
+            return StackingLayer::Popup;
+        break;
+    }
+#endif
     default:
         break;
     }
@@ -3951,14 +3953,29 @@ bool SurfaceWrapper::isCaptureMask() const
     return m_isCaptureMask;
 }
 
+bool SurfaceWrapper::inCaptureMaskSubtree() const
+{
+    for (const SurfaceWrapper *node = this; node; node = node->m_parentSurface) {
+        if (node->m_isCaptureMask)
+            return true;
+    }
+    return false;
+}
+
+int SurfaceWrapper::expectedStackingZ(StackingLayer layer) const
+{
+    // Every descendant of a capture mask (including popups mapped after
+    // capture started) stays in the +10 sub-slot above the selector UI.
+    return stackingZ(layer,
+                     layer == StackingLayer::Capture && inCaptureMaskSubtree()
+                         ? CaptureMaskZOffset
+                         : 0);
+}
+
 void SurfaceWrapper::applyStackingLayer()
 {
     const StackingLayer layer = stackingLayer();
-    // A capture mask sits above the selector UI in the same band.
-    const int zValue = stackingZ(layer,
-                                 layer == StackingLayer::Capture && m_isCaptureMask
-                                     ? CaptureMaskZOffset
-                                     : 0);
+    const int zValue = expectedStackingZ(layer);
     auto *root = rootContainer();
     const bool layerUnchanged = root && root->stackingOrder().contains(this)
         && root->stackingOrder().layer(this) == layer;
@@ -3998,9 +4015,11 @@ void SurfaceWrapper::updateStackingLayer()
     m_explicitAlwaysOnTop = newExplicitAlwaysOnTop;
     m_explicitAlwaysOnBottom = newExplicitAlwaysOnBottom;
 
-    // The derived layer can change through the role, state or a parent band
-    // change even when the explicit always-on-top flags did not.
-    if (!flagsChanged && stackingLayer() == m_appliedStackingLayer)
+    // The derived layer can change through the role, state, parent band, or
+    // capture mask sub-slot offset even when the explicit always-on-top flags did not.
+    const StackingLayer nextLayer = stackingLayer();
+    if (!flagsChanged && nextLayer == m_appliedStackingLayer
+        && z() == expectedStackingZ(nextLayer))
         return;
 
     applyStackingLayer();
@@ -4297,6 +4316,8 @@ void SurfaceWrapper::setSurfaceRole(SurfaceRole role)
     const bool wasAlwaysOnTop = alwaysOnTop();
     m_surfaceRole = role;
     updateStackingLayer();
+    if (auto *server = WaylandServer::instance())
+        setHiddenByLockScreen(server->currentMode() == WaylandServer::CurrentMode::LockScreen);
 
     if (wasAlwaysOnTop != alwaysOnTop())
         Q_EMIT alwaysOnTopChanged(alwaysOnTop());

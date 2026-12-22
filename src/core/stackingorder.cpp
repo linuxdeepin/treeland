@@ -89,7 +89,7 @@ void StackingOrder::pruneParents()
         if (!key.guard)
             continue;
         pending.append(key);
-        if (indexOf(key.item) < 0) {
+        if (!alive.contains(key.item)) {
             const QPointer<QObject> parent = m_parents.value(key.item);
             if (parent)
                 alive.insert(key.item, parent);
@@ -228,7 +228,7 @@ void StackingOrder::insert(QObject *item, StackingLayer newLayer, QObject *paren
     }
     // Re-inserting an existing item keeps its parent link unless the caller
     // passes a new parent. Use setParent(item, nullptr) to detach it.
-    if (parent && parent != item) {
+    if (parent && parent != item && !isDescendantOf(parent, item)) {
         QObject *oldParent = m_parents.value(item).data();
         if (oldParent != parent) {
             detachOwnParent(item);
@@ -236,6 +236,8 @@ void StackingOrder::insert(QObject *item, StackingLayer newLayer, QObject *paren
             if (oldParent && contains(oldParent))
                 hoistChildrenAfter(oldParent);
         }
+    } else if (parent && isDescendantOf(parent, item)) {
+        parent = nullptr;
     }
 
     int insertAt = layerEndInsertIndex(newLayer);
@@ -301,6 +303,8 @@ void StackingOrder::setParent(QObject *item, QObject *parent)
     prune();
     if (!parent || parent == item)
         parent = nullptr;
+    if (parent && isDescendantOf(parent, item))
+        return;
     QObject *oldParent = m_parents.value(item).data();
     if (oldParent == parent)
         return;
@@ -512,8 +516,8 @@ void StackingOrder::raiseChild(QObject *item)
     }
     const StackingLayer itemLayer = m_entries.at(index).layer;
     if (itemLayer != layer(parent)) {
-        // A child in another band (e.g. a popup hosted in its parent's
-        // container) has no group inside the parent's band: move it within its
+        // A child in another band (e.g. a popup in the Popup band above its
+        // Normal parent) has no group inside the parent's band: move it within its
         // own band so the table stays sorted by layer.
         raise(item);
         return;

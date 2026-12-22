@@ -243,7 +243,7 @@ private:
     // it on its first placement, only clamp it on later geometry changes.
     void layoutSurface(SurfaceWrapper *surface, ArrangeReason reason);
     void handleSurfaceSizeChanged();
-    void handleSurfaceContainerReady();
+    void handleSurfaceInitialized();
     void arrangePopupSurface(SurfaceWrapper *surface);
     void arrangeNonLayerSurfaces(ArrangeReason reason, bool outputGeometryChanged = false);
     // Whether the work area the surfaces' restore rects are expressed in moved
