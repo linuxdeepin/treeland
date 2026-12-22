@@ -352,6 +352,18 @@ static int run(void) {
 			srv.output_width, srv.output_height, srv.valid_area_height);
 		return 1;
 	}
+	if (!srv.wrapper_visible) {
+		fprintf(stderr,
+			"ext-session-lock failure at stage %u: lock surface wrapper is hidden while locked\n",
+			stage);
+		return 1;
+	}
+	if (srv.lock_ui_login_z <= srv.wrapper_z) {
+		fprintf(stderr,
+			"ext-session-lock failure at stage %u: lock UI z=%d does not sit above wrapper z=%d\n",
+			stage, srv.lock_ui_login_z, srv.wrapper_z);
+		return 1;
+	}
 	if (srv.wrapper_x != srv.output_x || srv.wrapper_y != srv.output_y) {
 		TEST_ERROR(
 			"ext-session-lock failure at stage %u: lock surface wrapper at (%d,%d), "

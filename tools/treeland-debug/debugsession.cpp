@@ -199,7 +199,7 @@ QJsonObject windowToJson(const WindowInfo &window)
         {"lastOutputsUpdateTotal", window.lastOutputsUpdateTotal()},
         {"lastOutputsUpdateComputed", window.lastOutputsUpdateComputed()},
         {"lastOutputsUpdateAutomatic", window.lastOutputsUpdateAutomatic()},
-        {"container", window.container()},
+        {"session", window.session()},
         {"workspace", window.workspace()},
         {"layerName", window.layerName()},
         {"layer", window.layer()},

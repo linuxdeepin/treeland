@@ -37,6 +37,10 @@ struct session_lock_server_state {
 	int wrapper_y;
 	int wrapper_width;
 	int wrapper_height;
+	int wrapper_visible; /* wrapper is currently visible (not hidden by lock screen) */
+	int wrapper_z; /* wrapper root z */
+	int lock_ui_top_z; /* highest LockScreen-band non-wrapper UI z */
+	int lock_ui_login_z; /* LoginView host z, 0 when absent */
 };
 
 /* Defined in setup.cpp; runs on the compositor thread via

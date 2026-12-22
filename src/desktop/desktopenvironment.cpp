@@ -77,7 +77,7 @@ void DesktopEnvironment::attachWindowManagement(ForeignToplevelManagerInterfaceV
     // visibility is driven by activate()/deactivate(), not a container wrapper.
     m_dockPreview = m_runtime->qmlEngine()->createDockPreview(
         m_runtime->rootSurfaceContainer(), this);
-    m_dockPreview->setZ(stackingZ(StackingLayer::Popup));
+    m_dockPreview->setZ(stackingZ(StackingLayer::Popup, DockPreviewZOffset));
     m_dockPreview->setVisible(m_active);
     connect(manager, &ForeignToplevelManagerInterfaceV3::requestDockClose,
             this, &DesktopEnvironment::closeDockPreview);

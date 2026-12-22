@@ -115,7 +115,7 @@ Output *Output::create(WOutput *output, QQmlEngine *engine, QObject *parent)
 
     if (CmdLine::ref().enableDebugView()) {
         o->m_debugMenuBar = WaylandServer::instance()->qmlEngine()->createMenuBar(outputItem, contentItem);
-        o->m_debugMenuBar->setZ(stackingZ(StackingLayer::LayerTop));
+        o->m_debugMenuBar->setZ(stackingZ(StackingLayer::LayerTop, LayerTopMenuBarZOffset));
 #ifndef QT_DEBUG
         o->m_debugMenuBar->setVisible(false);
 #endif

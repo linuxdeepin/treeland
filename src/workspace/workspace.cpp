@@ -188,6 +188,7 @@ void Workspace::removeSurface(SurfaceWrapper *surface)
 
     from->removeSurface(surface);
     m_surfaces->removeSurface(surface);
+    surface->setHasInitializeContainer(false);
 }
 
 int Workspace::modelIndexOfSurface(SurfaceWrapper *surface) const
@@ -309,11 +310,6 @@ void Workspace::switchTo(int index, bool animated)
             createSwitcher();
             m_animationController->slide(oldCurrentIndex, currentIndex());
         }
-    } else if (m_switcher && m_switcher->isVisible()) {
-        // activateSurface restacks the target surface via stackToLast(), placing it above
-        // the already-visible workspace switcher. Raise the switcher back on top so the
-        // slide animation is not visually broken by the real window peeking through.
-        restackSwitcher();
     }
 }
 
@@ -512,20 +508,6 @@ void Workspace::createSwitcher()
     });
 }
 
-void Workspace::restackSwitcher()
-{
-    if (!m_switcher)
-        return;
-    auto *root = WaylandServer::instance()->rootSurfaceContainer();
-    if (!root)
-        return;
-    // Keep the switcher above every window in its band, so a target window
-    // raised by activateSurface cannot peek through the slide animation.
-    if (auto *item = m_switcher.data())
-        item->QQuickItem::stackAfter(nullptr);
-    m_switcher->setZ(stackingZ(StackingLayer::DesktopUi));
-    root->raiseAuxiliaryItem(m_switcher);
-}
 void Workspace::reloadFromConfig()
 {
     m_animationController->setConfig(m_config);

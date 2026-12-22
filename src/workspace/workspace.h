@@ -107,10 +107,6 @@ public:
     void createSwitcher();
     void updateSurfaceOwnsOutput(SurfaceWrapper *surface);
 
-    // The active switcher item owned by this workspace, if any. Used to know
-    // whether a workspace switch left a switcher on screen.
-    QQuickItem *switcher() const { return m_switcher; }
-    void restackSwitcher();
 
 Q_SIGNALS:
     void surfaceAdded(SurfaceWrapper *surface);

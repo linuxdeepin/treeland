@@ -203,7 +203,8 @@ void ShellHandler::addRootSurface(SurfaceWrapper *wrapper)
     // workspace membership is tracked separately by WorkspaceModel.
     m_rootSurfaceContainer->addSurface(wrapper);
     if (WaylandServer::instance()->currentMode() == WaylandServer::CurrentMode::LockScreen
-        && wrapper->type() != SurfaceWrapper::Type::Layer) {
+        && wrapper->type() != SurfaceWrapper::Type::Layer
+        && wrapper->type() != SurfaceWrapper::Type::LockScreen) {
         // Windows created during lock screen must stay hidden from the start.
         wrapper->setHiddenByLockScreen(true);
     }
@@ -241,10 +242,14 @@ void ShellHandler::updateWrapperParent(SurfaceWrapper *wrapper, WSurface *parent
         if (!parentWrapper)
             return;
         parentWrapper->addSubSurface(wrapper);
-        // A transient child follows its parent's workspace membership.
-        if (wrapper->workspaceId() == -1
-            && parentWrapper->workspaceId() != -1) {
-            workspaceForSurface(wrapper)->addSurface(wrapper, parentWrapper->workspaceId());
+        // A transient child follows its parent's workspace membership, also
+        // when its Qt parent moves to a window on another workspace.
+        if (parentWrapper->workspaceId() != -1) {
+            auto *ws = workspaceForSurface(wrapper);
+            if (wrapper->workspaceId() == -1)
+                ws->addSurface(wrapper, parentWrapper->workspaceId());
+            else if (wrapper->workspaceId() != parentWrapper->workspaceId())
+                ws->moveSurfaceTo(wrapper, parentWrapper->workspaceId());
         }
     } else if (wrapper->workspaceId() == -1) {
         workspaceForSurface(wrapper)->addSurface(wrapper);

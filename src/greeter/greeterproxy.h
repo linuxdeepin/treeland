@@ -212,6 +212,7 @@ public:
      * @param lockScreen LockScreen instance
      */
     inline void setLockScreen(LockScreen *lockScreen) { m_lockScreen = lockScreen; };
+    inline LockScreen *lockScreen() const { return m_lockScreen; }
 
     /**
      * @brief Recompute hasActiveSession and emit the change if it flipped

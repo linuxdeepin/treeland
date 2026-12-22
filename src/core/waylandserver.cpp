@@ -188,7 +188,6 @@ WaylandServer::~WaylandServer()
 
     m_captureManager->teardown();
     m_idleManager->teardown();
-    m_instance = nullptr;
     if (m_renderWindow) {
         m_renderWindow->disconnect();
     }
@@ -197,14 +196,21 @@ WaylandServer::~WaylandServer()
         backend()->disconnect();
     }
 
-    // destroy before m_rootSurfaceContainer
-    delete m_shellHandler;
+    // Tear the surface scene down while WaylandServer::instance() and the shell
+    // handler are still alive: each wrapper's invalidate() unregisters itself
+    // from root and from its workspace. Only after every wrapper is gone may the
+    // shell handler (workspaces) and the server instance disappear.
     if (m_rootSurfaceContainer) {
-        // RootSurfaceContainer owns every wrapper; deleting it tears the scene
-        // down. The stacking table and registry are members and go with it.
+        const auto surfaces = m_rootSurfaceContainer->surfaces();
+        for (SurfaceWrapper *surface : surfaces) {
+            if (surface)
+                surface->invalidate();
+        }
         delete m_rootSurfaceContainer;
         m_rootSurfaceContainer = nullptr;
     }
+    delete std::exchange(m_shellHandler, nullptr);
+    m_instance = nullptr;
     DConfigManager::instance()->stopWatchingActiveUserConfig();
     delete std::exchange(m_lockScreenManager, nullptr);
     delete m_surfaceProtocols;
@@ -465,7 +471,7 @@ Session *WaylandServer::activeSession() const
 
 Workspace *WaylandServer::workspace() const
 {
-    return m_shellHandler->workspace();
+    return m_shellHandler ? m_shellHandler->workspace() : nullptr;
 }
 
 bool WaylandServer::surfaceBelongsToCurrentSession(SurfaceWrapper *wrapper)

@@ -116,4 +116,22 @@ void session_lock_read_server_state(void *data)
     state->wrapper_y = qRound(wrapper->y());
     state->wrapper_width = qRound(wrapper->width());
     state->wrapper_height = qRound(wrapper->height());
+    state->wrapper_visible = wrapper->isVisible();
+    state->wrapper_z = static_cast<int>(wrapper->z());
+    // LoginView host (root sibling, LockScreen + 10) must paint above the lock
+    // surface wrapper (LockScreen) in the same band.
+    auto *root = WaylandServer::instance()->rootSurfaceContainer();
+    int topUiZ = -1;
+    for (QQuickItem *child : root->childItems()) {
+        if (qobject_cast<SurfaceWrapper *>(child))
+            continue;
+        const int z = static_cast<int>(child->z());
+        if (z >= stackingZ(StackingLayer::LockScreen)
+            && z < stackingZ(StackingLayer::LockScreen, LockScreenLoginViewZOffset)) {
+            topUiZ = qMax(topUiZ, z);
+        }
+        if (z == stackingZ(StackingLayer::LockScreen, LockScreenLoginViewZOffset))
+            state->lock_ui_login_z = z;
+    }
+    state->lock_ui_top_z = qMax(topUiZ, state->lock_ui_login_z);
 }

@@ -808,7 +808,7 @@ WindowInfo TreelandRemoteSource::buildWindowInfo(SurfaceWrapper *surface,
     info.setLayer(layer);
     info.setZ(z);
     info.setLayerName(QString::fromLatin1(stackingLayerName(surface->stackingLayer())));
-    info.setContainer(surface->session() ? surface->session()->id() : QString());
+    info.setSession(surface->session() ? surface->session()->id() : QString());
     info.setGeometry(surface->geometry());
     info.setTitlebarGeometry(surface->titlebarGeometry());
     info.setBoundingRect(surface->boundingRect());
@@ -919,10 +919,14 @@ void TreelandRemoteSource::collectCurrentWorkspaceModelWindows(QList<WindowInfo>
 
     QList<SurfaceWrapper *> workspaceSurfaces;
     const int currentId = workspaceModel->id();
-    auto *root = WaylandServer::instance()->rootSurfaceContainer();
+    auto *server = WaylandServer::instance();
+    auto *root = server->rootSurfaceContainer();
+    auto *activeDesktop = server->desktop();
     for (QObject *obj : root->stackingOrder().ordered()) {
         auto *surfaceWrapper = qobject_cast<SurfaceWrapper *>(obj);
-        if (surfaceWrapper && surfaceWrapper->showOnWorkspace(currentId))
+        if (!surfaceWrapper || surfaceWrapper->desktop() != activeDesktop)
+            continue;
+        if (surfaceWrapper->showOnWorkspace(currentId))
             workspaceSurfaces.append(surfaceWrapper);
     }
 
@@ -966,13 +970,13 @@ LayerInfo TreelandRemoteSource::buildLayerInfo(StackingLayer band) const
             workspaceInfo.setId(workspaceModel->id());
             workspaceInfo.setIsActive(workspaceModel == workspace->current());
             QList<WindowInfo> windows;
-            const auto wsSurfaces = workspaceModel->surfaces();
-            for (int index = 0; index < wsSurfaces.size(); ++index) {
-                auto *surface = wsSurfaces.at(index);
+            int index = 0;
+            for (SurfaceWrapper *surface : bandSurfaces) {
                 if (!surface || surface->parentSurface()
-                    || surface->stackingLayer() != band)
+                    || surface->stackingLayer() != band
+                    || surface->workspaceId() != workspaceModel->id())
                     continue;
-                collectSurfaceInfos(windows, surface, layerZ, layerName, index);
+                collectSurfaceInfos(windows, surface, layerZ, layerName, index++);
             }
             workspaceInfo.setWindows(windows);
             workspaces.append(workspaceInfo);

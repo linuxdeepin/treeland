@@ -1289,11 +1289,19 @@ bool OutputManager::testOutputState(const WAYLIB_SERVER_NAMESPACE::WOutputState 
 QList<SurfaceWrapper *> OutputManager::workspaceSurfaces(Output *filterOutput) const
 {
     QList<SurfaceWrapper *> surfaces;
-    auto *workspace = WaylandServer::instance()->workspace();
+    auto *server = WaylandServer::instance();
+    auto *workspace = server->workspace();
+    if (!workspace)
+        return surfaces;
+    auto *activeDesktop = server->desktop();
     const auto order = m_rootContainer->stackingOrder().ordered();
     for (QObject *obj : order) {
         auto *surfaceWrapper = qobject_cast<SurfaceWrapper *>(obj);
         if (!surfaceWrapper)
+            continue;
+        // Workspace ids restart at 0 for every session, so filter by desktop as
+        // well: another session's workspace 0 must not join this query.
+        if (surfaceWrapper->desktop() != activeDesktop)
             continue;
         if (!surfaceWrapper->showOnWorkspace(workspace->current()->id()))
             continue;

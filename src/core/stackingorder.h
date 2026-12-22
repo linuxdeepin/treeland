@@ -36,6 +36,8 @@ enum class StackingLayer : int
 // Sub-slot offsets inside a band.
 inline constexpr int CaptureMaskZOffset = 10;
 inline constexpr int LockScreenLoginViewZOffset = 10;
+inline constexpr int DockPreviewZOffset = 10;
+inline constexpr int LayerTopMenuBarZOffset = 10;
 
 // Global QtQuick z for a layer, optionally shifted into a band sub-slot.
 inline int stackingZ(StackingLayer layer, int subOffset = 0)
