@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 #include "core/stackingorder.h"
 
+#include <QElapsedTimer>
 #include <QObject>
+#include <QRandomGenerator>
+#include <QSet>
 #include <QTest>
 
 class TestStackingOrder : public QObject
@@ -35,7 +38,61 @@ private Q_SLOTS:
     void derivePriorityOrder();
     void removeCleansUpTable();
     void subSlotAuxiliaryOrder();
+    void randomizedStressKeepsInvariants();
 };
+
+namespace {
+
+bool isDescendantOf(const StackingOrder &order, QObject *item, QObject *ancestor)
+{
+    for (QObject *p = order.parentOf(item); p; p = order.parentOf(p)) {
+        if (p == ancestor)
+            return true;
+    }
+    return false;
+}
+
+void checkInvariants(const StackingOrder &order, const char *step)
+{
+    const auto items = order.ordered();
+    const auto &entries = order.entries();
+
+    // No duplicates, no dangling entries, and indexOf agrees with ordered().
+    QSet<QObject *> seen;
+    for (int i = 0; i < items.size(); ++i) {
+        QObject *item = items.at(i);
+        QVERIFY2(item, step);
+        QVERIFY2(!seen.contains(item), step);
+        seen.insert(item);
+        QVERIFY2(order.indexOf(item) == i, step);
+        QVERIFY2(entries.at(i).item.data() == item, step);
+    }
+
+    // Band ranks are monotonically non-decreasing.
+    for (int i = 1; i < entries.size(); ++i) {
+        QVERIFY2(StackingOrder::rank(entries.at(i - 1).layer)
+                     <= StackingOrder::rank(entries.at(i).layer),
+                 step);
+    }
+
+    // Same-band parent/child chains stay contiguous: every entry between a
+    // parent and its same-band child must be a descendant of that parent.
+    for (int i = 0; i < entries.size(); ++i) {
+        QObject *item = entries.at(i).item.data();
+        QObject *parent = order.parentOf(item);
+        if (!parent || !seen.contains(parent))
+            continue;
+        const int parentIndex = order.indexOf(parent);
+        if (parentIndex < 0 || entries.at(parentIndex).layer != entries.at(i).layer)
+            continue;
+        QVERIFY2(parentIndex < i, step);
+        for (int j = parentIndex + 1; j < i; ++j) {
+            QVERIFY2(isDescendantOf(order, entries.at(j).item.data(), parent), step);
+        }
+    }
+}
+
+} // namespace
 
 void TestStackingOrder::insertKeepsLayerOrder()
 {
@@ -507,6 +564,122 @@ void TestStackingOrder::subSlotAuxiliaryOrder()
             < stackingZ(StackingLayer::LockScreen));
     QVERIFY(stackingZ(StackingLayer::LockScreen, LockScreenLoginViewZOffset)
             < stackingZ(StackingLayer::GlobalOverlay));
+}
+
+void TestStackingOrder::randomizedStressKeepsInvariants()
+{
+    constexpr int ItemCount = 160;
+    constexpr int Steps = 1500;
+
+    StackingOrder order;
+    std::vector<std::unique_ptr<QObject>> storage;
+    storage.reserve(ItemCount);
+    QList<QObject *> live;
+    live.reserve(ItemCount);
+
+    QRandomGenerator rng(20261222);
+    const QList<StackingLayer> bands = {
+        StackingLayer::Background,
+        StackingLayer::Bottom,
+        StackingLayer::Normal,
+        StackingLayer::NormalAlwaysOnTop,
+        StackingLayer::NormalOverlay,
+        StackingLayer::LayerTop,
+        StackingLayer::Popup,
+        StackingLayer::LockScreen,
+        StackingLayer::PrivilegedOverlay,
+    };
+
+    // Seed: 160 objects across the bands, with 3-level parent chains.
+    for (int i = 0; i < ItemCount; ++i) {
+        storage.push_back(std::make_unique<QObject>());
+        QObject *item = storage.back().get();
+        live.append(item);
+        StackingLayer layer = bands.at(rng.bounded(bands.size()));
+        QObject *parent = nullptr;
+        if (i > 8 && rng.bounded(100) < 35) {
+            // Prefer a parent in the same band so the child chain is exercised.
+            for (int attempt = 0; attempt < 6; ++attempt) {
+                QObject *candidate = live.at(rng.bounded(live.size()));
+                if (candidate != item && order.layer(candidate) == layer) {
+                    parent = candidate;
+                    break;
+                }
+            }
+        }
+        order.insert(item, layer, parent);
+    }
+    checkInvariants(order, "seed");
+
+    QElapsedTimer timer;
+    timer.start();
+
+    for (int step = 0; step < Steps; ++step) {
+        QObject *item = live.at(rng.bounded(live.size()));
+        QObject *sibling = live.at(rng.bounded(live.size()));
+        const int op = rng.bounded(11);
+        switch (op) {
+        case 0:
+            order.raise(item);
+            break;
+        case 1:
+            order.lower(item);
+            break;
+        case 2:
+            order.raiseChild(item);
+            break;
+        case 3:
+            order.lowerChild(item);
+            break;
+        case 4:
+            order.insertAbove(item, sibling);
+            break;
+        case 5:
+            order.insertBelow(item, sibling);
+            break;
+        case 6:
+            order.setLayer(item, bands.at(rng.bounded(bands.size())));
+            break;
+        case 7:
+            order.setParent(item, sibling != item ? sibling : nullptr);
+            break;
+        case 8:
+            order.insert(item, bands.at(rng.bounded(bands.size())),
+                         sibling != item ? sibling : nullptr);
+            break;
+        case 9:
+            order.remove(item);
+            break;
+        case 10: {
+            // Destroy an object without remove(): exercises lazy QPointer pruning.
+            const int victimIndex = rng.bounded(live.size());
+            QObject *victim = live.at(victimIndex);
+            auto it = std::find_if(storage.begin(), storage.end(),
+                                   [victim](const auto &ptr) { return ptr.get() == victim; });
+            if (it != storage.end() && storage.size() > ItemCount / 2) {
+                storage.erase(it);
+                live.removeAt(victimIndex);
+            }
+            break;
+        }
+        }
+        // Re-randomize band placement for removed items so the table keeps
+        // growing while the object pool shrinks.
+        for (int refill = 0; refill < 2; ++refill) {
+            if (live.size() >= ItemCount)
+                break;
+            storage.push_back(std::make_unique<QObject>());
+            QObject *added = storage.back().get();
+            live.append(added);
+            order.insert(added, bands.at(rng.bounded(bands.size())));
+        }
+        order.prune();
+        checkInvariants(order, "stress step");
+    }
+
+    // A generous bound catches accidental quadratic regressions without being
+    // flaky on slow CI machines.
+    QVERIFY2(timer.elapsed() < 5000, "StackingOrder stress test took too long");
 }
 
 QTEST_MAIN(TestStackingOrder)

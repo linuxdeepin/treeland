@@ -22,6 +22,9 @@ extern "C" {
 struct xdg_toplevel_tag_server_state {
 	int valid; /* a mapped XdgToplevel SurfaceWrapper was captured */
 	char tag[128]; /* WXdgToplevelSurface::tag() (UTF-8) */
+	int layer_band; /* StackingLayer::rank of the wrapper */
+	int workspace_id; /* wrapper->workspaceId() */
+	int role_privileged; /* SurfaceWrapper::SurfaceRole::PrivilegedOverlay */
 };
 
 /* Defined in setup.cpp; runs on the compositor thread via

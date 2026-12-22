@@ -73,6 +73,20 @@ void StackingOrder::pruneParents()
     reindex();
 }
 
+QObject *StackingOrder::parentOf(const QObject *item) const
+{
+    return m_parents.value(const_cast<QObject *>(item)).data();
+}
+
+bool StackingOrder::isDescendantOf(QObject *item, QObject *ancestor) const
+{
+    for (QObject *p = m_parents.value(item).data(); p; p = m_parents.value(p).data()) {
+        if (p == ancestor)
+            return true;
+    }
+    return false;
+}
+
 bool StackingOrder::isDirectChild(QObject *item, QObject *parent) const
 {
     return item && parent && m_parents.value(item).data() == parent;
@@ -160,10 +174,15 @@ void StackingOrder::insert(QObject *item, StackingLayer newLayer, QObject *paren
     }
     // Re-inserting an existing item keeps its parent link unless the caller
     // passes a new parent. Use setParent(item, nullptr) to detach it.
-    if (parent && parent != item && m_parents.value(item).data() != parent) {
-        resetParentOf(item);
-        m_parents.insert(item, parent);
-        ++m_childCount[parent];
+    if (parent && parent != item) {
+        QObject *oldParent = m_parents.value(item).data();
+        if (oldParent != parent) {
+            resetParentOf(item);
+            m_parents.insert(item, parent);
+            ++m_childCount[parent];
+            if (oldParent && contains(oldParent))
+                hoistChildrenAfter(oldParent);
+        }
     }
 
     int insertAt = layerEndInsertIndex(newLayer);
@@ -179,6 +198,7 @@ void StackingOrder::insert(QObject *item, StackingLayer newLayer, QObject *paren
     if (parent && parent != item)
         hoistChildrenAfter(parent);
     hoistChildrenAfter(item);
+    hoistParentGroupOf(item);
 }
 
 void StackingOrder::remove(QObject *item)
@@ -218,17 +238,45 @@ void StackingOrder::setParent(QObject *item, QObject *parent)
     if (!item)
         return;
     prune();
-    if (parent && parent != item) {
-        if (m_parents.value(item).data() != parent) {
-            resetParentOf(item);
-            m_parents.insert(item, parent);
-            ++m_childCount[parent];
-        }
-    } else {
-        resetParentOf(item);
+    if (!parent || parent == item)
+        parent = nullptr;
+    QObject *oldParent = m_parents.value(item).data();
+    if (oldParent == parent)
+        return;
+
+    resetParentOf(item);
+    if (parent) {
+        m_parents.insert(item, parent);
+        ++m_childCount[parent];
     }
-    if (contains(item) && parent && parent != item)
+
+    if (!contains(item))
+        return;
+
+    // The previous group keeps its contiguity after losing a member.
+    if (oldParent && contains(oldParent))
+        hoistChildrenAfter(oldParent);
+
+    if (parent && contains(parent) && layer(parent) == layer(item)) {
+        // Joining a same-band parent moves the item into that parent's group.
+        const int itemIndex = indexOf(item);
+        const int parentIndex = indexOf(parent);
+        const int groupEnd = m_childCount.value(parent, 0) > 0
+            ? childrenGroupEndIndex(parent)
+            : parentIndex;
+        const bool inside = itemIndex > parentIndex && itemIndex <= groupEnd;
+        if (!inside) {
+            const Entry entry = m_entries.takeAt(itemIndex);
+            reindex();
+            const int targetParent = indexOf(parent);
+            const int targetEnd = m_childCount.value(parent, 0) > 0
+                ? childrenGroupEndIndex(parent)
+                : targetParent;
+            m_entries.insert(targetEnd + 1, entry);
+            reindex();
+        }
         hoistChildrenAfter(parent);
+    }
 }
 
 void StackingOrder::setLayer(QObject *item, StackingLayer newLayer)
@@ -254,6 +302,34 @@ void StackingOrder::setLayer(QObject *item, StackingLayer newLayer)
     if (parent && layer(parent) == newLayer)
         hoistChildrenAfter(parent);
     hoistChildrenAfter(item);
+    hoistParentGroupOf(item);
+}
+
+QObject *StackingOrder::sameLayerGroupRoot(QObject *item) const
+{
+    // Topmost ancestor reachable through same-band parent links. Inserting
+    // next to any member of a same-band group must not split the group.
+    QObject *root = item;
+    while (root) {
+        QObject *parent = m_parents.value(root).data();
+        if (!parent || !contains(parent) || layer(parent) != layer(root))
+            break;
+        root = parent;
+    }
+    return root;
+}
+
+void StackingOrder::hoistParentGroupOf(QObject *item)
+{
+    // After moving `item` inside its band, restore the parent group's
+    // contiguity so a same-band child stays in its parent's chain (the child's
+    // relative order among its siblings is preserved by hoistChildrenAfter()).
+    QObject *parent = m_parents.value(item).data();
+    if (!parent || !contains(parent))
+        return;
+    if (layer(parent) != layer(item))
+        return;
+    hoistChildrenAfter(parent);
 }
 
 void StackingOrder::hoistChildrenAfter(QObject *item)
@@ -275,21 +351,55 @@ void StackingOrder::hoistChildrenAfter(QObject *item)
     if (children.isEmpty())
         return;
 
-    // Remove them first, then insert in order right after the parent so the
-    // child chain is contiguous and preserves its previous relative order.
-    for (QObject *child : std::as_const(children)) {
-        const int index = indexOf(child);
-        if (index >= 0) {
-            m_entries.removeAt(index);
-            reindex();
+    // Collect the direct children plus all of their same-band descendants, so
+    // the whole subtree is rebuilt right after the parent without another
+    // parent's child landing in the middle.
+    QSet<QObject *> group;
+    QList<QObject *> pending = children;
+    while (!pending.isEmpty()) {
+        QObject *node = pending.takeLast();
+        if (group.contains(node))
+            continue;
+        const int nodeIndex = indexOf(node);
+        if (nodeIndex < 0 || m_entries.at(nodeIndex).layer != parentLayer)
+            continue;
+        group.insert(node);
+        for (const Entry &entry : std::as_const(m_entries)) {
+            QObject *candidate = entry.item.data();
+            if (candidate && candidate != node && isDirectChild(candidate, node))
+                pending.append(candidate);
         }
     }
-    int insertIndex = indexOf(item) + 1;
-    for (QObject *child : std::as_const(children)) {
-        m_entries.insert(insertIndex++, Entry{ child, parentLayer });
-        // Nested children are hoisted after their own parent in a later pass.
+
+    // Pull the group out (keeping relative order), then insert it right after
+    // the parent.
+    QList<Entry> moved;
+    moved.reserve(group.size());
+    QList<Entry> kept;
+    kept.reserve(m_entries.size() - group.size());
+    for (const Entry &entry : std::as_const(m_entries)) {
+        if (group.contains(entry.item.data()))
+            moved.append(entry);
+        else
+            kept.append(entry);
     }
+
+    int newParentIndex = -1;
+    for (int i = 0; i < kept.size(); ++i) {
+        if (kept.at(i).item.data() == item) {
+            newParentIndex = i;
+            break;
+        }
+    }
+    if (newParentIndex < 0)
+        return;
+    int insertIndex = newParentIndex + 1;
+    for (const Entry &entry : std::as_const(moved))
+        kept.insert(insertIndex++, entry);
+    m_entries = std::move(kept);
     reindex();
+
+    // Recurse into the direct children so nested groups are contiguous too.
     for (QObject *child : std::as_const(children))
         hoistChildrenAfter(child);
 }
@@ -304,6 +414,7 @@ void StackingOrder::raise(QObject *item)
     m_entries.insert(insertAt, entry);
     reindex();
     hoistChildrenAfter(item);
+    hoistParentGroupOf(item);
 }
 
 void StackingOrder::lower(QObject *item)
@@ -317,6 +428,7 @@ void StackingOrder::lower(QObject *item)
     m_entries.insert(insertAt, entry);
     reindex();
     hoistChildrenAfter(item);
+    hoistParentGroupOf(item);
 }
 
 void StackingOrder::raiseChild(QObject *item)
@@ -392,10 +504,22 @@ bool StackingOrder::insertAbove(QObject *item, QObject *sibling)
 
     const Entry entry = m_entries.takeAt(itemIndex);
     reindex();
-    const int updatedSibling = indexOf(sibling);
-    m_entries.insert(updatedSibling + 1, entry);
+    QObject *anchor = sameLayerGroupRoot(sibling);
+    const int anchorIndex = indexOf(anchor);
+    // Keep a same-band parent/child group contiguous: placing an outsider
+    // directly above any member joins the end of that group, not its middle.
+    int insertAt = anchorIndex + 1;
+    if (!isDescendantOf(item, anchor) && anchor != item) {
+        const int groupEnd = m_childCount.value(anchor, 0) > 0
+            ? childrenGroupEndIndex(anchor)
+            : anchorIndex;
+        if (groupEnd >= anchorIndex)
+            insertAt = groupEnd + 1;
+    }
+    m_entries.insert(insertAt, entry);
     reindex();
     hoistChildrenAfter(item);
+    hoistParentGroupOf(item);
     return true;
 }
 
@@ -412,10 +536,17 @@ bool StackingOrder::insertBelow(QObject *item, QObject *sibling)
 
     const Entry entry = m_entries.takeAt(itemIndex);
     reindex();
-    const int updatedSibling = indexOf(sibling);
-    m_entries.insert(updatedSibling, entry);
+    QObject *anchor = sameLayerGroupRoot(sibling);
+    const int anchorIndex = indexOf(anchor);
+    int insertAt = anchorIndex;
+    if (isDescendantOf(item, anchor) && anchor != item) {
+        // A member going below its own group stays directly after the anchor.
+        insertAt = anchorIndex + 1;
+    }
+    m_entries.insert(insertAt, entry);
     reindex();
     hoistChildrenAfter(item);
+    hoistParentGroupOf(item);
     return true;
 }
 

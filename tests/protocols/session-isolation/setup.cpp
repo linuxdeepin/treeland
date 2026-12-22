@@ -243,6 +243,11 @@ extern "C" void isolation_read(void *data)
     state->a_windows = countClientWindows(sessionA.get(), false);
     state->b_windows = countClientWindows(sessionB.get(), false);
     state->independent_workspaces = sessionA->workspace() != sessionB->workspace();
+    // Workspace::isActive() drives switcher/preview logic instead of the old
+    // QQuickItem::isEnabled(); it must follow the owning session's active state.
+    state->workspace_active_consistent = sessionA->workspace()->isActive() == sessionA->isActive()
+        && sessionB->workspace()->isActive() == sessionB->isActive()
+        && sessionA->workspace()->isActive() != sessionB->workspace()->isActive();
     // Both sessions use workspace ids starting at 0; the active-session query
     // must not mix in the inactive session's window on the same workspace id.
     if (WaylandServer::instance()->rootSurfaceContainer()) {

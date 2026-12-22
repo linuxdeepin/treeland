@@ -15,6 +15,9 @@
 
 namespace {
 QPointer<SurfaceWrapper> g_wrapper;
+// The layer surface created without an explicit output, mapped after the main
+// top-layer fixture (dock panel).
+QPointer<SurfaceWrapper> g_floatingWrapper;
 QPointer<SurfaceWrapper> g_parent_popup;
 QPointer<SurfaceWrapper> g_child_popup;
 QPointer<SurfaceWrapper> g_window;
@@ -24,6 +27,7 @@ void onSurfaceWrapperAdded(SurfaceWrapper *wrapper)
     if (wrapper->type() == SurfaceWrapper::Type::Layer) {
         if (!g_wrapper)
             g_wrapper = wrapper;
+
     } else if (wrapper->type() == SurfaceWrapper::Type::XdgPopup) {
         auto *parent = wrapper->parentSurface();
         if (parent && parent->type() == SurfaceWrapper::Type::Layer)
@@ -39,6 +43,8 @@ void onSurfaceWrapperAboutToRemove(SurfaceWrapper *wrapper)
 {
     if (wrapper == g_wrapper)
         g_wrapper = nullptr;
+    if (wrapper == g_floatingWrapper)
+        g_floatingWrapper = nullptr;
     if (wrapper == g_parent_popup)
         g_parent_popup = nullptr;
     if (wrapper == g_child_popup)
@@ -120,6 +126,34 @@ extern "C" void layer_shell_read_window_state(void *data) {
         state.inside_own_output = owns && owns->geometry().contains(g_window->geometry().center());
     }
     *static_cast<layer_shell_window_state *>(data) = state;
+}
+extern "C" void layer_shell_read_band_state(void *data) {
+    auto *state = static_cast<layer_shell_band_state *>(data);
+    *state = {};
+    auto *root = WaylandServer::instance()->rootSurfaceContainer();
+    if (!root)
+        return;
+    // Look the hotplug surface up by its layer-shell scope so no capture-time
+    // race can hide it: the wrapper stays in the flat root registry.
+    SurfaceWrapper *found = nullptr;
+    for (SurfaceWrapper *wrapper : root->surfaces()) {
+        if (!wrapper || wrapper->type() != SurfaceWrapper::Type::Layer)
+            continue;
+        auto *layerSurface = qobject_cast<WLayerSurface *>(wrapper->shellSurface());
+        if (layerSurface && layerSurface->scope() == QLatin1String("protocol-test-hotplug")) {
+            found = wrapper;
+            break;
+        }
+    }
+    if (!found)
+        return;
+    state->wrapper_valid = 1;
+    state->layer_band = static_cast<int>(found->stackingLayer());
+    state->owns_primary = found->ownsOutput() == root->primaryOutput();
+    state->outputs_count = found->outputs().size();
+    state->outputs_consistent = found->outputs().size() == 1
+        && found->ownsOutput() && found->ownsOutput()->output()
+        && found->outputs().first() == found->ownsOutput()->output();
 }
 extern "C" void layer_shell_read_exclusive_zone_state(void *data) {
     layer_shell_exclusive_zone_state state {};

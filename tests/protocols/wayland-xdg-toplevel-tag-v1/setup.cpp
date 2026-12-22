@@ -10,6 +10,7 @@
 #include <wxdgtoplevelsurface.h>
 
 #include <cstring>
+#include "core/stackingorder.h"
 
 namespace {
 // The real mapped XdgToplevel SurfaceWrapper created by the client's
@@ -48,6 +49,10 @@ void xdg_toplevel_tag_read_server_state(void *data)
         return;
 
     state->valid = 1;
+    state->layer_band = static_cast<int>(g_wrapper->stackingLayer());
+    state->workspace_id = g_wrapper->workspaceId();
+    state->role_privileged =
+        g_wrapper->surfaceRole() == SurfaceWrapper::SurfaceRole::PrivilegedOverlay ? 1 : 0;
     const QByteArray utf8 = xdgSurface->tag().toUtf8();
     std::strncpy(state->tag, utf8.constData(), sizeof(state->tag) - 1);
     state->tag[sizeof(state->tag) - 1] = '\0';

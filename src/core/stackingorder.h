@@ -203,6 +203,10 @@ public:
 
     const QList<Entry> &entries() const { return m_entries; }
     int indexOf(const QObject *item) const;
+    QObject *parentOf(const QObject *item) const;
+    bool isDirectChild(QObject *item, QObject *parent) const;
+    bool isDescendantOf(QObject *item, QObject *ancestor) const;
+    QObject *sameLayerGroupRoot(QObject *item) const;
     QList<QObject *> ordered() const;
     QList<QObject *> orderedInLayer(StackingLayer layer) const;
     void prune();
@@ -213,8 +217,8 @@ private:
     int layerEndInsertIndex(StackingLayer layer) const;
     int layerBeginInsertIndex(StackingLayer layer) const;
     int childrenGroupEndIndex(QObject *parent) const;
-    bool isDirectChild(QObject *item, QObject *parent) const;
     void hoistChildrenAfter(QObject *item);
+    void hoistParentGroupOf(QObject *item);
     void resetParentOf(QObject *item);
     void pruneParents();
     // Rebuild the position index after a structural change.

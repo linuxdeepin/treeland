@@ -8,6 +8,9 @@
 #include "output/output.h"
 #include "surface/surfacecontainer.h"
 #include "surface/surfacewrapper.h"
+#include "lockscreen/lockscreen.h"
+#include "lockscreen/lockscreenmanager.h"
+#include "greeter/greeterproxy.h"
 
 #include <wbackend.h>
 #include <protocols/wsessionlockmanager.h>
@@ -134,4 +137,37 @@ void session_lock_read_server_state(void *data)
             state->lock_ui_login_z = z;
     }
     state->lock_ui_top_z = qMax(topUiZ, state->lock_ui_login_z);
+    state->lock_surface_count = 0;
+    for (SurfaceWrapper *surface : root->surfaces()) {
+        if (surface && surface->type() == SurfaceWrapper::Type::LockScreen)
+            ++state->lock_surface_count;
+    }
+    // The lock screen UI host is a root child in the LockScreen band (+0) and
+    // the LoginView host sits in the +10 sub-slot; both must be above the lock
+    // surface wrapper (also LockScreen band).
+    state->lock_screen_ui_visible = 0;
+    if (auto *manager = WaylandServer::instance()->lockScreenManager()) {
+        if (auto *lockScreen = manager->lockScreen()) {
+            state->lock_screen_ui_visible = lockScreen->isVisible() ? 1 : 0;
+        }
+    }
+}
+
+// Long-tail read: the ordinary window mapped while locked must be hidden by
+// the pure lock-screen visibility flag (not destroyed or unmapped).
+void session_lock_read_window_state(void *data)
+{
+    auto *state = static_cast<session_lock_server_state *>(data);
+    *state = session_lock_server_state {};
+
+    auto *root = WaylandServer::instance()->rootSurfaceContainer();
+    if (!root)
+        return;
+    for (SurfaceWrapper *surface : root->surfaces()) {
+        if (!surface || surface->type() != SurfaceWrapper::Type::XdgToplevel)
+            continue;
+        state->window_valid = 1;
+        state->window_hidden = !surface->isVisible();
+        break;
+    }
 }

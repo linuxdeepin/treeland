@@ -36,6 +36,7 @@ struct isolation_state {
     int independent_desktops;
     int inactive_surfaces_stopped;
     int workspace_query_isolated;
+    int workspace_active_consistent;
     int independent_managers;
     int independent_protocol_domains;
     int active_managers;

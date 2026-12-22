@@ -887,7 +887,7 @@ int protocol_test_run(const char *socket_name)
     REQUIRE(sees_one(&a_late) && sees_one(&b_late), "initial enumeration isolates all three protocols");
     REQUIRE(invoke_on_server_thread(isolation_read, &state)
             && state.a_windows == 1 && state.b_windows == 1 && state.independent_workspaces
-            && state.workspace_query_isolated
+            && state.workspace_query_isolated && state.workspace_active_consistent
             && state.independent_desktops && state.independent_managers && state.independent_protocol_domains
             && state.independent_seats && state.protocol_socket_ownership && state.active_managers && state.inactive_surfaces_stopped,
             "Session owns independent window models and workspaces");

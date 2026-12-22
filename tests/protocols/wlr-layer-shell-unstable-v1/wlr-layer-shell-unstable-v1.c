@@ -15,6 +15,7 @@ extern void layer_shell_read_state(void *data);
 extern void layer_shell_remove_primary_output(void *data);
 extern void layer_shell_add_output(void *data);
 extern void layer_shell_read_window_state(void *data);
+extern void layer_shell_read_band_state(void *data);
 extern void layer_shell_simulate_drag_near_top(void *data);
 extern void layer_shell_read_exclusive_zone_state(void *data);
 extern void layer_shell_read_popup_state(void *data);
@@ -595,6 +596,7 @@ int protocol_test_run(const char *socket) {
     // CSD drag near top panel (40px) must clamp below the panel.
     stage = 101;
     struct layer_shell_exclusive_zone_state ez = {0};
+    struct layer_shell_band_state band_after_rounds = {0};
     if (!invoke_on_server_thread(layer_shell_simulate_drag_near_top, &ez)
         || ez.output_top_exclusive != 40 || ez.normal_y < 40)
         goto fail_exclusive_zone;
@@ -679,6 +681,72 @@ int protocol_test_run(const char *socket) {
     if (!invoke_on_server_thread(layer_shell_read_window_state, &window_state)
         || !window_state.mapped || !window_state.owns_output || !window_state.owns_primary)
         goto fail_removal;
+
+    // Repeated hotplug rounds: create a fresh layer surface on the new primary
+    // (no explicit output), then remove/re-add outputs while it stays mapped.
+    // Its LayerTop band and its single-output ownership must stay consistent.
+    stage = 17;
+    // Keep a second output present so a removal re-homes the surface instead of
+    // closing it (closing is already covered above with the last output gone).
+    if (!invoke_on_server_thread(layer_shell_add_output, &removal)
+        || removal.outputs_after < 2 || wl_display_roundtrip(c.display) < 0)
+        goto fail_removal;
+    struct wl_surface *roundSurface = wl_compositor_create_surface(compositor);
+    struct zwlr_layer_surface_v1 *roundLayer = roundSurface
+        ? zwlr_layer_shell_v1_get_layer_surface(shell, roundSurface, NULL,
+                                                ZWLR_LAYER_SHELL_V1_LAYER_TOP,
+                                                "protocol-test-hotplug") : NULL;
+    struct wl_buffer *roundBuffer = NULL;
+    struct events round_ev = {0};
+    if (!roundLayer)
+        goto fail_removal;
+    zwlr_layer_surface_v1_add_listener(roundLayer, &listener, &round_ev);
+    zwlr_layer_surface_v1_set_size(roundLayer, 1920, 40);
+    wl_surface_commit(roundSurface);
+    stage = 18;
+    if (wl_display_roundtrip(c.display) < 0 || !round_ev.configure || !round_ev.serial)
+        goto fail_removal;
+    zwlr_layer_surface_v1_ack_configure(roundLayer, round_ev.serial);
+    if (!make_buffer(shm, &roundBuffer))
+        goto fail_removal;
+    wl_surface_attach(roundSurface, roundBuffer, 0, 0);
+    wl_surface_damage(roundSurface, 0, 0, 1920, 40);
+    wl_surface_commit(roundSurface);
+    if (wl_display_roundtrip(c.display) < 0)
+        goto fail_removal;
+    for (int round = 0; round < 3; ++round) {
+        struct layer_shell_band_state band = {0};
+        if (!invoke_on_server_thread(layer_shell_read_band_state, &band)
+            || !band.wrapper_valid
+            || band.layer_band != 900 /* StackingLayer::LayerTop */
+            || !band.owns_primary || band.outputs_count != 1 || !band.outputs_consistent) {
+            fprintf(stderr,
+                    "wlr-layer-shell hotplug round %d: valid=%d band=%d owns_primary=%d "
+                    "outputs=%d consistent=%d\n",
+                    round, band.wrapper_valid, band.layer_band, band.owns_primary,
+                    band.outputs_count, band.outputs_consistent);
+            goto fail_removal;
+        }
+        if (!invoke_on_server_thread(layer_shell_remove_primary_output, &removal)
+            || wl_display_roundtrip(c.display) < 0)
+            goto fail_removal;
+        if (removal.primary_after != (removal.outputs_after > 0))
+            goto fail_removal;
+        if (!invoke_on_server_thread(layer_shell_add_output, &removal)
+            || !removal.outputs_after || !removal.primary_after
+            || wl_display_roundtrip(c.display) < 0)
+            goto fail_removal;
+    }
+    if (!invoke_on_server_thread(layer_shell_read_band_state, &band_after_rounds)
+        || !band_after_rounds.wrapper_valid
+        || band_after_rounds.layer_band != 900
+        || !band_after_rounds.owns_primary
+        || band_after_rounds.outputs_count != 1
+        || !band_after_rounds.outputs_consistent)
+        goto fail_removal;
+    zwlr_layer_surface_v1_destroy(roundLayer);
+    wl_buffer_destroy(roundBuffer);
+    wl_surface_destroy(roundSurface);
 
     xdg_toplevel_client_destroy(&window); zwlr_layer_surface_v1_destroy(floating); zwlr_layer_surface_v1_destroy(layer); zwlr_layer_shell_v1_destroy(shell); wl_buffer_destroy(floatingBuffer); wl_buffer_destroy(buffer); wl_surface_destroy(floatingSurface); wl_surface_destroy(surface); wl_output_destroy(output); wl_shm_destroy(shm); wl_compositor_destroy(compositor); client_disconnect(&c); return 0;
 fail_exclusive_zone: TEST_ERROR("wlr-layer-shell exclusive-zone failure at stage %u: top_exclusive=%d valid_top=%d normal_y=%d\n", stage, ez.output_top_exclusive, ez.valid_top, ez.normal_y);
