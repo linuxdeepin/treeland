@@ -153,14 +153,6 @@ private:
                              int layer,
                              const QString &containerName,
                              int z) const;
-    void collectWorkspaceModelWindows(QList<WindowInfo> &infos,
-                                      WorkspaceModel *workspaceModel,
-                                      int layer,
-                                      const QString &containerName) const;
-    void collectCurrentWorkspaceModelWindows(QList<WindowInfo> &infos,
-                                             WorkspaceModel *workspaceModel,
-                                             int layer,
-                                             const QString &containerName) const;
     WindowInfo buildWindowInfo(SurfaceWrapper *surface,
                                int layer,
                                const QString &containerName,

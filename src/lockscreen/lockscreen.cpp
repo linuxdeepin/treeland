@@ -65,9 +65,13 @@ LockScreen::LockScreen(ILockScreen *impl, RootSurfaceContainer *root, GreeterPro
             &LockScreen::repositionLoginView);
     connect(m_root, &QQuickItem::widthChanged, this, [this] {
         m_rootItem->setWidth(m_root->width());
+        if (m_loginViewHost)
+            m_loginViewHost->setWidth(m_root->width());
     });
     connect(m_root, &QQuickItem::heightChanged, this, [this] {
         m_rootItem->setHeight(m_root->height());
+        if (m_loginViewHost)
+            m_loginViewHost->setHeight(m_root->height());
     });
 }
 

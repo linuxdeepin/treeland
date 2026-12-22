@@ -200,6 +200,9 @@ WaylandServer::~WaylandServer()
     // handler are still alive: each wrapper's invalidate() unregisters itself
     // from root and from its workspace. Only after every wrapper is gone may the
     // shell handler (workspaces) and the server instance disappear.
+    // Tear down the lock screen before root: its UI items are root children
+    // and must detach while root is still alive.
+    delete std::exchange(m_lockScreenManager, nullptr);
     if (m_rootSurfaceContainer) {
         const auto surfaces = m_rootSurfaceContainer->surfaces();
         for (SurfaceWrapper *surface : surfaces) {
@@ -212,7 +215,6 @@ WaylandServer::~WaylandServer()
     delete std::exchange(m_shellHandler, nullptr);
     m_instance = nullptr;
     DConfigManager::instance()->stopWatchingActiveUserConfig();
-    delete std::exchange(m_lockScreenManager, nullptr);
     delete m_surfaceProtocols;
     delete m_dragController;
     delete m_captureManager;
@@ -374,10 +376,15 @@ void WaylandServer::setWorkspaceVisible(bool visible)
     // resets MappedOrSplash / focus state and breaks unlocking focus restore.
     const bool hide = m_currentMode == CurrentMode::LockScreen;
     for (auto *surface : std::as_const(m_rootSurfaceContainer->surfaces())) {
-        if (surface->type() == SurfaceWrapper::Type::Layer)
+        if (surface->type() == SurfaceWrapper::Type::Layer) {
             surface->setHideByLockScreen(hide);
-        else
+        } else if (surface->type() == SurfaceWrapper::Type::LockScreen) {
+            // Session-lock surfaces are owned by LockScreen::setVisible(); do
+            // not race it from here.
+            continue;
+        } else {
             surface->setHiddenByLockScreen(hide);
+        }
     }
 }
 

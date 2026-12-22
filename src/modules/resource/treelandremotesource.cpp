@@ -892,52 +892,6 @@ void TreelandRemoteSource::collectSurfaceInfos(QList<WindowInfo> &infos,
     }
 }
 
-void TreelandRemoteSource::collectWorkspaceModelWindows(QList<WindowInfo> &infos,
-                                                        WorkspaceModel *workspaceModel,
-                                                        int layer,
-                                                        const QString &containerName) const
-{
-    if (!workspaceModel)
-        return;
-
-    const QList<SurfaceWrapper *> workspaceSurfaces = workspaceModel->surfaces();
-    for (int index = 0; index < workspaceSurfaces.size(); ++index) {
-        auto *surface = workspaceSurfaces.at(index);
-        if (surface && !surface->parentSurface()) {
-            collectSurfaceInfos(infos, surface, layer, containerName, index);
-        }
-    }
-}
-
-void TreelandRemoteSource::collectCurrentWorkspaceModelWindows(QList<WindowInfo> &infos,
-                                                        WorkspaceModel *workspaceModel,
-                                                        int layer,
-                                                        const QString &containerName) const
-{
-    if (!workspaceModel)
-        return;
-
-    QList<SurfaceWrapper *> workspaceSurfaces;
-    const int currentId = workspaceModel->id();
-    auto *server = WaylandServer::instance();
-    auto *root = server->rootSurfaceContainer();
-    auto *activeDesktop = server->desktop();
-    for (QObject *obj : root->stackingOrder().ordered()) {
-        auto *surfaceWrapper = qobject_cast<SurfaceWrapper *>(obj);
-        if (!surfaceWrapper || surfaceWrapper->desktop() != activeDesktop)
-            continue;
-        if (surfaceWrapper->showOnWorkspace(currentId))
-            workspaceSurfaces.append(surfaceWrapper);
-    }
-
-    for (int index = 0; index < workspaceSurfaces.size(); ++index) {
-        auto *surface = workspaceSurfaces.at(index);
-        if (surface && !surface->parentSurface()) {
-            collectSurfaceInfos(infos, surface, layer, containerName, index);
-        }
-    }
-}
-
 LayerInfo TreelandRemoteSource::buildLayerInfo(StackingLayer band) const
 {
     LayerInfo layerInfo;
@@ -964,6 +918,7 @@ LayerInfo TreelandRemoteSource::buildLayerInfo(StackingLayer band) const
         || band == StackingLayer::NormalOverlay;
     if (workspaceBand && server->workspace()) {
         auto *workspace = server->workspace();
+        auto *activeDesktop = server->desktop();
         QList<WorkspaceInfo> workspaces;
         for (auto *workspaceModel : workspace->models()->objects()) {
             WorkspaceInfo workspaceInfo;
@@ -974,6 +929,7 @@ LayerInfo TreelandRemoteSource::buildLayerInfo(StackingLayer band) const
             for (SurfaceWrapper *surface : bandSurfaces) {
                 if (!surface || surface->parentSurface()
                     || surface->stackingLayer() != band
+                    || surface->desktop() != activeDesktop
                     || surface->workspaceId() != workspaceModel->id())
                     continue;
                 collectSurfaceInfos(windows, surface, layerZ, layerName, index++);
