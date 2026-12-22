@@ -5,19 +5,47 @@
 #include <QSet>
 #include <utility>
 
+void StackingOrder::reindex()
+{
+    m_index.clear();
+    m_index.reserve(m_entries.size());
+    for (int i = 0; i < m_entries.size(); ++i) {
+        if (QObject *item = m_entries.at(i).item.data())
+            m_index.insert(item, i);
+    }
+}
+
+void StackingOrder::rebuildChildCounts()
+{
+    m_childCount.clear();
+    for (auto it = m_parents.cbegin(); it != m_parents.cend(); ++it) {
+        if (it.key() && it.value())
+            ++m_childCount[it.value().data()];
+    }
+}
+
 int StackingOrder::indexOf(const QObject *item) const
 {
     if (!item)
         return -1;
-    for (int i = 0; i < m_entries.size(); ++i) {
-        if (m_entries.at(i).item.data() == item)
-            return i;
-    }
-    return -1;
+    return m_index.value(item, -1);
 }
 
 void StackingOrder::prune()
 {
+    // Lazy cleanup: only when a QPointer actually went null do we pay for a
+    // full pass and rebuild the parent map. In the common case this is O(n)
+    // over the entries without touching the hash tables.
+    bool anyNull = false;
+    for (const Entry &entry : std::as_const(m_entries)) {
+        if (!entry.item) {
+            anyNull = true;
+            break;
+        }
+    }
+    if (!anyNull)
+        return;
+
     for (int i = m_entries.size() - 1; i >= 0; --i) {
         if (!m_entries.at(i).item)
             m_entries.removeAt(i);
@@ -41,6 +69,8 @@ void StackingOrder::pruneParents()
             alive.insert(item, parent);
     }
     m_parents = std::move(alive);
+    rebuildChildCounts();
+    reindex();
 }
 
 bool StackingOrder::isDirectChild(QObject *item, QObject *parent) const
@@ -103,12 +133,18 @@ int StackingOrder::layerBeginInsertIndex(StackingLayer layer) const
 
 void StackingOrder::resetParentOf(QObject *item)
 {
+    if (!m_parents.contains(item))
+        return;
+    if (QObject *oldParent = m_parents.value(item).data()) {
+        auto it = m_childCount.find(oldParent);
+        if (it != m_childCount.end() && --it.value() <= 0)
+            m_childCount.erase(it);
+    }
     m_parents.remove(item);
-    for (auto it = m_parents.begin(); it != m_parents.end();) {
-        if (it.value().data() == item)
-            it = m_parents.erase(it);
-        else
-            ++it;
+    const QList<QObject *> keys = m_parents.keys();
+    for (QObject *key : keys) {
+        if (m_parents.value(key).data() == item)
+            m_parents.remove(key);
     }
 }
 
@@ -120,11 +156,15 @@ void StackingOrder::insert(QObject *item, StackingLayer newLayer, QObject *paren
     const int existing = indexOf(item);
     if (existing >= 0) {
         m_entries.removeAt(existing);
-        // Re-inserting an existing item keeps its parent link unless the caller
-        // passes a new parent. Use setParent(item, nullptr) to detach it.
+        reindex();
     }
-    if (parent && parent != item)
+    // Re-inserting an existing item keeps its parent link unless the caller
+    // passes a new parent. Use setParent(item, nullptr) to detach it.
+    if (parent && parent != item && m_parents.value(item).data() != parent) {
+        resetParentOf(item);
         m_parents.insert(item, parent);
+        ++m_childCount[parent];
+    }
 
     int insertAt = layerEndInsertIndex(newLayer);
     if (parent && parent != item && layer(parent) == newLayer) {
@@ -135,6 +175,7 @@ void StackingOrder::insert(QObject *item, StackingLayer newLayer, QObject *paren
             insertAt = groupEnd + 1;
     }
     m_entries.insert(insertAt, Entry{ item, newLayer });
+    reindex();
     if (parent && parent != item)
         hoistChildrenAfter(parent);
     hoistChildrenAfter(item);
@@ -148,6 +189,7 @@ void StackingOrder::remove(QObject *item)
         return;
     m_entries.removeAt(index);
     resetParentOf(item);
+    reindex();
     // Children of the removed item become independent so they keep their own
     // layer and order instead of vanishing with the parent.
 }
@@ -156,6 +198,8 @@ void StackingOrder::clear()
 {
     m_entries.clear();
     m_parents.clear();
+    m_index.clear();
+    m_childCount.clear();
 }
 
 bool StackingOrder::contains(QObject *item) const
@@ -174,10 +218,15 @@ void StackingOrder::setParent(QObject *item, QObject *parent)
     if (!item)
         return;
     prune();
-    if (parent && parent != item)
-        m_parents.insert(item, parent);
-    else
-        m_parents.remove(item);
+    if (parent && parent != item) {
+        if (m_parents.value(item).data() != parent) {
+            resetParentOf(item);
+            m_parents.insert(item, parent);
+            ++m_childCount[parent];
+        }
+    } else {
+        resetParentOf(item);
+    }
     if (contains(item) && parent && parent != item)
         hoistChildrenAfter(parent);
 }
@@ -193,6 +242,7 @@ void StackingOrder::setLayer(QObject *item, StackingLayer newLayer)
 
     QObject *parent = m_parents.value(item).data();
     m_entries.removeAt(index);
+    reindex();
     int insertAt = layerEndInsertIndex(newLayer);
     if (parent && layer(parent) == newLayer) {
         const int groupEnd = childrenGroupEndIndex(parent);
@@ -200,6 +250,7 @@ void StackingOrder::setLayer(QObject *item, StackingLayer newLayer)
             insertAt = groupEnd + 1;
     }
     m_entries.insert(insertAt, Entry{ item, newLayer });
+    reindex();
     if (parent && layer(parent) == newLayer)
         hoistChildrenAfter(parent);
     hoistChildrenAfter(item);
@@ -209,6 +260,9 @@ void StackingOrder::hoistChildrenAfter(QObject *item)
 {
     const int parentIndex = indexOf(item);
     if (parentIndex < 0)
+        return;
+    // Fast path: most items have no direct children at all.
+    if (m_childCount.value(item, 0) <= 0)
         return;
     const StackingLayer parentLayer = m_entries.at(parentIndex).layer;
 
@@ -225,14 +279,17 @@ void StackingOrder::hoistChildrenAfter(QObject *item)
     // child chain is contiguous and preserves its previous relative order.
     for (QObject *child : std::as_const(children)) {
         const int index = indexOf(child);
-        if (index >= 0)
+        if (index >= 0) {
             m_entries.removeAt(index);
+            reindex();
+        }
     }
     int insertIndex = indexOf(item) + 1;
     for (QObject *child : std::as_const(children)) {
         m_entries.insert(insertIndex++, Entry{ child, parentLayer });
         // Nested children are hoisted after their own parent in a later pass.
     }
+    reindex();
     for (QObject *child : std::as_const(children))
         hoistChildrenAfter(child);
 }
@@ -245,6 +302,7 @@ void StackingOrder::raise(QObject *item)
     const Entry entry = m_entries.takeAt(index);
     const int insertAt = layerEndInsertIndex(entry.layer);
     m_entries.insert(insertAt, entry);
+    reindex();
     hoistChildrenAfter(item);
 }
 
@@ -254,8 +312,10 @@ void StackingOrder::lower(QObject *item)
     if (index < 0)
         return;
     const Entry entry = m_entries.takeAt(index);
+    reindex();
     const int insertAt = layerBeginInsertIndex(entry.layer);
     m_entries.insert(insertAt, entry);
+    reindex();
     hoistChildrenAfter(item);
 }
 
@@ -287,6 +347,7 @@ void StackingOrder::raiseChild(QObject *item)
     // valid for inserting at the tail.
     const int insertAt = qMin(groupEnd, m_entries.size());
     m_entries.insert(insertAt, entry);
+    reindex();
     hoistChildrenAfter(item);
 }
 
@@ -311,8 +372,10 @@ void StackingOrder::lowerChild(QObject *item)
         return;
     }
     const Entry entry = m_entries.takeAt(index);
+    reindex();
     const int insertAt = indexOf(parent) + 1;
     m_entries.insert(insertAt, entry);
+    reindex();
     hoistChildrenAfter(item);
 }
 
@@ -328,8 +391,10 @@ bool StackingOrder::insertAbove(QObject *item, QObject *sibling)
         return false; // different bands: order is fixed
 
     const Entry entry = m_entries.takeAt(itemIndex);
+    reindex();
     const int updatedSibling = indexOf(sibling);
     m_entries.insert(updatedSibling + 1, entry);
+    reindex();
     hoistChildrenAfter(item);
     return true;
 }
@@ -346,8 +411,10 @@ bool StackingOrder::insertBelow(QObject *item, QObject *sibling)
         return false;
 
     const Entry entry = m_entries.takeAt(itemIndex);
+    reindex();
     const int updatedSibling = indexOf(sibling);
     m_entries.insert(updatedSibling, entry);
+    reindex();
     hoistChildrenAfter(item);
     return true;
 }
