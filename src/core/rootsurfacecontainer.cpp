@@ -128,6 +128,69 @@ void RootSurfaceContainer::destroyForSurface(SurfaceWrapper *wrapper)
     wrapper->destroy();
 }
 
+void RootSurfaceContainer::restackSurface(SurfaceWrapper *surface)
+{
+    if (!surface)
+        return;
+
+    if (!m_stackingOrder.contains(surface)) {
+        if (!surface->container())
+            return;
+        const StackingLayer layer = surface->stackingLayer();
+        if (layer == StackingLayer::Unset)
+            return;
+        m_stackingOrder.insert(surface, layer, surface->parentSurface());
+    } else {
+        m_stackingOrder.setLayer(surface, surface->stackingLayer());
+    }
+
+    QQuickItem *parent = surface->parentItem();
+    if (!parent)
+        return;
+
+    // Keep QtQuick's insertion order in sync with the stacking table so the
+    // painting order inside one band is the explicit one, not childItems()
+    // creation order. Only SurfaceWrapper siblings are reordered; auxiliary
+    // items (window animations) are re-stacked above their target afterwards.
+    // Skip everything when the QtQuick order already matches the table: this
+    // avoids an O(n^2) reshuffle on every restack.
+    QList<SurfaceWrapper *> desired;
+    for (QObject *obj : m_stackingOrder.ordered()) {
+        if (auto *wrapper = qobject_cast<SurfaceWrapper *>(obj)) {
+            if (wrapper->parentItem() == parent)
+                desired.append(wrapper);
+        }
+    }
+
+    const QSet<SurfaceWrapper *> desiredSet(desired.cbegin(), desired.cend());
+    QList<SurfaceWrapper *> current;
+    for (QQuickItem *child : parent->childItems()) {
+        if (auto *wrapper = qobject_cast<SurfaceWrapper *>(child)) {
+            if (desiredSet.contains(wrapper))
+                current.append(wrapper);
+        }
+    }
+    // A window animation or another auxiliary item may sit between two wrappers
+    // while the wrapper order itself is already right; in that case only the
+    // animation needs to move above its target.
+    if (current == desired) {
+        for (SurfaceWrapper *wrapper : std::as_const(desired)) {
+            if (wrapper->hasWindowAnimation())
+                wrapper->restackWindowAnimationAbove();
+        }
+        return;
+    }
+
+    QQuickItem *previous = nullptr;
+    for (SurfaceWrapper *wrapper : std::as_const(desired)) {
+        if (previous)
+            wrapper->QQuickItem::stackAfter(previous);
+        previous = wrapper;
+    }
+    for (SurfaceWrapper *wrapper : std::as_const(desired))
+        wrapper->restackWindowAnimationAbove();
+}
+
 void RootSurfaceContainer::addOutput(Output *output)
 {
     addOutput(output, true);

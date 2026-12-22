@@ -560,6 +560,7 @@ CaptureSourceSelector::CaptureSourceSelector(QQuickItem *parent)
     , m_canvasContainer(new SurfaceContainer(this))
     , m_toolBarModel(new ToolBarModel(this))
 {
+    setStackingLayer(StackingLayer::Capture);
     QQuickItemPrivate::get(m_internalContentItem)->anchors()->setFill(this);
     m_internalContentItem->setZ(1);
     QQuickItemPrivate::get(m_canvasContainer)->anchors()->setFill(this);

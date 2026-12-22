@@ -5,6 +5,7 @@
 #include <memory>
 #include "surface/surfacecontainer.h"
 #include "surface/seatsurfacemanager.h"
+#include "core/stackingorder.h"
 
 #include <wglobal.h>
 
@@ -119,6 +120,13 @@ public:
                               Output *sourceOutput = nullptr);
     void ensureSurfaceNormalPositionValid(SurfaceWrapper *surface);
 
+    // Global stacking order. Every top-level surface registers here when it is
+    // added to a band container, and every raise/lower/insert request goes
+    // through this table so ordering never depends on childItems() indices.
+    StackingOrder &stackingOrder() { return m_stackingOrder; }
+    const StackingOrder &stackingOrder() const { return m_stackingOrder; }
+    void restackSurface(SurfaceWrapper *surface);
+
 public Q_SLOTS:
     void startMove(SurfaceWrapper *surface);
     void startResize(SurfaceWrapper *surface, Qt::Edges edges);
@@ -170,6 +178,7 @@ private:
     bool m_cursorPlaced = false;
     WSurfaceItem *m_dragSurfaceItem = nullptr;
     QPointer<QQuickItem> m_edgeTilePreview;
+    StackingOrder m_stackingOrder;
 
     // Per-seat state management
     QMap<WSeat*, SeatSurfaceManager*> m_seatContainers;

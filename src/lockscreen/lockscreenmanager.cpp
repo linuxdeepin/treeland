@@ -200,6 +200,7 @@ void LockScreenManager::setLockScreenImpl(ILockScreen *impl)
 
     m_lockScreen = new LockScreen(impl, m_server->rootContainer(), m_greeterProxy);
     m_lockScreen->setZ(RootSurfaceContainer::LockScreenZOrder);
+    m_lockScreen->setStackingLayer(StackingLayer::LockScreen);
     m_lockScreen->setObjectName(QStringLiteral("LockScreenContainer"));
     m_lockScreen->setVisible(false);
 

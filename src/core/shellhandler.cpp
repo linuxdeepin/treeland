@@ -94,20 +94,27 @@ ShellHandler::ShellHandler(RootSurfaceContainer *rootContainer, [[maybe_unused]]
     qRegisterMetaType<ForeignToplevelManagerInterfaceV3::PreviewDirection>();
 
     m_backgroundContainer->setZ(RootSurfaceContainer::BackgroundZOrder);
+    m_backgroundContainer->setStackingLayer(StackingLayer::Background);
     m_backgroundContainer->setObjectName(QStringLiteral("BackgroundContainer"));
     m_bottomContainer->setZ(RootSurfaceContainer::BottomZOrder);
+    m_bottomContainer->setStackingLayer(StackingLayer::Bottom);
     m_bottomContainer->setObjectName(QStringLiteral("BottomContainer"));
     m_workspace->setZ(RootSurfaceContainer::NormalZOrder);
     m_workspace->setObjectName(QStringLiteral("WorkspaceContainer"));
     m_topContainer->setZ(RootSurfaceContainer::TopZOrder);
+    m_topContainer->setStackingLayer(StackingLayer::LayerTop);
     m_topContainer->setObjectName(QStringLiteral("TopContainer"));
     m_overlayContainer->setZ(RootSurfaceContainer::OverlayZOrder);
+    m_overlayContainer->setStackingLayer(StackingLayer::LayerOverlay);
     m_overlayContainer->setObjectName(QStringLiteral("OverlayContainer"));
     m_popupContainer->setZ(RootSurfaceContainer::PopupZOrder);
+    m_popupContainer->setStackingLayer(StackingLayer::Popup);
     m_popupContainer->setObjectName(QStringLiteral("PopupContainer"));
     m_privilegedOverlayContainer->setZ(RootSurfaceContainer::PrivilegedOverlayZOrder);
+    m_privilegedOverlayContainer->setStackingLayer(StackingLayer::PrivilegedOverlay);
     m_privilegedOverlayContainer->setObjectName(QStringLiteral("PrivilegedOverlayContainer"));
     m_snapMaskContainer->setZ(RootSurfaceContainer::SnapMaskLayerZOrder);
+    m_snapMaskContainer->setStackingLayer(StackingLayer::SnapMask);
     m_snapMaskContainer->setObjectName(QStringLiteral("SnapMaskContainer"));
 #ifndef DISABLE_XWAYLAND
     connect(m_rootSurfaceContainer->outputModel(),
@@ -667,9 +674,9 @@ void ShellHandler::onXdgPopupSurfaceAdded(WXdgPopupSurface *surface)
         ancestorContainer = ancestorContainer->parentItem();
     }
     if (ancestorContainer && ancestorContainer->z() > m_popupContainer->z()) {
-        // Set the z-index of the popup itself to ensure it is higher
-        // than other types of windows within the same container
-        wrapper->setZ(5);
+        // Place the popup in the parent's container so it paints above the
+        // parent; the stacking order keeps it at the top of that container.
+        wrapper->setStackingLayerOverride(StackingLayer::Popup);
         parentWrapper->container()->addSurface(wrapper);
     } else {
         m_popupContainer->addSurface(wrapper);
@@ -1154,6 +1161,10 @@ void ShellHandler::updateLayerSurfaceContainer(SurfaceWrapper *surface)
     auto layer = qobject_cast<WLayerSurface *>(surface->shellSurface());
     Q_ASSERT(layer);
 
+    // The desktop/launchpad override only applies to the layer it was set for;
+    // a later set_layer must not keep the stale override.
+    surface->setStackingLayerOverride(StackingLayer::Unset);
+
     if (auto oldContainer = surface->container())
         oldContainer->removeSurface(surface);
 
@@ -1164,7 +1175,7 @@ void ShellHandler::updateLayerSurfaceContainer(SurfaceWrapper *surface)
         // Keep the DDE desktop (icon canvas) above other background surfaces,
         // such as third-party wallpapers, whatever order they were mapped in.
         if (surface->isDesktop())
-            surface->setZ(1);
+            surface->setStackingLayerOverride(StackingLayer::BackgroundDesktop);
         break;
     case WLayerSurface::LayerType::Bottom:
         m_bottomContainer->addSurface(surface);
@@ -1172,7 +1183,7 @@ void ShellHandler::updateLayerSurfaceContainer(SurfaceWrapper *surface)
     case WLayerSurface::LayerType::Top:
         m_topContainer->addSurface(surface);
         if (surface->isLaunchpad() || surface->isQuickLaunchpad())
-            surface->setZ(-1);
+            surface->setStackingLayerOverride(StackingLayer::LayerTopLaunchpad);
         break;
     case WLayerSurface::LayerType::Overlay:
         m_overlayContainer->addSurface(surface);

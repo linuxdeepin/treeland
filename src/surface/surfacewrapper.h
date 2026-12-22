@@ -4,6 +4,7 @@
 
 #include "dconfig/effectlevel.h"
 #include "framegeometry.h"
+#include "core/stackingorder.h"
 
 #include <wlr_fwd.h>
 #include <wpointer.h>
@@ -54,6 +55,7 @@ class SurfaceWrapper : public QQuickItem
     friend class SessionScene;
     friend class LockScreen;
     friend class SurfaceWindowTransition;
+    friend class RootSurfaceContainer;
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("SurfaceWrapper objects are created by c++")
@@ -553,6 +555,16 @@ public Q_SLOTS:
     void stackToLast();
     void stackToFirst();
 
+    // Visual band this wrapper belongs to, derived from its container's band
+    // plus its own role/always-on-top/bottom state.
+    StackingLayer stackingLayer() const;
+    // Per-surface override used by the few places that need a surface to sit
+    // in a layer different from its container's (desktop wallpaper, launchpad,
+    // a popup hosted in its parent's container).
+    void setStackingLayerOverride(StackingLayer layer);
+    // Refresh the layer in the root stacking order after container/role changes.
+    void syncStackingLayer();
+
     void updateSurfaceSizeRatio();
 
 Q_SIGNALS:
@@ -653,8 +665,12 @@ private:
     void retireAnimation(QPointer<QQuickItem> &animation);
     void bindVisibilitySocket(WAYLIB_SERVER_NAMESPACE::WSocket *socket);
     void updateSubSurfaceStacking();
+    void restackAuxiliaryItemAbove(QQuickItem *item);
+    // Keep the window animation item directly above this wrapper after a restack.
     void restackWindowAnimationAbove();
+    bool hasWindowAnimation() const { return m_windowAnimation; }
     void ensureAboveParent();
+    void applyStackingLayer();
     void updateClipRect();
     void geometryChange(const QRectF &newGeo, const QRectF &oldGeometry) override;
     void createNewOrClose(uint direction);
@@ -687,7 +703,6 @@ private:
     void onWindowAnimationFinished();
     Q_SLOT void onShowAnimationFinished();
     Q_SLOT void onHideAnimationFinished();
-    int effectiveStackingZ() const;
     void updateStackingLayer();
 #ifndef DISABLE_XWAYLAND
     void updateXWaylandStackingState();
@@ -834,6 +849,8 @@ private:
     uint m_windowTransitionPending : 1 = 0;
 
     SurfaceRole m_surfaceRole = SurfaceRole::Normal;
+    StackingLayer m_stackingLayerOverride = StackingLayer::Unset;
+    StackingLayer m_appliedStackingLayer = StackingLayer::Unset;
     std::optional<QPoint> m_autoPlaceCursorOffset;
     std::optional<QPointF> m_clientRequstPos;
 

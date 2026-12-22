@@ -3,6 +3,7 @@
 #pragma once
 
 #include "surface/surfacewrapper.h"
+#include "core/stackingorder.h"
 
 #include <QAbstractListModel>
 #include <QProperty>
@@ -228,6 +229,12 @@ public:
         return m_model;
     }
 
+    // Explicit stacking band this container contributes to its surfaces.
+    // Unset leaves the surface's own layer untouched, and is only kept for
+    // containers that are not a visual band.
+    StackingLayer stackingLayer() const { return m_stackingLayer; }
+    void setStackingLayer(StackingLayer layer) { m_stackingLayer = layer; }
+
 Q_SIGNALS:
     void surfaceAdded(SurfaceWrapper *surface);
     void surfaceRemoved(SurfaceWrapper *surface);
@@ -254,6 +261,7 @@ protected:
     virtual void endInteractiveMoveResize(SurfaceWrapper *surface);
 
     SurfaceListModel *m_model = nullptr;
+    StackingLayer m_stackingLayer = StackingLayer::Unset;
 };
 
 Q_DECLARE_OPAQUE_POINTER(Output*)

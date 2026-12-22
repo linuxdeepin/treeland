@@ -165,6 +165,8 @@ qt_add_qml_module(libtreeland
         core/imcandidatepanelmanager.h
         core/shellhandler.cpp
         core/shellhandler.h
+        core/stackingorder.cpp
+        core/stackingorder.h
         core/treelandinit.cpp
         core/waylandserver.cpp
         core/waylandserver.h
