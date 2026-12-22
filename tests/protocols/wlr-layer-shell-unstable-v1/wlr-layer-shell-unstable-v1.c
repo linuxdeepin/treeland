@@ -554,7 +554,7 @@ int protocol_test_run(const char *socket) {
         goto fail_layer;
 
     // A layer surface created without an output keeps WLayerSurface::output() == NULL,
-    // which is the condition LayerSurfaceContainer::removeOutput() uses to re-home
+    // which is the condition RootSurfaceContainer::removeOutput() uses to re-home
     // (or, without a remaining output, close) the surface.
     stage = 6;
     struct wl_surface *floatingSurface = wl_compositor_create_surface(compositor);

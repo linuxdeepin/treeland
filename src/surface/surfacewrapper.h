@@ -48,7 +48,6 @@ class SurfaceWrapper : public QQuickItem
     friend class FocusController;
     friend class ShowDesktop;
     friend class SurfaceProtocolController;
-    friend class SurfaceContainer;
     friend class SurfaceProxy;
     friend class ShellHandler;
     friend class SessionPrelaunch;
@@ -160,7 +159,7 @@ public:
     {
         MappedOrSplash = 1 << 0,
         UnMinimized = 1 << 1,
-        HasInitializeContainer = 1 << 2, // when not in Container, we can't stackToLast
+        Initialized = 1 << 2, // when not initialized, we can't stackToLast
         HasActivateCapability = 1 << 3,  // shellSurface supports Activate capability
         Full = ((1 << 4) - 1),
     };
@@ -391,8 +390,6 @@ public:
     void addSubSurface(SurfaceWrapper *surface);
     void removeSubSurface(SurfaceWrapper *surface);
     const QList<SurfaceWrapper *> &subSurfaces() const;
-    SurfaceWrapper *stackFirstSurface() const;
-    SurfaceWrapper *stackLastSurface() const;
     bool hasChild(SurfaceWrapper *child) const;
 
     QQuickItem *titleBar() const;
@@ -502,8 +499,8 @@ public:
     // multi-task-view filters.
     void updateXWaylandSkipFlags();
 
-    bool hasInitializeContainer() const;
-    void setHasInitializeContainer(bool value);
+    bool hasInitialized() const;
+    void setInitialized(bool value);
     void disableWindowAnimation(bool disable = true);
     WindowTransitionTarget *windowTransition() const;
     void setHideByShowDesk(bool show);
@@ -566,13 +563,11 @@ public Q_SLOTS:
     // role/state layer without losing always-on-top/bottom/overlay.
     void setCaptureMask(bool captureMask);
     bool isCaptureMask() const;
-    // Refresh the layer in the root stacking order after container/role changes.
-    void syncStackingLayer();
 
     void updateSurfaceSizeRatio();
 
 Q_SIGNALS:
-    void hasInitializeContainerChanged();
+    void initializedChanged();
     void boundingRectChanged();
     void ownsOutputChanged();
     void appIdChanged();
@@ -666,7 +661,6 @@ private:
     void suspendAnimations();
     void retireAnimation(QPointer<QQuickItem> &animation);
     void bindVisibilitySocket(WAYLIB_SERVER_NAMESPACE::WSocket *socket);
-    void updateSubSurfaceStacking();
     void restackAuxiliaryItemAbove(QQuickItem *item);
     void restackAuxiliaryItemBelow(QQuickItem *item);
     // Restack the window animation item and the other auxiliary items above or
@@ -674,7 +668,6 @@ private:
     void restackWindowAnimationAbove();
     void restackAuxiliaryItems();
     bool hasAuxiliaryItems() const;
-    void ensureAboveParent();
     RootSurfaceContainer *rootContainer() const;
     StackingLayer sourceStackingLayer() const;
     void applyStackingLayer();

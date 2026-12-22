@@ -236,7 +236,7 @@ void ShellHandler::updateWrapperParent(SurfaceWrapper *wrapper, WSurface *parent
             parentWrapper->addSubSurface(wrapper);
             wrapper->setOwnsOutput(parentWrapper->ownsOutput());
         }
-        wrapper->setHasInitializeContainer(true);
+        wrapper->setInitialized(true);
         return;
     }
 #endif
@@ -546,7 +546,7 @@ void ShellHandler::applyPrivilegedOverlay(SurfaceWrapper *wrapper)
     wrapper->disableWindowAnimation();
     wrapper->setSurfaceRole(SurfaceWrapper::SurfaceRole::PrivilegedOverlay);
     wrapper->setPositionAutomatic(false);
-    wrapper->setHasInitializeContainer(true);
+    wrapper->setInitialized(true);
     wrapper->setSkipDockPreView(true);
     wrapper->setSkipMutiTaskView(true);
 }
@@ -614,7 +614,7 @@ void ShellHandler::onXdgPopupSurfaceAdded(WXdgPopupSurface *surface)
     // Popups live in the flat root scene: their band is max(Popup, parent band).
     if (!wrapper->ownsOutput())
         wrapper->setOwnsOutput(parentWrapper->ownsOutput());
-    wrapper->setHasInitializeContainer(true);
+    wrapper->setInitialized(true);
     m_rootSurfaceContainer->addSurface(wrapper);
     setupSurfaceActiveWatcher(wrapper);
 
@@ -626,7 +626,7 @@ void ShellHandler::onXdgPopupSurfaceRemoved(WXdgPopupSurface *surface)
 {
     auto wrapper = m_rootSurfaceContainer->getSurface(surface);
     Q_EMIT surfaceWrapperAboutToRemove(wrapper);
-    wrapper->setHasInitializeContainer(false);
+    wrapper->setInitialized(false);
     m_rootSurfaceContainer->destroyForSurface(wrapper);
 }
 
@@ -860,7 +860,7 @@ bool ShellHandler::checkAndApplySnapMask(SurfaceWrapper *wrapper)
     wrapper->disableWindowAnimation();
 
     wrapper->setSnapMask(true);
-    wrapper->setHasInitializeContainer(true);
+    wrapper->setInitialized(true);
     return true;
 }
 
@@ -1074,7 +1074,7 @@ void ShellHandler::onLayerSurfaceRemoved(WLayerSurface *surface)
 {
     auto wrapper = m_rootSurfaceContainer->getSurface(surface->surface());
     if (!wrapper) {
-        qCWarning(lcTlShell) << "A layerSurface that not in any Container is removing!";
+        qCWarning(lcTlShell) << "A layerSurface that is not registered in the root container is being removed!";
         return;
     }
     Q_EMIT surfaceWrapperAboutToRemove(wrapper);
@@ -1100,7 +1100,7 @@ void ShellHandler::updateLayerSurfaceBand(SurfaceWrapper *surface)
     }
     surface->setOutputs({output->output()});
     surface->setOwnsOutput(output);
-    surface->setHasInitializeContainer(true);
+    surface->setInitialized(true);
     surface->updateStackingLayer();
 }
 
@@ -1137,7 +1137,7 @@ void ShellHandler::onInputPopupSurfaceV2Added(WInputPopupSurface *surface)
     m_rootSurfaceContainer->addSurface(wrapper);
     // Input popups need the same explicit initialization marker as xdg popups
     // for their first layout.
-    wrapper->setHasInitializeContainer(true);
+    wrapper->setInitialized(true);
     updateInputPopupParent(wrapper, surface);
     connect(surface, &WInputPopupSurface::parentSurfaceChanged,
             this, &ShellHandler::onInputPopupParentSurfaceChanged);
@@ -1153,7 +1153,7 @@ void ShellHandler::onInputPopupSurfaceV2Removed(WInputPopupSurface *surface)
     disconnect(surface, &WInputPopupSurface::parentSurfaceChanged,
                this, &ShellHandler::onInputPopupParentSurfaceChanged);
     Q_EMIT surfaceWrapperAboutToRemove(wrapper);
-    wrapper->setHasInitializeContainer(false);
+    wrapper->setInitialized(false);
     m_rootSurfaceContainer->destroyForSurface(wrapper);
 }
 

@@ -768,7 +768,7 @@ void Output::addSurface(SurfaceWrapper *surface)
         connect(surface, &SurfaceWrapper::widthChanged, this, &Output::handleSurfaceSizeChanged);
         connect(surface, &SurfaceWrapper::heightChanged, this, &Output::handleSurfaceSizeChanged);
         connect(surface,
-                &SurfaceWrapper::hasInitializeContainerChanged,
+                &SurfaceWrapper::initializedChanged,
                 this,
                 &Output::handleSurfaceContainerReady);
         layoutSurface(surface, ArrangeReason::InitialPlacement);
@@ -903,7 +903,7 @@ void Output::layoutSurface(SurfaceWrapper *surface, ArrangeReason reason)
     // Later container-ready or size changes only clamp the position -- they are
     // not initial placements, and re-running the placement makes a resizing
     // window (e.g. an animated dialog) jump on every frame.
-    if (!surface->hasInitializeContainer())
+    if (!surface->hasInitialized())
         return;
     if (!m_initialPlacementDone.contains(surface) && !surface->normalGeometry().isEmpty()) {
         m_initialPlacementDone.insert(surface);
@@ -940,7 +940,7 @@ void Output::arrangeNonLayerSurface(SurfaceWrapper *surface,
     Q_ASSERT(surface->type() != SurfaceWrapper::Type::Layer);
     if (surface->isIMCandidatePanel())
         return;
-    // Output::addSurface() hooks width/height/hasInitializeContainer straight to
+    // Output::addSurface() hooks width/height/hasInitialized straight to
     // the placement path, bypassing the arrangeNonLayerSurfaces() filter. A lock surface
     // must cover the whole output: arranging it would shrink it to validGeometry()
     // (exclusive zone removed) and center it, i.e. the maximized rect.
@@ -1438,7 +1438,7 @@ void Output::arrangeNonLayerSurfaces(ArrangeReason reason, bool outputGeometryCh
 {
     for (SurfaceWrapper *surface : std::as_const(surfaces())) {
         if (surface->type() == SurfaceWrapper::Type::Layer || surface->isInputPopupLike()
-            || !surface->hasInitializeContainer())
+            || !surface->hasInitialized())
             continue;
         arrangeNonLayerSurface(surface, reason, outputGeometryChanged);
     }

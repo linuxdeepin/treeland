@@ -3,10 +3,8 @@
 
 #include "surface/surfacecontainer.h"
 
-#include "output/output.h"
 #include "core/rootsurfacecontainer.h"
 #include "core/waylandserver.h"
-#include "common/treelandlogging.h"
 
 SurfaceListModel::SurfaceListModel(QObject *parent)
     : ObjectListModel("surface", parent)
@@ -121,64 +119,5 @@ void SurfaceFilterModel::updateSurfaceVisibility(SurfaceWrapper *surface)
     } else {
         removeSurface(surface);
     }
-}
-
-SurfaceContainer::SurfaceContainer(QQuickItem *parent)
-    : QQuickItem(parent)
-    , m_model(new SurfaceListModel(this))
-{
-}
-
-SurfaceContainer::~SurfaceContainer()
-{
-    if (!m_model->surfaces().isEmpty()) {
-        qCCritical(lcTlSurface)
-            << "SurfaceContainer destroyed with surfaces still attached:" << m_model->surfaces();
-    }
-}
-
-RootSurfaceContainer *SurfaceContainer::rootContainer() const
-{
-    return qobject_cast<RootSurfaceContainer *>(const_cast<SurfaceContainer *>(this));
-}
-
-void SurfaceContainer::setQmlEngine(QQmlEngine *engine)
-{
-    const auto *context = engine->contextForObject(this);
-    if (!context) {
-        engine->setContextForObject(this, engine->rootContext());
-    }
-}
-
-void SurfaceContainer::addSurface(SurfaceWrapper *surface)
-{
-    if (m_model->hasSurface(surface))
-        return;
-    m_model->addSurface(surface);
-    Q_EMIT surfaceAdded(surface);
-}
-
-void SurfaceContainer::removeSurface(SurfaceWrapper *surface)
-{
-    if (!m_model->hasSurface(surface))
-        return;
-    m_model->removeSurface(surface);
-    Q_EMIT surfaceRemoved(surface);
-}
-
-void SurfaceContainer::addOutput(Output *output)
-{
-    Q_UNUSED(output)
-}
-
-void SurfaceContainer::removeOutput(Output *output)
-{
-    Q_UNUSED(output)
-}
-
-void SurfaceContainer::ensureQmlContext()
-{
-    if (QQmlEngine *engine = qmlEngine(parentItem()))
-        setQmlEngine(engine);
 }
 

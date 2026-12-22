@@ -128,7 +128,7 @@ void IMCandidatePanelManager::applyIMCandidatePanel(SurfaceWrapper *wrapper)
     // Band-only: the wrapper stays in the flat root scene and workspace model;
     // setIMCandidatePanel() promotes it to the Popup band.
     wrapper->setIMCandidatePanel(true);
-    wrapper->setHasInitializeContainer(true);
+    wrapper->setInitialized(true);
     wrapper->setPositionAutomatic(false);
     wrapper->setXwaylandPositionFromSurface(false);
 
