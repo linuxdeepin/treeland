@@ -212,8 +212,8 @@ void printWindowDetail(const WindowInfo &w)
     else
         out << fieldLine(QStringLiteral("Layer"),
                          QStringLiteral("%1  Z: %2").arg(w.layer()).arg(w.z()));
-    if (!w.container().isEmpty())
-        out << fieldLine(QStringLiteral("Session"), w.container());
+    if (!w.session().isEmpty())
+        out << fieldLine(QStringLiteral("Session"), w.session());
     out << fieldLine(QStringLiteral("Workspace"), QString::number(w.workspace()));
     out << fieldLine(QStringLiteral("State"), stateName(w.state()));
     out << fieldLine(QStringLiteral("Visible"), yesNo(w.visible()));

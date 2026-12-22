@@ -42,6 +42,7 @@ public:
     Q_ENUM(CurrentMode)
 
     explicit LockScreen(ILockScreen *impl, RootSurfaceContainer *root, GreeterProxy *greeterProxy);
+    ~LockScreen() override;
 
     bool available() const;
     bool isLocked() const;
@@ -93,6 +94,7 @@ private:
     // Visual host for all lock-screen UI items; lives directly under root in
     // the LockScreen band.
     QQuickItem *m_rootItem{ nullptr };
+    QQuickItem *m_loginViewHost{ nullptr };
     ILockScreen *m_impl{ nullptr };
     GreeterProxy *m_greeterProxy{ nullptr };
     std::map<Output *, std::unique_ptr<QQuickItem, void (*)(QQuickItem *)>> m_components;

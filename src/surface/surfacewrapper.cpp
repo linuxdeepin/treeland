@@ -2499,10 +2499,10 @@ void SurfaceWrapper::setHideByShowDesk(bool show)
 
 bool SurfaceWrapper::isLockScreenExempt() const
 {
-    // Privileged overlay, lock surfaces and layer-shell panels keep their own
-    // lock-screen visibility rules; everything else is hidden by the pure flag.
+    // Privileged overlay and layer-shell panels keep their own lock-screen
+    // visibility rules; everything else (including session-lock surfaces, which
+    // LockScreen::setVisible() toggles) is hidden by the pure flag.
     return m_surfaceRole == SurfaceRole::PrivilegedOverlay
-        || m_type == Type::LockScreen
         || m_type == Type::Layer;
 }
 
@@ -3387,6 +3387,11 @@ RootSurfaceContainer *SurfaceWrapper::rootContainer() const
 {
     if (auto *root = qobject_cast<RootSurfaceContainer *>(parentItem()))
         return root;
+    // Scene-internal proxies (SurfaceProxy) never join the root stacking table.
+    if (m_isProxy || m_type == Type::LockScreen)
+        return nullptr;
+    // Before the wrapper is added to root its parentItem is still null; allow
+    // the global lookup so layer/animation setup during construction works.
     auto *server = WaylandServer::instance();
     return server ? server->rootSurfaceContainer() : nullptr;
 }

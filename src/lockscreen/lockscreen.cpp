@@ -36,11 +36,20 @@ LockScreen::LockScreen(ILockScreen *impl, RootSurfaceContainer *root, GreeterPro
     // Display desktop animation after lock screen animation with a delay of 300ms
     m_delayTimer->setInterval(300);
 
-    m_rootItem = new QQuickItem(m_root);
+    // The lock-screen UI host is a root-level sibling of the lock surface
+    // wrappers (also in the LockScreen band). It owns the greeter/fallback
+    // items and is destroyed together with this object, not left behind on
+    // root after LockScreenManager tears the lock screen down.
+    m_rootItem = new QQuickItem;
+    if (auto *engine = WaylandServer::instance() ? WaylandServer::instance()->qmlEngine() : nullptr)
+        QQmlEngine::setContextForObject(m_rootItem, engine->rootContext());
+    m_rootItem->setParent(this);
+    m_rootItem->setParentItem(m_root);
     m_rootItem->setZ(stackingZ(StackingLayer::LockScreen));
     m_rootItem->setWidth(m_root->width());
     m_rootItem->setHeight(m_root->height());
     m_rootItem->setVisible(false);
+    m_rootItem->setEnabled(false);
 
     // The global login view is lazily created when the lock screen becomes
     // visible (locked) and destroyed when it hides (unlocked). Track the
@@ -62,6 +71,22 @@ LockScreen::LockScreen(ILockScreen *impl, RootSurfaceContainer *root, GreeterPro
     });
 }
 
+LockScreen::~LockScreen()
+{
+    // The greeter proxy keeps a raw pointer; do not leave it dangling after
+    // LockScreenManager drops this instance (e.g. implementation teardown).
+    if (m_greeterProxy && m_greeterProxy->lockScreen() == this)
+        m_greeterProxy->setLockScreen(nullptr);
+    // m_rootItem and m_loginViewHost are QObject children of this and are
+    // deleted automatically; detach them from the visual scene first so no
+    // dangling child item stays parented to root while it is being destroyed.
+    if (m_loginViewHost)
+        m_loginViewHost->setParentItem(nullptr);
+    if (m_rootItem)
+        m_rootItem->setParentItem(nullptr);
+    m_loginView = nullptr;
+}
+
 bool LockScreen::isVisible() const
 {
     return m_rootItem && m_rootItem->isVisible();
@@ -72,6 +97,17 @@ void LockScreen::setVisible(bool visible)
     if (!m_rootItem || m_rootItem->isVisible() == visible)
         return;
     m_rootItem->setVisible(visible);
+    m_rootItem->setEnabled(visible);
+    // Lock surface wrappers are root-level siblings now; hide them explicitly
+    // whenever the lock-screen UI hides so a stale surface cannot stay visible
+    // during lock/unlock transitions.
+    if (m_root) {
+        const auto surfaces = m_root->surfaces();
+        for (SurfaceWrapper *surface : surfaces) {
+            if (surface && surface->type() == SurfaceWrapper::Type::LockScreen)
+                surface->setHiddenByLockScreen(!visible);
+        }
+    }
 }
 
 void LockScreen::lock()
@@ -256,7 +292,20 @@ void LockScreen::createLoginView()
     }
 
     qCDebug(lcTlShell) << "Creating global login view for lock screen";
-    auto *item = m_impl->createLockView(m_rootItem);
+    // The login view must paint above the lock surface wrappers, which are
+    // root-level siblings in the LockScreen band. Place it in the +10 sub-slot
+    // directly under root so its z always wins over those wrappers.
+    if (!m_loginViewHost) {
+        m_loginViewHost = new QQuickItem;
+        if (auto *engine = WaylandServer::instance() ? WaylandServer::instance()->qmlEngine() : nullptr)
+            QQmlEngine::setContextForObject(m_loginViewHost, engine->rootContext());
+        m_loginViewHost->setParent(this);
+        m_loginViewHost->setParentItem(m_root);
+        m_loginViewHost->setZ(stackingZ(StackingLayer::LockScreen, LockScreenLoginViewZOffset));
+        m_loginViewHost->setWidth(m_root->width());
+        m_loginViewHost->setHeight(m_root->height());
+    }
+    auto *item = m_impl->createLockView(m_loginViewHost);
     if (!item) {
         qCWarning(lcTlShell) << "Failed to create global login view";
         return;
@@ -266,7 +315,7 @@ void LockScreen::createLoginView()
     connect(item, SIGNAL(animationPlayFinished()), this, SLOT(onAnimationPlayFinished()));
 
     m_loginView = item;
-    m_loginView->setZ(stackingZ(StackingLayer::LockScreen, LockScreenLoginViewZOffset));
+    m_loginView->setZ(0);
     repositionLoginView();
 }
 
@@ -278,6 +327,11 @@ void LockScreen::destroyLoginView()
     qCDebug(lcTlShell) << "Destroying global login view for lock screen";
     m_loginView->deleteLater();
     m_loginView = nullptr;
+    if (m_loginViewHost) {
+        m_loginViewHost->setParentItem(nullptr);
+        m_loginViewHost->deleteLater();
+        m_loginViewHost = nullptr;
+    }
 }
 
 Output *LockScreen::followerOutput() const
@@ -366,6 +420,7 @@ void LockScreen::onLockSurfaceAdded(WSessionLockSurface *surface)
     wrapper->setPosition(outputItem->position());
 
     m_root->addSurface(wrapper);
+    wrapper->setHiddenByLockScreen(!isVisible());
     wrapper->setHasInitializeContainer(true);
 
     // Lock surfaces have no Activate capability, so ask for focus directly

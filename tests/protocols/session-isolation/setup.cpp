@@ -25,6 +25,7 @@
 #include <winputdevice.h>
 #include <QKeyEvent>
 #include "session/sessionoutputmanager.h"
+#include "output/outputmanager.h"
 #include "session/sessionswitcher.h"
 #include "input/inputmanager.h"
 #include "wallpaper/wallpapermanager.h"
@@ -242,6 +243,22 @@ extern "C" void isolation_read(void *data)
     state->a_windows = countClientWindows(sessionA.get(), false);
     state->b_windows = countClientWindows(sessionB.get(), false);
     state->independent_workspaces = sessionA->workspace() != sessionB->workspace();
+    // Both sessions use workspace ids starting at 0; the active-session query
+    // must not mix in the inactive session's window on the same workspace id.
+    if (WaylandServer::instance()->rootSurfaceContainer()) {
+        const auto active = WaylandServer::instance()->outputHardware()->workspaceSurfaces();
+        int own = 0;
+        int foreign = 0;
+        for (auto *surface : active) {
+            if (!surface)
+                continue;
+            if (surface->desktop() == sessionA->desktop())
+                ++own;
+            else
+                ++foreign;
+        }
+        state->workspace_query_isolated = own > 0 && foreign == 0;
+    }
     state->a_current_workspace = sessionA->workspace()->currentIndex();
     state->b_current_workspace = sessionB->workspace()->currentIndex();
     state->preview_surfaces = previewSurfaces;

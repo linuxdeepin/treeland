@@ -439,33 +439,19 @@ void RootSurfaceContainer::removeSurface(SurfaceWrapper *surface)
     cancelMoveResize(surface);
     m_stackingOrder.remove(surface);
     // Logical workspace membership is a separate model; drop the surface from it
-    // so a recycled wrapper (or a later re-add) starts clean.
-    if (auto *sh = WaylandServer::instance()->shellHandler()) {
-        if (surface->workspaceId() != -1) {
-            if (auto *ws = sh->workspaceForSurface(surface))
-                ws->removeSurface(surface);
+    // so a recycled wrapper (or a later re-add) starts clean. During shutdown
+    // the shell handler may already be gone, so resolve everything through the
+    // server defensively.
+    if (auto *server = WaylandServer::instance()) {
+        if (auto *sh = server->shellHandler();
+            sh && surface->workspaceId() != -1 && surface->session()) {
+            sh->workspaceForSurface(surface)->removeSurface(surface);
         }
     }
+    surface->setHasInitializeContainer(false);
     SurfaceContainer::removeSurface(surface);
     // parentItem() is intentionally kept so a running close animation can
     // still sample the wrapper through its ShaderEffectSource.
-}
-
-void RootSurfaceContainer::raiseAuxiliaryItem(QQuickItem *item)
-{
-    if (!item || item->parentItem() != this)
-        return;
-    // The item shares its band with the wrappers; put it above all of them.
-    item->setZ(item->z());
-    QQuickItem *previous = nullptr;
-    for (QObject *obj : m_stackingOrder.orderedInLayer(static_cast<StackingLayer>(item->z()))) {
-        if (auto *wrapper = qobject_cast<SurfaceWrapper *>(obj)) {
-            if (wrapper->parentItem() == this)
-                previous = wrapper;
-        }
-    }
-    if (previous)
-        item->QQuickItem::stackAfter(previous);
 }
 
 bool RootSurfaceContainer::filterSurfaceGeometryChanged(SurfaceWrapper *surface,

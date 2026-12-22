@@ -213,6 +213,7 @@ public:
      * @param lockScreen LockScreen instance
      */
     inline void setLockScreen(LockScreen *lockScreen) { m_lockScreen = lockScreen; };
+    inline LockScreen *lockScreen() const { return m_lockScreen; }
 
     void bindLockScreenManager(LockScreenManager *manager);
 

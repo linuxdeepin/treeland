@@ -864,8 +864,17 @@ void CaptureSourceSelector::componentComplete()
         });
         m_captureManager->maskShellSurface()->resize(size().toSize());
         m_canvas->setCaptureMask(true);
-        for (auto *sub : std::as_const(m_canvas->subSurfaces()))
-            sub->setCaptureMask(true);
+        QQueue<QPointer<SurfaceWrapper>> pending;
+        for (const auto &sub : m_canvas->subSurfaces())
+            pending.enqueue(sub);
+        while (!pending.isEmpty()) {
+            auto node = pending.dequeue();
+            if (!node)
+                continue;
+            node->setCaptureMask(true);
+            for (const auto &sub : node->subSurfaces())
+                pending.enqueue(sub);
+        }
         m_canvas->setX(0);
         m_canvas->setY(0);
     }

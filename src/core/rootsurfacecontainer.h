@@ -132,7 +132,6 @@ public:
     bool filterSurfaceStateChange(SurfaceWrapper *surface,
                                   SurfaceWrapper::State newState,
                                   SurfaceWrapper::State oldState);
-    void raiseAuxiliaryItem(QQuickItem *item);
     void endInteractiveMoveResize(SurfaceWrapper *surface);
 
 private:
