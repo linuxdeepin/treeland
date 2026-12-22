@@ -9,6 +9,7 @@
 
 #include "common/treelandlogging.h"
 #include "core/qmlengine.h"
+#include "core/rootsurfacecontainer.h"
 #include "output/output.h"
 #include "placement/placement.h"
 #include "core/waylandserver.h"
@@ -1881,10 +1882,14 @@ void SurfaceWrapper::updateVisible()
 
 void SurfaceWrapper::updateSubSurfaceStacking()
 {
-    SurfaceWrapper *lastSurface = this;
-    for (auto surface : std::as_const(m_subSurfaces)) {
-        surface->stackAfter(lastSurface);
-        lastSurface = surface->stackLastSurface();
+    // Fallback for the raw QtQuick path (non-SurfaceWrapper sibling): keep the
+    // children stacked above their parent in m_subSurfaces order.
+    QQuickItem *last = this;
+    for (auto *surface : std::as_const(m_subSurfaces)) {
+        if (surface->parentItem() != parentItem())
+            continue;
+        surface->QQuickItem::stackAfter(last);
+        last = surface->stackLastSurface();
     }
 }
 
@@ -1892,29 +1897,13 @@ void SurfaceWrapper::ensureAboveParent()
 {
     if (!m_parentSurface)
         return;
-
     if (!parentItem() || parentItem() != m_parentSurface->parentItem())
         return;
-
-    const auto &children = parentItem()->childItems();
-    int childIndex = children.indexOf(this);
-    if (childIndex == -1)
+    auto *root = container() ? container()->rootContainer() : nullptr;
+    if (!root)
         return;
-
-    // Surface that should sit directly below this child: the previous sibling's
-    // top-most surface, or the parent itself if this is the first child.
-    const auto &siblings = m_parentSurface->m_subSurfaces;
-    int myPos = siblings.lastIndexOf(this);
-    SurfaceWrapper *below = (myPos > 0) ? siblings[myPos - 1]->stackLastSurface() : m_parentSurface;
-    int belowIndex = children.indexOf(below);
-    if (belowIndex == -1)
-        return;
-
-    if (childIndex > belowIndex)
-        return;
-
-    qCDebug(lcTlSurface) << "Reordering surface" << this << "above parent" << m_parentSurface;
-    m_parentSurface->updateSubSurfaceStacking();
+    root->stackingOrder().setParent(this, m_parentSurface);
+    root->restackSurface(this);
 }
 
 void SurfaceWrapper::updateClipRect()
@@ -3196,92 +3185,61 @@ bool SurfaceWrapper::hasChild(SurfaceWrapper *child) const
 
 bool SurfaceWrapper::stackBefore(QQuickItem *item)
 {
-    if (!parentItem() || item->parentItem() != parentItem())
+    if (!parentItem() || !item || item->parentItem() != parentItem())
         return false;
     if (this == item)
         return false;
 
-    do {
-        auto s = qobject_cast<SurfaceWrapper *>(item);
-        if (s) {
-            if (s->hasChild(this))
-                return false;
-            if (hasChild(s)) {
-                QQuickItem::stackBefore(item);
-                break;
-            }
-            item = s->stackFirstSurface();
+    auto *sibling = qobject_cast<SurfaceWrapper *>(item);
+    if (sibling && sibling->hasChild(this))
+        return false;
 
-            if (m_parentSurface && m_parentSurface == s->m_parentSurface) {
-                QQuickItem::stackBefore(item);
+    auto *root = container() ? container()->rootContainer() : nullptr;
+    if (root && sibling) {
+        if (!root->stackingOrder().insertBelow(this, sibling))
+            return false;
+        root->restackSurface(this);
+        root->restackSurface(sibling);
+        return true;
+    }
 
-                int myIndex = m_parentSurface->m_subSurfaces.lastIndexOf(this);
-                int siblingIndex = m_parentSurface->m_subSurfaces.lastIndexOf(s);
-                Q_ASSERT(myIndex != -1 && siblingIndex != -1);
-                if (myIndex != siblingIndex - 1)
-                    m_parentSurface->m_subSurfaces.move(myIndex,
-                                                        myIndex < siblingIndex ? siblingIndex - 1
-                                                                               : siblingIndex);
-                break;
-            }
-        }
-
-        if (m_parentSurface) {
-            if (!m_parentSurface->stackBefore(item))
-                return false;
-        } else {
-            QQuickItem::stackBefore(item);
-        }
-    } while (false);
-
+    if (m_parentSurface) {
+        if (!m_parentSurface->stackBefore(item))
+            return false;
+    } else {
+        QQuickItem::stackBefore(item);
+    }
     updateSubSurfaceStacking();
-    restackWindowAnimationAbove();
     return true;
 }
 
 bool SurfaceWrapper::stackAfter(QQuickItem *item)
 {
-    if (!parentItem() || item->parentItem() != parentItem())
+    if (!parentItem() || !item || item->parentItem() != parentItem())
         return false;
     if (this == item)
         return false;
 
-    do {
-        auto s = qobject_cast<SurfaceWrapper *>(item);
-        if (s) {
-            if (hasChild(s))
-                return false;
-            if (s->hasChild(this)) {
-                QQuickItem::stackAfter(item);
-                break;
-            }
-            item = s->stackLastSurface();
+    auto *sibling = qobject_cast<SurfaceWrapper *>(item);
+    if (sibling && hasChild(sibling))
+        return false;
 
-            if (m_parentSurface && m_parentSurface == s->m_parentSurface) {
-                QQuickItem::stackAfter(item);
+    auto *root = container() ? container()->rootContainer() : nullptr;
+    if (root && sibling) {
+        if (!root->stackingOrder().insertAbove(this, sibling))
+            return false;
+        root->restackSurface(this);
+        root->restackSurface(sibling);
+        return true;
+    }
 
-                int myIndex = m_parentSurface->m_subSurfaces.lastIndexOf(this);
-                int siblingIndex = m_parentSurface->m_subSurfaces.lastIndexOf(s);
-                Q_ASSERT(myIndex != -1 && siblingIndex != -1);
-                if (myIndex != siblingIndex + 1)
-                    m_parentSurface->m_subSurfaces.move(myIndex,
-                                                        myIndex > siblingIndex ? siblingIndex + 1
-                                                                               : siblingIndex);
-
-                break;
-            }
-        }
-
-        if (m_parentSurface) {
-            if (!m_parentSurface->stackAfter(item))
-                return false;
-        } else {
-            QQuickItem::stackAfter(item);
-        }
-    } while (false);
-
+    if (m_parentSurface) {
+        if (!m_parentSurface->stackAfter(item))
+            return false;
+    } else {
+        QQuickItem::stackAfter(item);
+    }
     updateSubSurfaceStacking();
-    restackWindowAnimationAbove();
     return true;
 }
 
@@ -3290,13 +3248,17 @@ void SurfaceWrapper::stackToLast()
     if (!parentItem())
         return;
 
+    auto *root = container() ? container()->rootContainer() : nullptr;
+    if (!root)
+        return;
+
     if (m_parentSurface) {
         m_parentSurface->stackToLast();
-        stackAfter(m_parentSurface->stackLastSurface());
+        root->stackingOrder().raiseChild(this);
     } else {
-        auto last = parentItem()->childItems().last();
-        stackAfter(last);
+        root->stackingOrder().raise(this);
     }
+    root->restackSurface(this);
 }
 
 void SurfaceWrapper::stackToFirst()
@@ -3304,27 +3266,44 @@ void SurfaceWrapper::stackToFirst()
     if (!parentItem())
         return;
 
+    auto *root = container() ? container()->rootContainer() : nullptr;
+    if (!root)
+        return;
+
     if (m_parentSurface) {
         m_parentSurface->stackToFirst();
-        stackBefore(m_parentSurface->stackFirstSurface());
+        root->stackingOrder().lowerChild(this);
     } else {
-        auto first = parentItem()->childItems().first();
-        stackBefore(first);
+        root->stackingOrder().lower(this);
     }
+    root->restackSurface(this);
 }
 
 void SurfaceWrapper::restackWindowAnimationAbove()
 {
-    if (m_windowAnimation && parentItem() && m_windowAnimation->parentItem() == parentItem())
-        m_windowAnimation->stackAfter(this);
+    restackAuxiliaryItemAbove(m_windowAnimation);
+}
+
+void SurfaceWrapper::restackAuxiliaryItemAbove(QQuickItem *item)
+{
+    if (!item || !parentItem() || item->parentItem() != parentItem())
+        return;
+    item->setZ(z());
+    item->QQuickItem::stackAfter(this);
 }
 
 void SurfaceWrapper::addSubSurface(SurfaceWrapper *surface)
 {
     Q_ASSERT(!surface->m_parentSurface);
     surface->m_parentSurface = this;
-    surface->updateStackingLayer();
     m_subSurfaces.append(surface);
+    if (auto *root = container() ? container()->rootContainer() : nullptr) {
+        root->stackingOrder().setParent(surface, this);
+        surface->updateStackingLayer();
+        root->restackSurface(surface);
+    } else {
+        surface->updateStackingLayer();
+    }
     surface->ensureAboveParent();
     if (surface->m_type == Type::InputPopup)
         surface->updateVisible();
@@ -3334,6 +3313,8 @@ void SurfaceWrapper::removeSubSurface(SurfaceWrapper *surface)
 {
     Q_ASSERT(surface->m_parentSurface == this);
     surface->m_parentSurface = nullptr;
+    if (auto *root = container() ? container()->rootContainer() : nullptr)
+        root->stackingOrder().setParent(surface, nullptr);
     surface->updateStackingLayer();
     m_subSurfaces.removeOne(surface);
     if (surface->m_type == Type::InputPopup)
@@ -3885,15 +3866,81 @@ void SurfaceWrapper::updateWindowTransitionAnimationSource()
                                        QVariant::fromValue(m_windowTransition->sourceSurface()));
 }
 
-int SurfaceWrapper::effectiveStackingZ() const
+StackingLayer SurfaceWrapper::stackingLayer() const
 {
-    if (m_surfaceRole == SurfaceRole::Overlay)
-        return OVERLAYLAYER;
-    if (m_surfaceRole == SurfaceRole::PrivilegedOverlay)
-        return PRIVILEGEDOVERLAYLAYER;
-    if (m_explicitAlwaysOnTop)
-        return ALWAYSONTOPLAYER;
-    return m_explicitAlwaysOnBottom ? ALWAYSONBOTTOMLAYER : 0;
+    if (m_stackingLayerOverride != StackingLayer::Unset)
+        return m_stackingLayerOverride;
+
+    StackingLayer base = StackingLayer::Unset;
+    for (auto *c = m_container.data(); c; c = c->parentContainer()) {
+        if (c->stackingLayer() != StackingLayer::Unset) {
+            base = c->stackingLayer();
+            break;
+        }
+    }
+    if (base == StackingLayer::Unset)
+        base = StackingLayer::Normal;
+
+    if (base == StackingLayer::Normal) {
+        // A child inherits overlay only when its own role is Normal: an
+        // explicit child role (e.g. OVERLAY) wins over the parent's state.
+        if (m_surfaceRole == SurfaceRole::Normal) {
+            for (auto *p = m_parentSurface; p; p = p->m_parentSurface) {
+                if (p->m_surfaceRole == SurfaceRole::PrivilegedOverlay)
+                    return StackingLayer::PrivilegedOverlay;
+                if (p->m_surfaceRole == SurfaceRole::Overlay)
+                    return StackingLayer::NormalOverlay;
+            }
+        }
+        if (m_surfaceRole == SurfaceRole::PrivilegedOverlay)
+            return StackingLayer::PrivilegedOverlay;
+        if (m_surfaceRole == SurfaceRole::Overlay)
+            return StackingLayer::NormalOverlay;
+        if (m_surfaceRole == SurfaceRole::AlwaysOnTop || m_explicitAlwaysOnTop > 0)
+            return StackingLayer::NormalAlwaysOnTop;
+        if (m_explicitAlwaysOnBottom)
+            return StackingLayer::NormalAlwaysOnBottom;
+        return StackingLayer::Normal;
+    }
+
+    if (base == StackingLayer::Background && isDesktop())
+        return StackingLayer::BackgroundDesktop;
+    if (base == StackingLayer::LayerTop && (isLaunchpad() || isQuickLaunchpad()))
+        return StackingLayer::LayerTopLaunchpad;
+    return base;
+}
+
+void SurfaceWrapper::setStackingLayerOverride(StackingLayer layer)
+{
+    if (m_stackingLayerOverride == layer)
+        return;
+    m_stackingLayerOverride = layer;
+    // The override changes the derived layer directly; updateStackingLayer()
+    // would early-out on unchanged always-on-top flags.
+    applyStackingLayer();
+    for (const auto &sub : std::as_const(m_subSurfaces))
+        sub->updateStackingLayer();
+}
+
+void SurfaceWrapper::syncStackingLayer()
+{
+    applyStackingLayer();
+}
+
+void SurfaceWrapper::applyStackingLayer()
+{
+    const StackingLayer layer = stackingLayer();
+    const int localZ = stackingLocalZ(layer);
+    auto *root = container() ? container()->rootContainer() : nullptr;
+    const bool layerUnchanged = root && root->stackingOrder().contains(this)
+        && root->stackingOrder().layer(this) == layer;
+    if (layerUnchanged && z() == localZ && m_appliedStackingLayer == layer)
+        return;
+
+    m_appliedStackingLayer = layer;
+    QQuickItem::setZ(localZ);
+    if (root)
+        root->restackSurface(this);
 }
 
 void SurfaceWrapper::updateStackingLayer()
@@ -3909,13 +3956,17 @@ void SurfaceWrapper::updateStackingLayer()
     if (newExplicitAlwaysOnTop)
         newExplicitAlwaysOnBottom = false;
 
-    if (m_explicitAlwaysOnTop == newExplicitAlwaysOnTop
-        && m_explicitAlwaysOnBottom == newExplicitAlwaysOnBottom)
-        return;
-
+    const bool flagsChanged = m_explicitAlwaysOnTop != newExplicitAlwaysOnTop
+        || m_explicitAlwaysOnBottom != newExplicitAlwaysOnBottom;
     m_explicitAlwaysOnTop = newExplicitAlwaysOnTop;
     m_explicitAlwaysOnBottom = newExplicitAlwaysOnBottom;
-    setZ(effectiveStackingZ());
+
+    // The role/container can change the layer without changing the explicit
+    // always-on-top flags, so compare the derived layer as well.
+    if (!flagsChanged && stackingLayer() == m_appliedStackingLayer)
+        return;
+
+    applyStackingLayer();
     for (const auto &sub : std::as_const(m_subSurfaces))
         sub->updateStackingLayer();
 }
@@ -4016,25 +4067,35 @@ SurfaceWrapper *SurfaceWrapper::lowestXWaylandSurfaceAbove() const
     if (!parentItem())
         return nullptr;
 
-    const int z = effectiveStackingZ();
+    auto *root = container() ? container()->rootContainer() : nullptr;
+    if (!root)
+        return nullptr;
+
+    const auto &order = root->stackingOrder();
+    const StackingLayer myLayer = stackingLayer();
     SurfaceWrapper *lowest = nullptr;
-    const auto children = parentItem()->childItems();
-    for (auto *item : children) {
-        auto *wrapper = qobject_cast<SurfaceWrapper *>(item);
+    int lowestRank = 0;
+    for (QObject *obj : order.ordered()) {
+        auto *wrapper = qobject_cast<SurfaceWrapper *>(obj);
         if (!wrapper || wrapper == this || wrapper->m_isProxy || wrapper->m_type != Type::XWayland
             || !wrapper->surface() || !wrapper->surface()->mapped()) {
             continue;
         }
+        if (wrapper->parentItem() != parentItem())
+            continue;
 
-        // Children are ordered bottom to top within a layer, so the first
-        // match of the lowest higher layer is the lowest one painted above.
-        const int wrapperZ = wrapper->effectiveStackingZ();
-        if (wrapperZ <= z || (lowest && wrapperZ >= lowest->effectiveStackingZ()))
+        const StackingLayer wrapperLayer = wrapper->stackingLayer();
+        const int wrapperRank = StackingOrder::rank(wrapperLayer);
+        if (wrapperRank <= StackingOrder::rank(myLayer))
+            continue;
+        if (lowest && wrapperRank >= lowestRank)
             continue;
 
         auto *xwaylandSurface = qobject_cast<WXWaylandSurface *>(wrapper->m_shellSurface.data());
-        if (xwaylandSurface && !xwaylandSurface->isBypassManager())
+        if (xwaylandSurface && !xwaylandSurface->isBypassManager()) {
             lowest = wrapper;
+            lowestRank = wrapperRank;
+        }
     }
 
     return lowest;
@@ -4201,17 +4262,6 @@ void SurfaceWrapper::setSurfaceRole(SurfaceRole role)
     const bool wasAlwaysOnTop = alwaysOnTop();
     m_surfaceRole = role;
     updateStackingLayer();
-
-    if (role == SurfaceRole::Overlay || role == SurfaceRole::PrivilegedOverlay) {
-        const int overlayZ = effectiveStackingZ();
-        setZ(overlayZ);
-        for (const auto &sub : std::as_const(m_subSurfaces))
-            sub->setZ(overlayZ);
-    } else if (role == SurfaceRole::Normal) {
-        setZ(effectiveStackingZ());
-        for (const auto &sub : std::as_const(m_subSurfaces))
-            sub->setZ(sub->effectiveStackingZ());
-    }
 
     if (wasAlwaysOnTop != alwaysOnTop())
         Q_EMIT alwaysOnTopChanged(alwaysOnTop());

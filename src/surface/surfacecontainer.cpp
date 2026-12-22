@@ -146,7 +146,6 @@ RootSurfaceContainer *SurfaceContainer::rootContainer() const
     }
 
     auto r = qobject_cast<RootSurfaceContainer *>(root);
-    Q_ASSERT(r);
     return r;
 }
 
@@ -241,6 +240,9 @@ bool SurfaceContainer::doAddSurface(SurfaceWrapper *surface, bool setContainer)
     if (auto p = parentContainer())
         p->addBySubContainer(this, surface);
 
+    if (setContainer)
+        surface->syncStackingLayer();
+
     return true;
 }
 
@@ -251,6 +253,8 @@ bool SurfaceContainer::doRemoveSurface(SurfaceWrapper *surface, bool setContaine
 
     if (setContainer) {
         Q_ASSERT(surface->container() == this);
+        if (auto *root = rootContainer())
+            root->stackingOrder().remove(surface);
         surface->setContainer(nullptr);
         // NOTE: Remove surface form Container will not clear it's parent
     }
