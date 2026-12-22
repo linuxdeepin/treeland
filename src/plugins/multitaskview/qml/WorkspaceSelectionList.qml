@@ -16,11 +16,33 @@ Item {
     required property QtObject dragManager
     required property Multitaskview multitaskview
     readonly property real whRatio: output.outputItem.width / output.outputItem.height
-    readonly property real workspaceDelegateHeight: (root.multitaskview.desktop.config.workspaceThumbHeight + 2 * root.multitaskview.desktop.config.workspaceThumbMargin) / output.outputItem.devicePixelRatio
-    readonly property real workspaceThumbHeight: root.multitaskview.desktop.config.workspaceThumbHeight / output.outputItem.devicePixelRatio
-    readonly property real workspaceThumbMargin: root.multitaskview.desktop.config.workspaceThumbMargin / output.outputItem.devicePixelRatio
-    readonly property real highlightBorderWidth: root.multitaskview.desktop.config.highlightBorderWidth / output.outputItem.devicePixelRatio
-    readonly property real workspaceThumbCornerRadius: root.multitaskview.desktop.config.workspaceThumbCornerRadius / output.outputItem.devicePixelRatio
+
+    // Space reserved for the "create workspace" button on the right side
+    readonly property real reservedWidth: wsCreateBtn.visible ? wsCreateBtn.width + wsCreateBtn.anchors.margins : 0
+
+    // Config values are reference pixel values tuned for 1920x1080.
+    // Scale them proportionally to actual screen dimensions so that
+    // thumbnails maintain a consistent visual ratio at any resolution or DPR,
+    // matching the approach used by deepin-kwin.
+    readonly property real refScreenWidth: 1920
+    readonly property real refScreenHeight: 1080
+    readonly property real widthScale: output.outputItem.width / refScreenWidth
+    readonly property real heightScale: output.outputItem.height / refScreenHeight
+
+    // Overflow guard: if the total strip would exceed the available width
+    // (many workspaces), shrink further so everything still fits.
+    // The ListView is horizontally centered, so reserve space on both sides
+    // to prevent overlap with wsCreateBtn on the right.
+    readonly property real baseDelegateWidth: root.multitaskview.desktop.config.workspaceThumbHeight * heightScale * whRatio + 2 * root.multitaskview.desktop.config.workspaceThumbMargin * widthScale
+    readonly property real overflowScale: (root.width - 2 * reservedWidth) / Math.max(1, root.multitaskview.desktop.workspace.count * baseDelegateWidth)
+
+    readonly property real thumbScale: Math.min(1.0, overflowScale)
+
+    readonly property real workspaceDelegateHeight: (root.multitaskview.desktop.config.workspaceThumbHeight * heightScale + 2 * root.multitaskview.desktop.config.workspaceThumbMargin * widthScale) * thumbScale
+    readonly property real workspaceThumbHeight: root.multitaskview.desktop.config.workspaceThumbHeight * heightScale * thumbScale
+    readonly property real workspaceThumbMargin: root.multitaskview.desktop.config.workspaceThumbMargin * widthScale * thumbScale
+    readonly property real highlightBorderWidth: root.multitaskview.desktop.config.highlightBorderWidth * heightScale * thumbScale
+    readonly property real workspaceThumbCornerRadius: root.multitaskview.desktop.config.workspaceThumbCornerRadius * heightScale * thumbScale
 
 
     height: workspaceDelegateHeight
