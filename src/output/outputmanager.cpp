@@ -67,26 +67,6 @@ bool currentPrimaryMatchesId(RootSurfaceContainer *rootContainer, const QString 
     return rootContainer && outputMatchesId(rootContainer->primaryOutput(), outputId);
 }
 
-void syncRestoredPrimaryOutput(RootSurfaceContainer *rootContainer,
-                               TreelandConfig *config,
-                               Output *outputObject)
-{
-    if (!rootContainer || !config || !outputObject) {
-        return;
-    }
-
-    const QString outputId = outputObject->getOutputId();
-    const QString primaryOutputId = config->primaryOutputId();
-    if (primaryOutputId == outputId) {
-        rootContainer->setPrimaryOutput(outputObject);
-    } else if (rootContainer->primaryOutput()
-               && rootContainer->primaryOutput()->output()
-               && !rootContainer->primaryOutput()->output()->isEnabled()
-               && !currentPrimaryMatchesId(rootContainer, primaryOutputId)) {
-        rootContainer->setPrimaryOutput(outputObject);
-    }
-}
-
 wlr_output_mode *closestOutputMode(WAYLIB_SERVER_NAMESPACE::WOutput *output,
                                    int width,
                                    int height,
@@ -2731,8 +2711,15 @@ void OutputManager::onScreenAdded(Output *output, const QList<SurfaceWrapper *> 
         return;
     }
 
-    if (output->output() && output->output()->isEnabled())
-        syncRestoredPrimaryOutput(m_rootContainer, m_config, output);
+    if (!output->output() || !output->output()->isEnabled())
+        return;
+
+    auto *primary = m_rootContainer->primaryOutput();
+    if (output->getOutputId() == m_config->primaryOutputId()
+        || (primary && primary->output() && !primary->output()->isEnabled()
+            && !m_powerOffOutputs.contains(primary->output()->handle()))) {
+        m_rootContainer->setPrimaryOutput(output);
+    }
 }
 
 bool OutputManager::onScreenRemoved(Output *output,
