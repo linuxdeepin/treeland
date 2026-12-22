@@ -145,7 +145,7 @@ void Workspace::addSurface(SurfaceWrapper *surface, int workspaceId)
     model->addSurface(surface);
     m_surfaces->addSurface(surface);
 
-    surface->setHasInitializeContainer(true);
+    surface->setInitialized(true);
 }
 
 void Workspace::addSurface(SurfaceWrapper *surface)
@@ -188,7 +188,7 @@ void Workspace::removeSurface(SurfaceWrapper *surface)
 
     from->removeSurface(surface);
     m_surfaces->removeSurface(surface);
-    surface->setHasInitializeContainer(false);
+    surface->setInitialized(false);
 }
 
 int Workspace::modelIndexOfSurface(SurfaceWrapper *surface) const

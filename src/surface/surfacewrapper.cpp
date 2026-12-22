@@ -1895,32 +1895,6 @@ void SurfaceWrapper::updateVisible()
     setVisible(isVisible);
 }
 
-void SurfaceWrapper::updateSubSurfaceStacking()
-{
-    // Fallback for the raw QtQuick path (non-SurfaceWrapper sibling): keep the
-    // children stacked above their parent in m_subSurfaces order.
-    QQuickItem *last = this;
-    for (auto *surface : std::as_const(m_subSurfaces)) {
-        if (surface->parentItem() != parentItem())
-            continue;
-        surface->QQuickItem::stackAfter(last);
-        last = surface->stackLastSurface();
-    }
-}
-
-void SurfaceWrapper::ensureAboveParent()
-{
-    if (!m_parentSurface)
-        return;
-    if (!parentItem() || parentItem() != m_parentSurface->parentItem())
-        return;
-    auto *root = rootContainer();
-    if (!root)
-        return;
-    root->stackingOrder().setParent(this, m_parentSurface);
-    updateStackingLayer();
-}
-
 void SurfaceWrapper::updateClipRect()
 {
     if (!clip() || !window())
@@ -1958,9 +1932,9 @@ void SurfaceWrapper::tryFlushPendingActivation()
     if (!m_pendingActivation)
         return;
 
-    if (!hasInitializeContainer()) {
+    if (!hasInitialized()) {
         connect(this,
-                &SurfaceWrapper::hasInitializeContainerChanged,
+                &SurfaceWrapper::initializedChanged,
                 this,
                 &SurfaceWrapper::tryFlushPendingActivation,
                 Qt::SingleShotConnection);
@@ -3194,24 +3168,6 @@ void SurfaceWrapper::closeSurface()
     m_shellSurface->close();
 }
 
-SurfaceWrapper *SurfaceWrapper::stackFirstSurface() const
-{
-    return m_subSurfaces.isEmpty() ? const_cast<SurfaceWrapper *>(this)
-                                   : m_subSurfaces.first()->stackFirstSurface();
-}
-
-SurfaceWrapper *SurfaceWrapper::stackLastSurface() const
-{
-    if (auto *parent = parentItem()) {
-        for (auto it = m_subSurfaces.crbegin(); it != m_subSurfaces.crend(); ++it) {
-            auto *surface = *it;
-            if (surface->parentItem() == parent)
-                return surface->stackLastSurface();
-        }
-    }
-    return const_cast<SurfaceWrapper *>(this);
-}
-
 bool SurfaceWrapper::hasChild(SurfaceWrapper *child) const
 {
     for (auto s : std::as_const(m_subSurfaces)) {
@@ -3245,9 +3201,9 @@ bool SurfaceWrapper::stackBefore(QQuickItem *item)
         if (!m_parentSurface->stackBefore(item))
             return false;
     } else {
+        // Raw QtQuick fallback: no root / non-wrapper sibling.
         QQuickItem::stackBefore(item);
     }
-    updateSubSurfaceStacking();
     return true;
 }
 
@@ -3274,9 +3230,9 @@ bool SurfaceWrapper::stackAfter(QQuickItem *item)
         if (!m_parentSurface->stackAfter(item))
             return false;
     } else {
+        // Raw QtQuick fallback: no root / non-wrapper sibling.
         QQuickItem::stackAfter(item);
     }
-    updateSubSurfaceStacking();
     return true;
 }
 
@@ -3884,9 +3840,9 @@ void SurfaceWrapper::setXwaylandPositionFromSurface(bool value)
     m_xwaylandPositionFromSurface = value;
 }
 
-bool SurfaceWrapper::hasInitializeContainer() const
+bool SurfaceWrapper::hasInitialized() const
 {
-    return m_hasActiveCapability.testFlag(ActiveControlState::HasInitializeContainer);
+    return m_hasActiveCapability.testFlag(ActiveControlState::Initialized);
 }
 
 bool SurfaceWrapper::hasFocusCapability() const
@@ -3894,12 +3850,12 @@ bool SurfaceWrapper::hasFocusCapability() const
     return m_focusControlStates == FocusControlState::Full;
 }
 
-void SurfaceWrapper::setHasInitializeContainer(bool value)
+void SurfaceWrapper::setInitialized(bool value)
 {
-    if (hasInitializeContainer() == value)
+    if (hasInitialized() == value)
         return;
-    updateHasActiveCapability(ActiveControlState::HasInitializeContainer, value);
-    Q_EMIT hasInitializeContainerChanged();
+    updateHasActiveCapability(ActiveControlState::Initialized, value);
+    Q_EMIT initializedChanged();
 
     if (m_prelaunchSplash && value) {
         // Start open animation when container initialized
@@ -3995,11 +3951,6 @@ bool SurfaceWrapper::isCaptureMask() const
     return m_isCaptureMask;
 }
 
-void SurfaceWrapper::syncStackingLayer()
-{
-    applyStackingLayer();
-}
-
 void SurfaceWrapper::applyStackingLayer()
 {
     const StackingLayer layer = stackingLayer();
@@ -4069,7 +4020,7 @@ void SurfaceWrapper::onXWaylandRequestActivate()
     }
 
     WSeat *seat = xwaylandSurface->xwayland() ? xwaylandSurface->xwayland()->seat() : nullptr;
-    if (!surface() || !surface()->mapped() || !hasInitializeContainer()) {
+    if (!surface() || !surface()->mapped() || !hasInitialized()) {
         setPendingActivation(seat);
         if (surface() && surface()->mapped())
             tryFlushPendingActivation();

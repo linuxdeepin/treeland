@@ -37,21 +37,19 @@ commit，等待生产 compositor 的 `configure`，ack 后才 attach buffer。fi
 
 该 buffer commit 进入 wlroots native layer-shell；waylib `WLayerShell` 创建
 `WLayerSurface`，`ShellHandler::onLayerSurfaceAdded()` 为同一 surface 创建 `SurfaceWrapper`，
-并由 `updateLayerSurfaceContainer()` 放入 Treeland top layer 对应的 output container。测试通过
-compositor-thread bridge 读取此真实 wrapper、其 `WLayerSurface` 属性和 container 归属。
+并由 `updateLayerSurfaceBand()` 归入 Treeland 对应的 layer band 与 output 归属。测试通过
+compositor-thread bridge 读取此真实 wrapper、其 `WLayerSurface` 属性、`ownsOutput()` 与 stacking band。
 
 top layer 的 exclusive keyboard interactivity 经生产 focus 规则使该 wrapper 成为默认 seat 的
 keyboard focus。之后同一 client 的 `set_layer(overlay)` commit 触发 waylib 的 `layerChanged`；
-`ShellHandler` 将原 wrapper 移至 overlay container。上述映射、container placement、focus 与
+`ShellHandler` 将原 wrapper 的 band 切到 overlay。上述映射、band placement、focus 与
 迁移构成 E 级业务链路；configure/ack、exclusive-edge 与 destroy 仅证明协议/生命周期，属于 P。
 
 output 移除用例不伪造事件：compositor 线程直接 `wlr_output_destroy()` 一个 real headless
 output，走的是与 DRM 拔出、VT 切换相同的 `WBackend::outputRemoved()` →
 `OutputManager::outputRemoved()` → `RootSurfaceContainer::removeOutput()` 链。浮动 surface 的
-`WLayerSurface::output()` 恒为 `nullptr`，正是 `LayerSurfaceContainer::removeOutput()` 判定的
-「迁移到主屏」条件；主屏切换若晚于 per-output 容器拆除，就会在
-`addSurfaceToContainer()` 的 `Q_ASSERT(container)` abort（本用例在未修复版本上稳定复现
-`ASSERT: "container"`，修复后通过）。
+`WLayerSurface::output()` 恒为 `nullptr`，正是 `RootSurfaceContainer::removeOutput()` 判定的
+「迁移到主屏」条件。
 
 同一个用例还盯住主屏移除的另外两个结果：`OutputManager::onScreenRemoved()` 必须把该屏上的
 普通窗口迁移到剩余主屏（否则窗口坐标停在已删除屏的坐标系、`ownsOutput` 被置空后不可见），

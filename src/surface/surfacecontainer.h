@@ -12,7 +12,6 @@
 
 #include <functional>
 
-Q_MOC_INCLUDE("core/rootsurfacecontainer.h")
 
 template<typename T>
 class ObjectListModel : public QAbstractListModel
@@ -193,50 +192,3 @@ private:
     std::map<SurfaceWrapper *, Property> m_properties;
 };
 
-class Output;
-class RootSurfaceContainer;
-
-// Root of the flat surface scene: every top-level SurfaceWrapper is a direct
-// child item of the RootSurfaceContainer, which owns the surface registry and
-// the explicit stacking table. See docs/surface-stacking-design.md (stage 2B).
-class SurfaceContainer : public QQuickItem
-{
-    Q_OBJECT
-    Q_PROPERTY(SurfaceListModel* model READ model CONSTANT FINAL)
-    Q_PROPERTY(RootSurfaceContainer* root READ rootContainer CONSTANT FINAL)
-    QML_ANONYMOUS
-
-public:
-    explicit SurfaceContainer(QQuickItem *parent = nullptr);
-    ~SurfaceContainer() override;
-
-    RootSurfaceContainer *rootContainer() const;
-    void setQmlEngine(QQmlEngine *engine);
-
-    virtual void addSurface(SurfaceWrapper *surface);
-    virtual void removeSurface(SurfaceWrapper *surface);
-
-    virtual void addOutput(Output *output);
-    virtual void removeOutput(Output *output);
-
-    const QList<SurfaceWrapper *> &surfaces() const
-    {
-        return m_model->surfaces();
-    }
-
-    SurfaceListModel *model() const
-    {
-        return m_model;
-    }
-
-Q_SIGNALS:
-    void surfaceAdded(SurfaceWrapper *surface);
-    void surfaceRemoved(SurfaceWrapper *surface);
-
-protected:
-    void ensureQmlContext();
-
-    SurfaceListModel *m_model = nullptr;
-};
-
-Q_DECLARE_OPAQUE_POINTER(Output*)

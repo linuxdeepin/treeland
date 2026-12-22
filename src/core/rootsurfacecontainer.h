@@ -34,9 +34,10 @@ public:
     explicit OutputListModel(QObject *parent = nullptr);
 };
 
-class RootSurfaceContainer : public SurfaceContainer
+class RootSurfaceContainer : public QQuickItem
 {
     Q_OBJECT
+    Q_PROPERTY(SurfaceListModel* model READ model CONSTANT FINAL)
     Q_PROPERTY(WAYLIB_SERVER_NAMESPACE::WOutputLayout *outputLayout READ outputLayout CONSTANT FINAL)
     Q_PROPERTY(WAYLIB_SERVER_NAMESPACE::WCursor *cursor READ cursor CONSTANT FINAL)
     Q_PROPERTY(Output *primaryOutput READ primaryOutput WRITE setPrimaryOutput NOTIFY primaryOutputChanged FINAL)
@@ -46,8 +47,17 @@ public:
     explicit RootSurfaceContainer(QQuickItem *parent);
     ~RootSurfaceContainer() override;
 
-
     void init(WServer *server);
+
+    void setQmlEngine(QQmlEngine *engine);
+    const QList<SurfaceWrapper *> &surfaces() const
+    {
+        return m_model->surfaces();
+    }
+    SurfaceListModel *model() const
+    {
+        return m_model;
+    }
 
     SurfaceWrapper *getSurface(WSurface *surface) const;
     SurfaceWrapper *getSurface(WToplevelSurface *surface) const;
@@ -83,9 +93,9 @@ public:
     void setPrimaryOutput(Output *output);
     const QList<Output *> &outputs() const;
 
-    void addOutput(Output *output) override;
+    void addOutput(Output *output);
     void addOutput(Output *output, bool addToLayout);
-    void removeOutput(Output *output) override;
+    void removeOutput(Output *output);
 
     // TODO(Lyn): These global move/resize interfaces should eventually be moved into the Seat
     //       object (or SeatSurfaceManager), since move/resize state is inherently per-seat.
@@ -104,8 +114,8 @@ public:
     void ensureSurfaceNormalPositionValid(SurfaceWrapper *surface);
 
     // Global stacking order. Every top-level surface registers here when it is
-    // added to a band container, and every raise/lower/insert request goes
-    // through this table so ordering never depends on childItems() indices.
+    // added, and every raise/lower/insert request goes through this table so
+    // ordering never depends on childItems() indices.
     StackingOrder &stackingOrder() { return m_stackingOrder; }
     const StackingOrder &stackingOrder() const { return m_stackingOrder; }
     void restackSurface(SurfaceWrapper *surface);
@@ -116,13 +126,15 @@ public Q_SLOTS:
     void cancelMoveResize(SurfaceWrapper *surface);
 
 Q_SIGNALS:
+    void surfaceAdded(SurfaceWrapper *surface);
+    void surfaceRemoved(SurfaceWrapper *surface);
     void primaryOutputChanged();
     void cursorOutputChanged(Output *output);
     void moveResizeFinised(SurfaceWrapper *surface);
 
 public:
-    void addSurface(SurfaceWrapper *surface) override;
-    void removeSurface(SurfaceWrapper *surface) override;
+    void addSurface(SurfaceWrapper *surface);
+    void removeSurface(SurfaceWrapper *surface);
 
     bool filterSurfaceGeometryChanged(SurfaceWrapper *surface,
                                       QRectF &newGeometry,
@@ -153,6 +165,7 @@ private:
     void setupSurfaceRequestHandlers(SurfaceWrapper *surface);
     WSeat *determineSeatForRequest(SurfaceWrapper *surface);
 
+    SurfaceListModel *m_model = nullptr;
     WOutputLayout *m_outputLayout = nullptr;
     std::unique_ptr<WAYLIB_SERVER_NAMESPACE::WListenerOwner> m_outputLayoutListenerOwner;
     OutputListModel *m_outputModel = nullptr;

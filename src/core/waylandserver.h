@@ -131,7 +131,6 @@ class ShellActionExecutor;
 class ShortcutController;
 class ShortcutManagerV3;
 class ShortcutRunner;
-class SurfaceContainer;
 class SurfaceWrapper;
 class TreelandConfig;
 class TreelandUserConfig;

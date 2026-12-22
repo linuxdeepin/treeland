@@ -40,7 +40,7 @@
 - 真实窗口尺寸取 splash 的默认 `800 × 600`。尺寸不一致时生产代码走 `GeometryAnimation`，
   其 `ready()` 依赖 `ShaderEffectSource::onScheduledUpdateCompleted`，headless 的 software
   renderer 不调度该更新，splash item 永远不会销毁；同尺寸提交直接走 `completeSplashTransition`。
-- 等待都基于生产状态或信号：wrapper 用 `SurfaceContainer::surfaceAdded`，转换用
+- 等待都基于生产状态或信号：wrapper 用 `Workspace::surfaceAdded`，转换用
   `type()` + `prelaunchSplash()` 轮询，预览用 `thumbnailReveal`/`listReveal` 与 QML binding 结果轮询，
   纹理用 `QFutureWatcher::finished`；轮询均有帧数上限。
 

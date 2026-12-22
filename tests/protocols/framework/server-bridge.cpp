@@ -83,7 +83,7 @@ WOutput *add_headless_output(WBackend *backend, bool startBackend, int width, in
     // OutputManager registers the output in RootSurfaceContainer and
     // WOutputLayout once its DConfig finishes; exposing a wl_output global
     // before then lets clients target an output unknown to OutputManager and
-    // LayerSurfaceContainer.
+    // to the layer-surface band assignment.
     if (startBackend)
         wlr_output_create_global(output, woutput->server()->handle());
     return woutput;

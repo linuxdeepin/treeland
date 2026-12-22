@@ -741,7 +741,7 @@ Run `treeland-debug <command>` for any of the following.
 | `tree` | Print the complete layout tree (human-readable by default; `--json` for JSON). |
 | `cursor` | Print the cursor position, xdotool-style: `x:100 y:50 window:93824992268800`. |
 | `windows` | List every window (table, or JSON with `--json`): id, shell type, appId, state, active/minimized, outputs, geometry. |
-| `window <id\|appId>` | Show one window in full, xwininfo-style: shell type, container, layer/z, workspace, state, outputs, geometry, SSD rects, frame counter, damage, input and opaque regions. |
+| `window <id\|appId>` | Show one window in full, xwininfo-style: shell type, session, layer (name + global z), workspace, state, outputs, geometry, SSD rects, frame counter, damage, input and opaque regions. |
 | `clients` | List connected Wayland clients and the windows each owns. |
 | `idle` | Show the idle state (time since the last input activity), whether idle is inhibited, and every idle-inhibit source (window/idle-inhibitor or screensaver) holding it off. |
 | `shortcuts` | List the registered shortcuts (key bindings and touchpad gestures). |

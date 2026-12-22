@@ -36,7 +36,8 @@ OutputListModel::OutputListModel(QObject *parent)
 }
 
 RootSurfaceContainer::RootSurfaceContainer(QQuickItem *parent)
-    : SurfaceContainer(parent)
+    : QQuickItem(parent)
+    , m_model(new SurfaceListModel(this))
     , m_outputModel(new OutputListModel(this))
     , m_cursor(new WCursor(this))
 {
@@ -45,9 +46,21 @@ RootSurfaceContainer::RootSurfaceContainer(QQuickItem *parent)
 
 RootSurfaceContainer::~RootSurfaceContainer()
 {
+    if (!m_model->surfaces().isEmpty()) {
+        qCCritical(lcTlSurface)
+            << "RootSurfaceContainer destroyed with surfaces still attached:" << m_model->surfaces();
+    }
     // Clean up per-seat containers
     qDeleteAll(m_seatContainers);
     m_seatContainers.clear();
+}
+
+void RootSurfaceContainer::setQmlEngine(QQmlEngine *engine)
+{
+    const auto *context = engine->contextForObject(this);
+    if (!context) {
+        engine->setContextForObject(this, engine->rootContext());
+    }
 }
 
 void RootSurfaceContainer::init(WServer *server)
@@ -202,11 +215,8 @@ void RootSurfaceContainer::addOutput(Output *output, bool addToLayout)
             m_outputLayout->autoAdd(native);
     }
 
-    // Register all outputs (including primary and proxy/copy).
-    SurfaceContainer::addOutput(output);
-
-    // Layer surfaces are re-entered by LayerSurfaceContainer::addOutput
-    // which calls setOutputs. Skip them here to avoid double re-enter.
+    // Layer surfaces are re-homed by ShellHandler::updateLayerSurfaceBand()
+    // which sets their outputs. Skip them here to avoid double re-enter.
     for (auto s : std::as_const(surfaces())) {
         if (s->type() == SurfaceWrapper::Type::Layer)
             continue;
@@ -245,8 +255,8 @@ void RootSurfaceContainer::onOutputActiveChanged()
     // itself happens once: a later activation does not move the pointer.
     placeCursorOnPrimaryOutput();
 
-    // Layer surfaces keep the outputs their OutputLayerSurfaceContainer gave
-    // them: updateSurfaceOutputs() intersects their geometry without filtering
+    // Layer surfaces keep the outputs their band assignment gave them:
+    // updateSurfaceOutputs() intersects their geometry without filtering
     // disabled outputs, so calling it here would put a layer surface back on an
     // output that is still off. Skip them here for the same reason as the loop in
     // addOutput() above.
@@ -398,7 +408,8 @@ void RootSurfaceContainer::addSurface(SurfaceWrapper *surface)
 
     surface->setParent(this);
 
-    SurfaceContainer::addSurface(surface);
+    m_model->addSurface(surface);
+    Q_EMIT surfaceAdded(surface);
 
     // Each wrapper enters a fixed band; the band is recomputed from type/state
     // and the table keeps it sorted.
@@ -423,9 +434,6 @@ void RootSurfaceContainer::addSurface(SurfaceWrapper *surface)
         });
 
         updateSurfaceOutputs(surface, SurfaceWrapper::OutputsUpdateReason::SurfaceAdded);
-    } else {
-        // Layer surfaces get their output ownership from the per-output layer
-        // bookkeeping in ShellHandler / SessionOutput.
     }
 
     surface->updateStackingLayer();
@@ -448,8 +456,9 @@ void RootSurfaceContainer::removeSurface(SurfaceWrapper *surface)
             sh->workspaceForSurface(surface)->removeSurface(surface);
         }
     }
-    surface->setHasInitializeContainer(false);
-    SurfaceContainer::removeSurface(surface);
+    surface->setInitialized(false);
+    m_model->removeSurface(surface);
+    Q_EMIT surfaceRemoved(surface);
     // parentItem() is intentionally kept so a running close animation can
     // still sample the wrapper through its ShaderEffectSource.
 }

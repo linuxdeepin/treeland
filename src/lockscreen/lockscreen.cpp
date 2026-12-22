@@ -425,7 +425,7 @@ void LockScreen::onLockSurfaceAdded(WSessionLockSurface *surface)
 
     m_root->addSurface(wrapper);
     wrapper->setHiddenByLockScreen(!isVisible());
-    wrapper->setHasInitializeContainer(true);
+    wrapper->setInitialized(true);
 
     // Lock surfaces have no Activate capability, so ask for focus directly
     // once mapped; its INT_MAX priority keeps lower-priority surfaces from
