@@ -78,7 +78,8 @@ private Q_SLOTS:
         // the output it sits on. It has to land centered on the remaining
         // output instead of on the edge of the remaining layout.
         QVERIFY(configured->geometry().contains(placed));
-        root->removeOutput(configured);
+        wlr_output_destroy(configured->output()->handle());
+        QTRY_COMPARE_WITH_TIMEOUT(root->primaryOutput(), other, 5s);
         QTRY_VERIFY_WITH_TIMEOUT(!other->geometry().isEmpty(), 5s);
         QTRY_COMPARE_WITH_TIMEOUT(root->cursor()->position(), other->geometry().center(), 5s);
     }
