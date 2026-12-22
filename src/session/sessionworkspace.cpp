@@ -22,7 +22,7 @@ SessionWorkspace::SessionWorkspace(Session *session, WaylandServer *runtime)
     , m_workspace(new Workspace(runtime->rootSurfaceContainer(), session->config()))
     , m_protocolIdPrefix(QUuid::createUuid().toByteArray(QUuid::WithoutBraces))
 {
-    m_workspace->setZ(RootSurfaceContainer::NormalZOrder);
+    m_workspace->setZ(stackingZ(StackingLayer::Normal));
     m_workspace->setSize(runtime->rootSurfaceContainer()->size());
     deactivate();
     initializeActiveState();

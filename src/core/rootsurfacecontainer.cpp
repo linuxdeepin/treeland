@@ -148,14 +148,12 @@ void RootSurfaceContainer::restackSurface(SurfaceWrapper *surface)
     if (!parent)
         return;
 
-    // Keep QtQuick's insertion order in sync with the stacking table so the
-    // painting order inside one band is the explicit one, not childItems()
-    // creation order. Only SurfaceWrapper siblings are reordered; auxiliary
-    // items (window animations) are re-stacked above their target afterwards.
-    // Skip everything when the QtQuick order already matches the table: this
-    // avoids an O(n^2) reshuffle on every restack.
+    // Cross-band order is guaranteed by the global z. Only the single band of
+    // the target wrapper needs its QtQuick insertion order synced, so switching
+    // focus does not dirty every band/window on the root.
+    const StackingLayer band = m_stackingOrder.layer(surface);
     QList<SurfaceWrapper *> desired;
-    for (QObject *obj : m_stackingOrder.ordered()) {
+    for (QObject *obj : m_stackingOrder.orderedInLayer(band)) {
         if (auto *wrapper = qobject_cast<SurfaceWrapper *>(obj)) {
             if (wrapper->parentItem() == parent)
                 desired.append(wrapper);
@@ -172,11 +170,11 @@ void RootSurfaceContainer::restackSurface(SurfaceWrapper *surface)
     }
     // A window animation or another auxiliary item may sit between two wrappers
     // while the wrapper order itself is already right; in that case only the
-    // animation needs to move above its target.
+    // auxiliary items need to be moved relative to their targets.
     if (current == desired) {
         for (SurfaceWrapper *wrapper : std::as_const(desired)) {
-            if (wrapper->hasWindowAnimation())
-                wrapper->restackWindowAnimationAbove();
+            if (wrapper->hasAuxiliaryItems())
+                wrapper->restackAuxiliaryItems();
         }
         return;
     }
@@ -188,7 +186,7 @@ void RootSurfaceContainer::restackSurface(SurfaceWrapper *surface)
         previous = wrapper;
     }
     for (SurfaceWrapper *wrapper : std::as_const(desired))
-        wrapper->restackWindowAnimationAbove();
+        wrapper->restackAuxiliaryItems();
 }
 
 void RootSurfaceContainer::addOutput(Output *output)
@@ -204,8 +202,7 @@ void RootSurfaceContainer::addOutput(Output *output, bool addToLayout)
             m_outputLayout->autoAdd(native);
     }
 
-    // Register all outputs (including primary and proxy/copy) to ensure
-    // LayerSurfaceContainer is initialized for every active display.
+    // Register all outputs (including primary and proxy/copy).
     SurfaceContainer::addOutput(output);
 
     // Layer surfaces are re-entered by LayerSurfaceContainer::addOutput
@@ -1054,7 +1051,7 @@ QQuickItem *RootSurfaceContainer::ensureEdgeTilePreview()
 
     m_edgeTilePreview = engine->createEdgeTilePreview(this);
     if (m_edgeTilePreview)
-        m_edgeTilePreview->setZ(OverlayZOrder);
+        m_edgeTilePreview->setZ(stackingZ(StackingLayer::Normal));
     return m_edgeTilePreview;
 }
 
@@ -1079,14 +1076,23 @@ void RootSurfaceContainer::updateEdgeTilePreview(SurfaceWrapper::TileMode mode, 
     // Use the dragged surface's current geometry as the animation starting
     // point, so the preview grows from the window (mirrors KWin's outline).
     QRectF sourceGeo;
+    SurfaceWrapper *draggedSurface = nullptr;
     if (auto *container = getSeatContainerOrDefault(seat)) {
-        if (SurfaceWrapper *surface = container->moveResizeSurface())
-            sourceGeo = surface->geometry();
+        draggedSurface = container->moveResizeSurface();
+        if (draggedSurface)
+            sourceGeo = draggedSurface->geometry();
     }
 
     preview->setProperty("sourceGeometry", QVariant::fromValue(sourceGeo));
     preview->setProperty("targetGeometry", QVariant::fromValue(geo));
     preview->setVisible(true);
+    // Follow the dragged window's band and sit directly below it, so the
+    // preview never covers the window being dragged.
+    if (draggedSurface) {
+        preview->setZ(draggedSurface->z());
+        if (preview->parentItem() == draggedSurface->parentItem())
+            preview->stackBefore(draggedSurface);
+    }
 }
 
 void RootSurfaceContainer::detectEdgeTilingForSeat(WSeat *seat)

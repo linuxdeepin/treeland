@@ -46,23 +46,6 @@ public:
     explicit RootSurfaceContainer(QQuickItem *parent);
     ~RootSurfaceContainer() override;
 
-    enum ContainerZOrder
-    {
-        BackgroundZOrder = -2,
-        BottomZOrder = -1,
-        NormalZOrder = 0,
-        MultitaskviewZOrder = 1,
-        TopZOrder = 2,
-        OverlayZOrder = 3,
-        TaskBarZOrder = 4,
-        MenuBarZOrder = 4,
-        PopupZOrder = 5,
-        CaptureLayerZOrder = 6,
-        LockScreenZOrder = 7,
-        GlobalOverlayZOrder = 100,
-        SnapMaskLayerZOrder = 180,
-        PrivilegedOverlayZOrder = 200, // Privileged overlay, above lock screen & lock screen popups
-    };
 
     void init(WServer *server);
 
@@ -137,10 +120,11 @@ Q_SIGNALS:
     void cursorOutputChanged(Output *output);
     void moveResizeFinised(SurfaceWrapper *surface);
 
-private:
+public:
     void addSurface(SurfaceWrapper *surface) override;
     void removeSurface(SurfaceWrapper *surface) override;
 
+private:
     void addBySubContainer(SurfaceContainer *, SurfaceWrapper *surface) override;
     void removeBySubContainer(SurfaceContainer *, SurfaceWrapper *surface) override;
 

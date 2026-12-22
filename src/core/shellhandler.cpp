@@ -93,28 +93,28 @@ ShellHandler::ShellHandler(RootSurfaceContainer *rootContainer, [[maybe_unused]]
         "Owned by Session");
     qRegisterMetaType<ForeignToplevelManagerInterfaceV3::PreviewDirection>();
 
-    m_backgroundContainer->setZ(RootSurfaceContainer::BackgroundZOrder);
     m_backgroundContainer->setStackingLayer(StackingLayer::Background);
+    m_backgroundContainer->setZ(stackingZ(StackingLayer::Background));
     m_backgroundContainer->setObjectName(QStringLiteral("BackgroundContainer"));
-    m_bottomContainer->setZ(RootSurfaceContainer::BottomZOrder);
     m_bottomContainer->setStackingLayer(StackingLayer::Bottom);
+    m_bottomContainer->setZ(stackingZ(StackingLayer::Bottom));
     m_bottomContainer->setObjectName(QStringLiteral("BottomContainer"));
-    m_workspace->setZ(RootSurfaceContainer::NormalZOrder);
+    m_workspace->setZ(stackingZ(StackingLayer::Normal));
     m_workspace->setObjectName(QStringLiteral("WorkspaceContainer"));
-    m_topContainer->setZ(RootSurfaceContainer::TopZOrder);
     m_topContainer->setStackingLayer(StackingLayer::LayerTop);
+    m_topContainer->setZ(stackingZ(StackingLayer::LayerTop));
     m_topContainer->setObjectName(QStringLiteral("TopContainer"));
-    m_overlayContainer->setZ(RootSurfaceContainer::OverlayZOrder);
     m_overlayContainer->setStackingLayer(StackingLayer::LayerOverlay);
+    m_overlayContainer->setZ(stackingZ(StackingLayer::LayerOverlay));
     m_overlayContainer->setObjectName(QStringLiteral("OverlayContainer"));
-    m_popupContainer->setZ(RootSurfaceContainer::PopupZOrder);
     m_popupContainer->setStackingLayer(StackingLayer::Popup);
+    m_popupContainer->setZ(stackingZ(StackingLayer::Popup));
     m_popupContainer->setObjectName(QStringLiteral("PopupContainer"));
-    m_privilegedOverlayContainer->setZ(RootSurfaceContainer::PrivilegedOverlayZOrder);
     m_privilegedOverlayContainer->setStackingLayer(StackingLayer::PrivilegedOverlay);
+    m_privilegedOverlayContainer->setZ(stackingZ(StackingLayer::PrivilegedOverlay));
     m_privilegedOverlayContainer->setObjectName(QStringLiteral("PrivilegedOverlayContainer"));
-    m_snapMaskContainer->setZ(RootSurfaceContainer::SnapMaskLayerZOrder);
     m_snapMaskContainer->setStackingLayer(StackingLayer::SnapMask);
+    m_snapMaskContainer->setZ(stackingZ(StackingLayer::SnapMask));
     m_snapMaskContainer->setObjectName(QStringLiteral("SnapMaskContainer"));
 #ifndef DISABLE_XWAYLAND
     connect(m_rootSurfaceContainer->outputModel(),
@@ -399,7 +399,7 @@ void ShellHandler::init(WServer *server, WSeat *seat)
     }
 
     auto *overlay = QQuickOverlay::overlay(m_rootSurfaceContainer->window());
-    overlay->setZ(RootSurfaceContainer::GlobalOverlayZOrder);
+    overlay->setZ(stackingZ(StackingLayer::GlobalOverlay));
     overlay->setParentItem(m_rootSurfaceContainer);
 }
 
@@ -674,9 +674,8 @@ void ShellHandler::onXdgPopupSurfaceAdded(WXdgPopupSurface *surface)
         ancestorContainer = ancestorContainer->parentItem();
     }
     if (ancestorContainer && ancestorContainer->z() > m_popupContainer->z()) {
-        // Place the popup in the parent's container so it paints above the
-        // parent; the stacking order keeps it at the top of that container.
-        wrapper->setStackingLayerOverride(StackingLayer::Popup);
+        // Popup band already falls back to max(Popup, parent band) in
+        // SurfaceWrapper::stackingLayer(), so no temporary override is needed.
         parentWrapper->container()->addSurface(wrapper);
     } else {
         m_popupContainer->addSurface(wrapper);
@@ -1161,10 +1160,6 @@ void ShellHandler::updateLayerSurfaceContainer(SurfaceWrapper *surface)
     auto layer = qobject_cast<WLayerSurface *>(surface->shellSurface());
     Q_ASSERT(layer);
 
-    // The desktop/launchpad override only applies to the layer it was set for;
-    // a later set_layer must not keep the stale override.
-    surface->setStackingLayerOverride(StackingLayer::Unset);
-
     if (auto oldContainer = surface->container())
         oldContainer->removeSurface(surface);
 
@@ -1172,18 +1167,14 @@ void ShellHandler::updateLayerSurfaceContainer(SurfaceWrapper *surface)
     case WLayerSurface::LayerType::Background:
         m_backgroundContainer->addSurface(surface);
         // wlr-layer-shell leaves the order inside one layer to the compositor.
-        // Keep the DDE desktop (icon canvas) above other background surfaces,
-        // such as third-party wallpapers, whatever order they were mapped in.
-        if (surface->isDesktop())
-            surface->setStackingLayerOverride(StackingLayer::BackgroundDesktop);
+        // The DDE desktop (icon canvas) is derived from isDesktop() and is
+        // placed above other background surfaces, whatever order they mapped in.
         break;
     case WLayerSurface::LayerType::Bottom:
         m_bottomContainer->addSurface(surface);
         break;
     case WLayerSurface::LayerType::Top:
         m_topContainer->addSurface(surface);
-        if (surface->isLaunchpad() || surface->isQuickLaunchpad())
-            surface->setStackingLayerOverride(StackingLayer::LayerTopLaunchpad);
         break;
     case WLayerSurface::LayerType::Overlay:
         m_overlayContainer->addSurface(surface);

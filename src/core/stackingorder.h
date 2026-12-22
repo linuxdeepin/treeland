@@ -7,52 +7,161 @@
 #include <QObject>
 #include <QPointer>
 
-// Explicit visual band of a surface. Values are ordered: a higher value paints
-// above every lower one, regardless of which QtQuick parent hosts the item.
-// Stage 1 has no flattening yet, so stackingLocalZ() keeps the per-container
-// QtQuick z values identical to the old ContainerZOrder/role scheme.
+// Explicit visual band of a surface. The enum values are the global step-based
+// QtQuick z (band * 100) so a higher band always paints above every lower one,
+// regardless of which item hosts it. Same-band auxiliary items use the band z
+// plus a small sub-slot offset (Capture mask, LockScreen login view).
 enum class StackingLayer : int
 {
     Unset = -1,
     Background = 0,
-    BackgroundDesktop,
-    Bottom,
-    NormalAlwaysOnBottom,
-    Normal,
-    NormalAlwaysOnTop,
-    NormalOverlay,
-    LayerTopLaunchpad,
-    LayerTop,
-    LayerOverlay,
-    Popup,
-    Capture,
-    LockScreen,
-    SnapMask,
-    PrivilegedOverlay,
+    BackgroundDesktop = 100,
+    Bottom = 200,
+    NormalAlwaysOnBottom = 300,
+    Normal = 400,
+    NormalAlwaysOnTop = 500,
+    NormalOverlay = 600,
+    DesktopUi = 700,
+    LayerTopLaunchpad = 800,
+    LayerTop = 900,
+    LayerOverlay = 1000,
+    Popup = 1100,
+    Capture = 1200,
+    LockScreen = 1300,
+    GlobalOverlay = 1400,
+    SnapMask = 1500,
+    PrivilegedOverlay = 1600,
 };
 
-// QtQuick z to apply inside the owning container for a layer. Values preserve
-// the pre-existing per-container z (normal 0/1/2/3, below -1, desktop 1,
-// launchpad -1, popup 5).
-inline int stackingLocalZ(StackingLayer layer)
+// Sub-slot offsets inside a band.
+inline constexpr int CaptureMaskZOffset = 10;
+inline constexpr int LockScreenLoginViewZOffset = 10;
+
+// Global QtQuick z for a layer, optionally shifted into a band sub-slot.
+inline int stackingZ(StackingLayer layer, int subOffset = 0)
+{
+    if (layer == StackingLayer::Unset)
+        return 0;
+    return static_cast<int>(layer) + subOffset;
+}
+
+inline int stackingRank(StackingLayer layer)
+{
+    return static_cast<int>(layer);
+}
+
+inline const char *stackingLayerName(StackingLayer layer)
 {
     switch (layer) {
+    case StackingLayer::Unset:
+        return "unset";
+    case StackingLayer::Background:
+        return "background";
     case StackingLayer::BackgroundDesktop:
-        return 1;
+        return "backgroundDesktop";
+    case StackingLayer::Bottom:
+        return "bottom";
     case StackingLayer::NormalAlwaysOnBottom:
-    case StackingLayer::LayerTopLaunchpad:
-        return -1;
+        return "normalAlwaysOnBottom";
+    case StackingLayer::Normal:
+        return "normal";
     case StackingLayer::NormalAlwaysOnTop:
-        return 1;
+        return "normalAlwaysOnTop";
     case StackingLayer::NormalOverlay:
-        return 2;
-    case StackingLayer::PrivilegedOverlay:
-        return 3;
+        return "normalOverlay";
+    case StackingLayer::DesktopUi:
+        return "desktopUi";
+    case StackingLayer::LayerTopLaunchpad:
+        return "layerTopLaunchpad";
+    case StackingLayer::LayerTop:
+        return "layerTop";
+    case StackingLayer::LayerOverlay:
+        return "layerOverlay";
     case StackingLayer::Popup:
-        return 5;
-    default:
-        return 0;
+        return "popup";
+    case StackingLayer::Capture:
+        return "capture";
+    case StackingLayer::LockScreen:
+        return "lockScreen";
+    case StackingLayer::GlobalOverlay:
+        return "globalOverlay";
+    case StackingLayer::SnapMask:
+        return "snapMask";
+    case StackingLayer::PrivilegedOverlay:
+        return "privilegedOverlay";
     }
+    return "unknown";
+}
+
+// Orthogonal inputs of SurfaceWrapper::stackingLayer(). Kept as a plain value
+// struct so the derivation is a pure function and can be unit tested.
+struct StackingLayerInputs
+{
+    StackingLayer base = StackingLayer::Normal;
+    StackingLayer parent = StackingLayer::Unset;
+    bool isDesktop = false;
+    bool isLaunchpad = false;
+    bool privilegedOverlay = false;
+    bool snapMask = false;
+    bool captureMask = false;
+    bool imCandidatePanel = false;
+    bool overlayRole = false;
+    bool alwaysOnTop = false;
+    bool alwaysOnBottom = false;
+    bool parentOverlayRole = false;
+    bool parentPrivilegedOverlayRole = false;
+};
+
+// Derive the effective band from orthogonal state. Temporary scene overrides
+// win in the priority order PrivilegedOverlay > SnapMask > Capture >
+// IMCandidatePanel, then popup inherits max(Popup, parent), then the role
+// modifiers apply to normal surfaces, then the source base wins.
+inline StackingLayer deriveStackingLayer(const StackingLayerInputs &in)
+{
+    if (in.privilegedOverlay)
+        return StackingLayer::PrivilegedOverlay;
+    if (in.snapMask)
+        return StackingLayer::SnapMask;
+    if (in.captureMask)
+        return StackingLayer::Capture;
+    if (in.imCandidatePanel) {
+        StackingLayer layer = StackingLayer::Popup;
+        if (in.parent != StackingLayer::Unset
+            && stackingRank(in.parent) > stackingRank(layer)) {
+            layer = in.parent;
+        }
+        return layer;
+    }
+
+    if (in.base == StackingLayer::Popup) {
+        if (in.parent != StackingLayer::Unset
+            && stackingRank(in.parent) > stackingRank(StackingLayer::Popup)) {
+            return in.parent;
+        }
+        return StackingLayer::Popup;
+    }
+
+    if (in.base == StackingLayer::Background && in.isDesktop)
+        return StackingLayer::BackgroundDesktop;
+    if (in.base == StackingLayer::LayerTop && in.isLaunchpad)
+        return StackingLayer::LayerTopLaunchpad;
+
+    if (in.base == StackingLayer::Normal) {
+        // Parent role is inherited only while the child itself is Normal.
+        if (!in.overlayRole && !in.alwaysOnTop && !in.alwaysOnBottom) {
+            if (in.parentPrivilegedOverlayRole)
+                return StackingLayer::PrivilegedOverlay;
+            if (in.parentOverlayRole)
+                return StackingLayer::NormalOverlay;
+        }
+        if (in.overlayRole)
+            return StackingLayer::NormalOverlay;
+        if (in.alwaysOnTop)
+            return StackingLayer::NormalAlwaysOnTop;
+        if (in.alwaysOnBottom)
+            return StackingLayer::NormalAlwaysOnBottom;
+    }
+    return in.base;
 }
 
 // Ordered stacking table shared by every top-level surface. Operations are
@@ -96,7 +205,7 @@ public:
     QList<QObject *> orderedInLayer(StackingLayer layer) const;
     void prune();
 
-    static int rank(StackingLayer layer) { return static_cast<int>(layer); }
+    static int rank(StackingLayer layer) { return stackingRank(layer); }
 
 private:
     int layerEndInsertIndex(StackingLayer layer) const;

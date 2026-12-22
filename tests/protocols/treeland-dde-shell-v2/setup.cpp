@@ -48,6 +48,7 @@ extern "C" void dde_shell_v2_query_surface_state(void *data)
     if (auto *wrapper = WaylandServer::instance()->rootSurfaceContainer()->getSurface(g_shellSurface->wSurface())) {
         state->wrapper_found = 1;
         state->wrapper_always_on_top = wrapper->alwaysOnTop();
+        state->wrapper_layer = int(wrapper->stackingLayer());
         state->wrapper_z = int(wrapper->z());
     }
     state->skip_flags = int(g_shellSurface->skipFlags());

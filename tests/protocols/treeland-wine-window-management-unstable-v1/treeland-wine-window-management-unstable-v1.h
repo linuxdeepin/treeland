@@ -16,7 +16,8 @@ struct wine_wm_state {
     int y;
     int always_on_top;        // explicit flag from wrapper->alwaysOnTop()
     int effective_always_on_top;  // E-level: effective flag (includes parent inheritance)
-    int z;                   // E-level: QQuickItem z value (1 = always-on-top layer)
+    int z;                        // E-level: QQuickItem z value (global band z)
+    int layer;                    // E-level: StackingLayer band value
     int parent_item_count;   // E-level: for verifying surface is in parent container
 };
 
