@@ -459,7 +459,7 @@ std::shared_ptr<Session> SessionManager::ensureSession(const QString &id, QStrin
     session->m_prelaunch = new SessionPrelaunch(session.get(), session->m_windowConfigStore, runtime);
     auto *outputProtocol = new WOutputManagerV1;
     session->attachInterface(outputProtocol);
-    auto *channel = new SessionOutputChannel(session.get(), runtime->outputHardware(), runtime->rootContainer());
+    auto *channel = new SessionOutputChannel(session.get(), runtime->outputHardware());
     session->m_outputManager = new SessionOutputManager(DConfigManager::instance()->globalConfig(),
         [](const QString &outputId) {
             return DConfigManager::instance()->outputConfig(outputId);

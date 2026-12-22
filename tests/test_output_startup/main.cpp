@@ -560,7 +560,7 @@ private Q_SLOTS:
         server->globalConfig()->setPrimaryOutputId(QString());
         flushConfig(server->globalConfig());
         QTRY_VERIFY_WITH_TIMEOUT(server->globalConfig()->primaryOutputId().isEmpty(), 5s);
-        root->setPrimaryOutput(out1, false);
+        outputManager->setPrimaryOutput(out1, false);
         QCOMPARE(root->primaryOutput(), out1);
 
         const QString group0 = groupManager->createGroup(out3Uuid, { QString::fromLatin1(kUuid1) });
@@ -583,7 +583,7 @@ private Q_SLOTS:
         // 1. Out1 is persisted primary; out2 sits as an unrelated extension display
         // ahead of out3. Making out1 a mirror of out3 must temporarily delegate
         // primary to out3 (the group's source), never out2, without mutating config.
-        root->setPrimaryOutput(restored1, true);
+        outputManager->setPrimaryOutput(restored1, true);
         QTRY_COMPARE_WITH_TIMEOUT(server->globalConfig()->primaryOutputId(), out1Id, 5s);
         QCOMPARE(root->primaryOutput(), restored1);
 
@@ -642,7 +642,7 @@ private Q_SLOTS:
         source3 = outputManager->findOutputByUuid(out3Uuid);
         QCOMPARE(root->primaryOutput(), source3);
 
-        root->setPrimaryOutput(source3, true);
+        outputManager->setPrimaryOutput(source3, true);
         QTRY_COMPARE_WITH_TIMEOUT(server->globalConfig()->primaryOutputId(), out3Id, 5s);
 
         QVERIFY(groupManager->dissolveGroup(groupC));
@@ -697,7 +697,7 @@ private Q_SLOTS:
 
         // Persist out1 as primary; keep out2 outside the copy group so any
         // wrong fallback to an unrelated extension display is caught.
-        root->setPrimaryOutput(out1, true);
+        outputManager->setPrimaryOutput(out1, true);
         QTRY_COMPARE_WITH_TIMEOUT(server->globalConfig()->primaryOutputId(), out1Id, 5s);
         QCOMPARE(root->primaryOutput(), out1);
 

@@ -10,7 +10,6 @@
 
 class Output;
 class OutputManager;
-class RootSurfaceContainer;
 
 struct wlr_output_configuration_v1;
 
@@ -23,7 +22,7 @@ class SessionOutputChannel : public SessionComponent
 {
     Q_OBJECT
 public:
-    SessionOutputChannel(Session *session, OutputManager *hardware, RootSurfaceContainer *root);
+    SessionOutputChannel(Session *session, OutputManager *hardware);
 
     void setScale(WAYLIB_SERVER_NAMESPACE::WOutput *output, qreal scale);
     void setPrimary(Output *output);
@@ -40,5 +39,4 @@ protected:
 
 private:
     OutputManager *const m_hardware = nullptr;
-    RootSurfaceContainer *const m_root = nullptr;
 };

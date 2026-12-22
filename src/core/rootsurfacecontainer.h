@@ -96,7 +96,7 @@ public:
     Output *outputForPopup(SurfaceWrapper *surface) const;
     void updateEdgeTilePreview(SurfaceWrapper::TileMode mode, Output *out, WSeat *seat = nullptr);
     Output *primaryOutput() const;
-    void setPrimaryOutput(Output *newPrimaryOutput, bool updateDconfig = false);
+    void setPrimaryOutput(Output *output);
     // Moves the primary output off `output` when it is the current primary.
     // Must run before the per-output surface containers of `output` are torn down.
     void movePrimaryOutputAwayFrom(const Output *output);
