@@ -42,10 +42,9 @@ private Q_SLOTS:
         config.reset(TreelandUserConfig::create(new SwipeConfigBackend,
             QStringLiteral("org.deepin.dde.treeland"), QString(), nullptr));
         QTRY_VERIFY(config->isInitializeSucceeded());
-        container = std::make_unique<SurfaceContainer>(static_cast<QQuickItem *>(nullptr));
-        realWorkspace = std::make_unique<Workspace>(container.get(), config.get());
+        realWorkspace = std::make_unique<Workspace>(config.get());
         // Exercise real state and animations without a running compositor or surfaces.
-        realWorkspace->setEnabled(false);
+        realWorkspace->setActive(false);
         realWorkspace->setSwitcherEnabled(false);
         realWorkspace->animationController()->setRefWidth(1);
         realWorkspace->animationController()->setRefGap(0);
@@ -90,7 +89,6 @@ private Q_SLOTS:
         window.reset();
         engine.reset();
         realWorkspace.reset();
-        container.reset();
         config.reset();
     }
     void destinationPolicy_data()
@@ -422,7 +420,6 @@ private:
     int index() const { return workspace->property("currentIndex").toInt(); }
     qreal position() const { return controller->property("viewportPos").toReal(); }
     std::unique_ptr<TreelandUserConfig> config;
-    std::unique_ptr<SurfaceContainer> container;
     std::unique_ptr<Workspace> realWorkspace;
     std::unique_ptr<QQmlEngine> engine;
     std::unique_ptr<QQuickWindow> window;

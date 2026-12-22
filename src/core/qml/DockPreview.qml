@@ -589,7 +589,6 @@ Item {
         }
 
         const wasTooltip = root.requestedPresentation === DockPreview.Presentation.Tooltip;
-        root.parent = target.parent;
 
         // Keep the slots anchored to the left as much as possible, many
         // animations rely on it. Only a `dock preview` <-> `tooltip` switch may
@@ -618,7 +617,6 @@ Item {
 
     function showTooltip(surfaceWrapper, target, pos, direction) {
         console.info(qLcDockPreview, "start show tooltip: ", surfaceWrapper, target, pos, direction)
-        root.parent = target.parent;
         if (root.isShowing
                 && root.requestedPresentation !== DockPreview.Presentation.Tooltip)
             root.contentPinToLeft = root.pos?.x - pos?.x >= 0;

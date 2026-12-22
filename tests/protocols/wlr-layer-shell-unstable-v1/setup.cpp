@@ -1,6 +1,5 @@
 // Copyright (C) 2026 UnionTech Software Technology Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
-#include "core/layersurfacecontainer.h"
 #include "core/shellhandler.h"
 #include "core/rootsurfacecontainer.h"
 #include "server-bridge.h"
@@ -59,13 +58,13 @@ extern "C" void layer_shell_read_state(void *data) {
     layer_shell_server_state state {};
     auto *layer = g_wrapper ? qobject_cast<WLayerSurface *>(g_wrapper->shellSurface()) : nullptr;
     state.wrapper = layer != nullptr;
-    state.container = g_wrapper && g_wrapper->container();
-    if (layer) { state.layer = (int)layer->layer(); state.anchor = layer->ancher().toInt(); state.exclusive_zone = layer->exclusiveZone(); state.top_margin = layer->topMargin(); state.keyboard_exclusive = layer->keyboardInteractivity() == WLayerSurface::KeyboardInteractivity::Exclusive; }
     auto *root = WaylandServer::instance()->rootSurfaceContainer();
+    state.container = g_wrapper && g_wrapper->parentItem() == root;
+    if (layer) { state.layer = (int)layer->layer(); state.anchor = layer->ancher().toInt(); state.exclusive_zone = layer->exclusiveZone(); state.top_margin = layer->topMargin(); state.keyboard_exclusive = layer->keyboardInteractivity() == WLayerSurface::KeyboardInteractivity::Exclusive; }
     // The test relies on the layer surface living on the primary output, which is
     // the output the removal below destroys.
-    auto *container = qobject_cast<OutputLayerSurfaceContainer *>(g_wrapper ? g_wrapper->container() : nullptr);
-    state.on_primary = container && container->output() == root->primaryOutput();
+    state.on_primary = g_wrapper && g_wrapper->ownsOutput() == root->primaryOutput()
+        && g_wrapper->stackingLayer() == StackingLayer::LayerTop;
     auto *seat = root->getSeatContainerOrDefault();
     state.focused = seat && seat->keyboardFocusSurface() == g_wrapper;
     *static_cast<layer_shell_server_state *>(data) = state;

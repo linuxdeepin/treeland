@@ -1290,18 +1290,17 @@ QList<SurfaceWrapper *> OutputManager::workspaceSurfaces(Output *filterOutput) c
 {
     QList<SurfaceWrapper *> surfaces;
     auto *workspace = WaylandServer::instance()->workspace();
-    WAYLIB_SERVER_NAMESPACE::WOutputRenderWindow::paintOrderItemList(
-        workspace,
-        [&surfaces, filterOutput, workspace](QQuickItem *item) -> bool {
-            auto *surfaceWrapper = qobject_cast<SurfaceWrapper *>(item);
-            if (surfaceWrapper
-                && surfaceWrapper->showOnWorkspace(workspace->current()->id())
-                && (!filterOutput || surfaceWrapper->ownsOutput() == filterOutput)) {
-                surfaces.append(surfaceWrapper);
-                return true;
-            }
-            return false;
-        });
+    const auto order = m_rootContainer->stackingOrder().ordered();
+    for (QObject *obj : order) {
+        auto *surfaceWrapper = qobject_cast<SurfaceWrapper *>(obj);
+        if (!surfaceWrapper)
+            continue;
+        if (!surfaceWrapper->showOnWorkspace(workspace->current()->id()))
+            continue;
+        if (filterOutput && surfaceWrapper->ownsOutput() != filterOutput)
+            continue;
+        surfaces.append(surfaceWrapper);
+    }
     return surfaces;
 }
 

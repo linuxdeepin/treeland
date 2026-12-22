@@ -13,6 +13,7 @@
 #include "surface/surfacewrapper.h"
 #include "treelanduserconfig.hpp"
 #include "workspace/workspace.h"
+#include "core/shellhandler.h"
 
 #include <wcursor.h>
 #include <woutput.h>
@@ -23,6 +24,7 @@
 #include <wxdgtoplevelsurface.h>
 #include <wseat.h>
 #include <winputdevice.h>
+#include <wlayersurface.h>
 
 #include <QQuickWindow>
 
@@ -133,15 +135,13 @@ void RootSurfaceContainer::restackSurface(SurfaceWrapper *surface)
     if (!surface)
         return;
 
+    const StackingLayer layer = surface->stackingLayer();
+    if (layer == StackingLayer::Unset)
+        return;
     if (!m_stackingOrder.contains(surface)) {
-        if (!surface->container())
-            return;
-        const StackingLayer layer = surface->stackingLayer();
-        if (layer == StackingLayer::Unset)
-            return;
         m_stackingOrder.insert(surface, layer, surface->parentSurface());
     } else {
-        m_stackingOrder.setLayer(surface, surface->stackingLayer());
+        m_stackingOrder.setLayer(surface, layer);
     }
 
     QQuickItem *parent = surface->parentItem();
@@ -261,14 +261,31 @@ void RootSurfaceContainer::removeOutput(Output *output)
 {
     m_outputModel->removeObject(output);
 
-    // Finish any move/resize that grabbed a surface on this output before its
-    // containers are torn down, so the seats still see them (same order as
-    // removeBySubContainer()).
+    // Finish any move/resize that grabbed a surface on this output before layer
+    // surfaces are re-homed, so the seats still see them. Primary reassignment
+    // is managed by OutputManager before removeOutput() runs.
     for (auto *container : std::as_const(m_seatContainers)) {
-        if (container->moveResizeSurface() &&
-            container->moveResizeSurface()->ownsOutput() == output) {
+        if (container->moveResizeSurface()
+            && container->moveResizeSurface()->ownsOutput() == output) {
             container->endMoveResize(/*alignLayerPosition=*/false,
                                      SeatSurfaceManager::MoveResizeEnd::Discard);
+        }
+    }
+
+    // Re-home layer surfaces that did not request a specific output to the new
+    // primary; one that asked for the removed output has to close.
+    const auto layerSurfaces = surfaces();
+    for (SurfaceWrapper *surface : layerSurfaces) {
+        if (!surface || surface->type() != SurfaceWrapper::Type::Layer)
+            continue;
+        auto *layerSurface = qobject_cast<WLayerSurface *>(surface->shellSurface());
+        if (!layerSurface || surface->ownsOutput() != output)
+            continue;
+        if (!layerSurface->output() && m_primaryOutput) {
+            surface->setOutputs({m_primaryOutput->output()});
+            surface->setOwnsOutput(m_primaryOutput);
+        } else {
+            layerSurface->closed();
         }
     }
 
@@ -284,7 +301,6 @@ void RootSurfaceContainer::removeOutput(Output *output)
     // (e.g. mirror or disabled output) has no layout entry to drop.
     if (inLayout)
         m_outputLayout->remove(native);
-    SurfaceContainer::removeOutput(output);
 
     if (!cursorWasOnOutput)
         return;
@@ -375,24 +391,22 @@ void RootSurfaceContainer::startResize(SurfaceWrapper *surface, Qt::Edges edges)
     WaylandServer::instance()->activateSurface(surface);
 }
 
-void RootSurfaceContainer::addSurface(SurfaceWrapper *)
+void RootSurfaceContainer::addSurface(SurfaceWrapper *surface)
 {
-    Q_UNREACHABLE_RETURN();
-}
+    if (!surface || m_model->hasSurface(surface))
+        return;
 
-void RootSurfaceContainer::removeSurface(SurfaceWrapper *)
-{
-    Q_UNREACHABLE_RETURN();
-}
+    surface->setParent(this);
 
-void RootSurfaceContainer::addBySubContainer(SurfaceContainer *sub, SurfaceWrapper *surface)
-{
-    SurfaceContainer::addBySubContainer(sub, surface);
+    SurfaceContainer::addSurface(surface);
+
+    // Each wrapper enters a fixed band; the band is recomputed from type/state
+    // and the table keeps it sorted.
+    const StackingLayer layer = surface->stackingLayer();
+    if (layer != StackingLayer::Unset)
+        m_stackingOrder.insert(surface, layer, surface->parentSurface());
 
     if (surface->type() != SurfaceWrapper::Type::Layer) {
-        // RootSurfaceContainer does not have control over layer surface's position and ownsOutput
-        // All things are done in LayerSurfaceContainer
-
         setupSurfaceRequestHandlers(surface);
 
         if (!surface->ownsOutput()) {
@@ -409,15 +423,49 @@ void RootSurfaceContainer::addBySubContainer(SurfaceContainer *sub, SurfaceWrapp
         });
 
         updateSurfaceOutputs(surface, SurfaceWrapper::OutputsUpdateReason::SurfaceAdded);
+    } else {
+        // Layer surfaces get their output ownership from the per-output layer
+        // bookkeeping in ShellHandler / SessionOutput.
     }
+
+    surface->updateStackingLayer();
 }
 
-void RootSurfaceContainer::removeBySubContainer(SurfaceContainer *sub, SurfaceWrapper *surface)
+void RootSurfaceContainer::removeSurface(SurfaceWrapper *surface)
 {
-    // End move/resize for this surface in all containers
-    cancelMoveResize(surface);
+    if (!surface || !m_model->hasSurface(surface))
+        return;
 
-    SurfaceContainer::removeBySubContainer(sub, surface);
+    cancelMoveResize(surface);
+    m_stackingOrder.remove(surface);
+    // Logical workspace membership is a separate model; drop the surface from it
+    // so a recycled wrapper (or a later re-add) starts clean.
+    if (auto *sh = WaylandServer::instance()->shellHandler()) {
+        if (surface->workspaceId() != -1) {
+            if (auto *ws = sh->workspaceForSurface(surface))
+                ws->removeSurface(surface);
+        }
+    }
+    SurfaceContainer::removeSurface(surface);
+    // parentItem() is intentionally kept so a running close animation can
+    // still sample the wrapper through its ShaderEffectSource.
+}
+
+void RootSurfaceContainer::raiseAuxiliaryItem(QQuickItem *item)
+{
+    if (!item || item->parentItem() != this)
+        return;
+    // The item shares its band with the wrappers; put it above all of them.
+    item->setZ(item->z());
+    QQuickItem *previous = nullptr;
+    for (QObject *obj : m_stackingOrder.orderedInLayer(static_cast<StackingLayer>(item->z()))) {
+        if (auto *wrapper = qobject_cast<SurfaceWrapper *>(obj)) {
+            if (wrapper->parentItem() == this)
+                previous = wrapper;
+        }
+    }
+    if (previous)
+        item->QQuickItem::stackAfter(previous);
 }
 
 bool RootSurfaceContainer::filterSurfaceGeometryChanged(SurfaceWrapper *surface,
@@ -482,6 +530,16 @@ bool RootSurfaceContainer::filterSurfaceGeometryChanged(SurfaceWrapper *surface,
         }
     }
 
+    return false;
+}
+
+bool RootSurfaceContainer::filterSurfaceStateChange(SurfaceWrapper *surface,
+                                                   SurfaceWrapper::State newState,
+                                                   SurfaceWrapper::State oldState)
+{
+    Q_UNUSED(surface)
+    Q_UNUSED(newState)
+    Q_UNUSED(oldState)
     return false;
 }
 

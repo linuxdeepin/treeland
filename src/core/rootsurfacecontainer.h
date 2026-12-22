@@ -124,15 +124,16 @@ public:
     void addSurface(SurfaceWrapper *surface) override;
     void removeSurface(SurfaceWrapper *surface) override;
 
-private:
-    void addBySubContainer(SurfaceContainer *, SurfaceWrapper *surface) override;
-    void removeBySubContainer(SurfaceContainer *, SurfaceWrapper *surface) override;
-
     bool filterSurfaceGeometryChanged(SurfaceWrapper *surface,
                                       QRectF &newGeometry,
-                                      const QRectF &oldGeometry) override;
-    void endInteractiveMoveResize(SurfaceWrapper *surface) override;
+                                      const QRectF &oldGeometry);
+    bool filterSurfaceStateChange(SurfaceWrapper *surface,
+                                  SurfaceWrapper::State newState,
+                                  SurfaceWrapper::State oldState);
+    void raiseAuxiliaryItem(QQuickItem *item);
+    void endInteractiveMoveResize(SurfaceWrapper *surface);
 
+private:
     void ensureCursorVisible();
     // wlr_cursor starts at (100,100), so the initial cursor is not centered.
     // Center it on the primary output once; later output changes do not move it.

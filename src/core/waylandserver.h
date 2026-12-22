@@ -495,8 +495,6 @@ private:
     float m_animationSpeed = 1.0;
     std::optional<QPointF> m_fakelastPressedPosition;
 
-    QPropertyAnimation *m_workspaceScaleAnimation{ nullptr };
-    QPropertyAnimation *m_workspaceOpacityAnimation{ nullptr };
 
     IMultitaskViewFactory *m_multitaskViewFactory{ nullptr };
     UserModel *m_userModel{ nullptr };

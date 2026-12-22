@@ -196,6 +196,9 @@ private:
 class Output;
 class RootSurfaceContainer;
 
+// Root of the flat surface scene: every top-level SurfaceWrapper is a direct
+// child item of the RootSurfaceContainer, which owns the surface registry and
+// the explicit stacking table. See docs/surface-stacking-design.md (stage 2B).
 class SurfaceContainer : public QQuickItem
 {
     Q_OBJECT
@@ -205,12 +208,9 @@ class SurfaceContainer : public QQuickItem
 
 public:
     explicit SurfaceContainer(QQuickItem *parent = nullptr);
-    explicit SurfaceContainer(SurfaceContainer *parent);
     ~SurfaceContainer() override;
 
     RootSurfaceContainer *rootContainer() const;
-    SurfaceContainer *parentContainer() const;
-    QList<SurfaceContainer *> subContainers() const;
     void setQmlEngine(QQmlEngine *engine);
 
     virtual void addSurface(SurfaceWrapper *surface);
@@ -229,39 +229,14 @@ public:
         return m_model;
     }
 
-    // Explicit stacking band this container contributes to its surfaces.
-    // Unset leaves the surface's own layer untouched, and is only kept for
-    // containers that are not a visual band.
-    StackingLayer stackingLayer() const { return m_stackingLayer; }
-    void setStackingLayer(StackingLayer layer) { m_stackingLayer = layer; }
-
 Q_SIGNALS:
     void surfaceAdded(SurfaceWrapper *surface);
     void surfaceRemoved(SurfaceWrapper *surface);
 
 protected:
-    friend class SurfaceWrapper;
-
     void ensureQmlContext();
-    void geometryChange(const QRectF &newGeo, const QRectF &oldGeo) override;
-
-    bool doAddSurface(SurfaceWrapper *surface, bool setContainer);
-    bool doRemoveSurface(SurfaceWrapper *surface, bool setContainer);
-
-    virtual void addBySubContainer([[maybe_unused]] SurfaceContainer *sub, SurfaceWrapper *surface);
-    virtual void removeBySubContainer([[maybe_unused]] SurfaceContainer *sub,
-                                      SurfaceWrapper *surface);
-
-    virtual bool filterSurfaceGeometryChanged(SurfaceWrapper *surface,
-                                              QRectF &newGeometry,
-                                              const QRectF &oldGeometry);
-    virtual bool filterSurfaceStateChange(SurfaceWrapper *surface,
-                                          SurfaceWrapper::State newState,
-                                          SurfaceWrapper::State oldState);
-    virtual void endInteractiveMoveResize(SurfaceWrapper *surface);
 
     SurfaceListModel *m_model = nullptr;
-    StackingLayer m_stackingLayer = StackingLayer::Unset;
 };
 
 Q_DECLARE_OPAQUE_POINTER(Output*)

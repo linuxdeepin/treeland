@@ -554,17 +554,17 @@ void CaptureContextModel::removeContext(CaptureContextV1 *context)
 }
 
 CaptureSourceSelector::CaptureSourceSelector(QQuickItem *parent)
-    : SurfaceContainer(parent)
+    : QQuickItem(parent)
     , m_internalContentItem(new QQuickItem(this))
     , m_itemSelector(new ItemSelector(m_internalContentItem))
-    , m_canvasContainer(new SurfaceContainer(this))
     , m_toolBarModel(new ToolBarModel(this))
 {
-    setStackingLayer(StackingLayer::Capture);
+    setZ(stackingZ(StackingLayer::Capture));
     QQuickItemPrivate::get(m_internalContentItem)->anchors()->setFill(this);
-    m_internalContentItem->setZ(1);
-    QQuickItemPrivate::get(m_canvasContainer)->anchors()->setFill(this);
-    m_canvasContainer->setZ(2);
+    // The capture mask (Capture band +10) always paints above the selector UI
+    // (Capture band). Older code raised the inner content above a canvas
+    // container, which is gone now.
+    m_internalContentItem->setZ(0);
     updateCursorShape();
     setAcceptedMouseButtons(Qt::LeftButton);
     setActiveFocusOnTab(false);
@@ -855,23 +855,17 @@ QDebug operator<<(QDebug debug, CaptureSource &captureSource)
 
 void CaptureSourceSelector::componentComplete()
 {
-    // Notify mask size now
+    // The mask wrapper stays in the flat root scene; only its band changes to
+    // Capture (+10 for the mask, above this selector's Capture band).
     if (captureManager()->maskShellSurface() && captureManager()->maskSurfaceWrapper()) {
         m_canvas = captureManager()->maskSurfaceWrapper();
-        // QPointer only clears when the wrapper QObject is destroyed; the
-        // wrapper can be invalidated (native surface gone) earlier. Forget it
-        // at aboutToBeInvalidated so an invalidated canvas is never
-        // re-enqueued into m_savedContainer by releaseMaskSurface().
         connect(m_canvas, &SurfaceWrapper::aboutToBeInvalidated, this, [this]() {
             m_canvas = nullptr;
         });
         m_captureManager->maskShellSurface()->resize(size().toSize());
-        if (m_captureManager->maskSurfaceWrapper()->container()) {
-            m_savedContainer = m_captureManager->maskSurfaceWrapper()->container();
-            m_captureManager->maskSurfaceWrapper()->container()->removeSurface(
-                m_captureManager->maskSurfaceWrapper());
-        }
-        m_canvasContainer->addSurface(m_captureManager->maskSurfaceWrapper());
+        m_canvas->setCaptureMask(true);
+        for (auto *sub : std::as_const(m_canvas->subSurfaces()))
+            sub->setCaptureMask(true);
         m_canvas->setX(0);
         m_canvas->setY(0);
     }
@@ -1120,7 +1114,7 @@ void CaptureSourceSelector::geometryChange(const QRectF &newGeometry, const QRec
     if (m_captureManager->maskShellSurface()) {
         m_captureManager->maskShellSurface()->resize(newGeometry.size().toSize());
     }
-    SurfaceContainer::geometryChange(newGeometry, oldGeometry);
+    QQuickItem::geometryChange(newGeometry, oldGeometry);
 }
 
 CaptureSourceSelector::SelectionMode CaptureSourceSelector::selectionMode() const
@@ -1186,18 +1180,7 @@ QQmlListProperty<QObject> CaptureSourceSelector::contents() const
 
 void CaptureSourceSelector::itemChange(ItemChange change, const ItemChangeData &data)
 {
-    switch (change) {
-    case QQuickItem::ItemChange::ItemParentHasChanged:
-        Q_ASSERT_X(parentContainer(),
-                   __func__,
-                   "CaptureSourceSelector must be attached to a SurfaceContainer.");
-        ensureQmlContext();
-        break;
-    default:
-        break;
-    }
-
-    SurfaceContainer::itemChange(change, data);
+    QQuickItem::itemChange(change, data);
 }
 
 ToolBarModel::ToolBarModel(CaptureSourceSelector *selector)
@@ -1260,24 +1243,20 @@ ToolBarModel *CaptureSourceSelector::toolBarModel() const
 
 void CaptureSourceSelector::releaseMaskSurface()
 {
-    // Mask surface should be reparented before destruction.
-    // If reparent in destructor, it's already marked as deleted in qml
     disconnect(m_selectedSource,
                &CaptureSource::imageReady,
                this,
                &CaptureSourceSelector::releaseMaskSurface);
-    if (m_savedContainer) {
-        QQueue<QPointer<SurfaceWrapper>> q;
-        q.enqueue(m_canvas);
-        while (!q.isEmpty()) {
-            auto node = q.dequeue();
-            if (node) {
-                m_canvasContainer->removeSurface(node);
-                m_savedContainer->addSurface(node);
-                for (const auto &child : std::as_const(node->subSurfaces())) {
-                    q.enqueue(child);
-                }
-            }
-        }
+    // Clearing the capture override returns every mask surface (and its
+    // children) to its derived band.
+    QQueue<QPointer<SurfaceWrapper>> q;
+    q.enqueue(m_canvas);
+    while (!q.isEmpty()) {
+        auto node = q.dequeue();
+        if (!node)
+            continue;
+        node->setCaptureMask(false);
+        for (const auto &child : std::as_const(node->subSurfaces()))
+            q.enqueue(child);
     }
 }

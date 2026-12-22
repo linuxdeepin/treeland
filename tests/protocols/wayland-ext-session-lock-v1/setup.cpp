@@ -25,15 +25,12 @@ WSessionLock *g_lock = nullptr;
 // The client's exclusive-zone panel (top layer surface).
 SurfaceWrapper *g_panelWrapper = nullptr;
 
-// Session lock surfaces are created by the LockScreen container itself, not by
-// ShellHandler, so the wrapper is looked up through that container.
+// Session lock surfaces are created by LockScreen, not by ShellHandler, so the
+// wrapper is looked up in the flat root registry by type.
 SurfaceWrapper *lockWrapper()
 {
     auto *root = WaylandServer::instance()->rootSurfaceContainer();
-    auto *lockScreen = root->findChild<SurfaceContainer *>(QStringLiteral("LockScreenContainer"));
-    if (!lockScreen)
-        return nullptr;
-    for (auto *surface : lockScreen->surfaces()) {
+    for (auto *surface : root->surfaces()) {
         if (surface->type() == SurfaceWrapper::Type::LockScreen)
             return surface;
     }

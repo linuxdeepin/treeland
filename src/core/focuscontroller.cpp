@@ -411,8 +411,7 @@ void FocusController::onActivationRequested(const QString &token,
     }
 
     if (!wrapper->hasInitializeContainer()) {
-        qCWarning(lcTlCore) << "Activation request for surface without initialized container:"
-                           << "container =" << wrapper->container();
+        qCWarning(lcTlCore) << "Activation request for surface that is not initialized yet" << wrapper;
         return;
     }
 

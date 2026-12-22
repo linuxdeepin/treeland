@@ -56,6 +56,8 @@ void SessionMultitaskView::toggleMultitaskView(IMultitaskView::ActiveReason reas
             return;
         Q_ASSERT(view());
         m_view->setZ(stackingZ(StackingLayer::DesktopUi));
+        if (m_desktop)
+            m_desktop->setMultitaskViewItem(m_view);
         connect(m_view, &QQuickItem::visibleChanged,
                 this, &SessionMultitaskView::onVisibleChanged);
         m_desktop->workspace()->setSwitcherEnabled(false);
@@ -114,6 +116,8 @@ void SessionMultitaskView::reset()
 {
     if (m_view) {
         disconnect(m_view, nullptr, this, nullptr);
+        if (m_desktop)
+            m_desktop->setMultitaskViewItem(nullptr);
         delete m_view.data();
         m_view = nullptr;
     }

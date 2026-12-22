@@ -338,10 +338,7 @@ void SurfaceProtocolController::onSurfaceWrapperAboutToRemove(SurfaceWrapper *wr
     }
     // Ensure the wrapper is removed from active history early to avoid cascading on half-invalid entries
     if (wrapper && wrapper->workspaceId() != -1) {
-        auto ws = qobject_cast<Workspace *>(wrapper->container());
-        if (ws) {
-            Q_ASSERT(ws == wrapper->container());
+        if (auto *ws = m_server->shellHandler()->workspaceForSurface(wrapper))
             ws->removeActivedSurface(wrapper);
-        }
     }
 }

@@ -15,8 +15,8 @@ Multitaskview {
 
     property D.Palette outerShadowColor: DS.Style.highlightPanel.dropShadow
     clip: true
-    width: root.desktop.workspace.width
-    height: root.desktop.workspace.height
+    width: parent ? parent.width : 0
+    height: parent ? parent.height : 0
 
     property bool initialized: false
     property bool exited: false

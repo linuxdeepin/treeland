@@ -181,9 +181,9 @@ QQuickItem *QmlEngine::createMenuBar(WOutputItem *output, QQuickItem *parent)
     return createComponent(menuBarComponent, parent, { { "output", QVariant::fromValue(output) } });
 }
 
-QQuickItem *QmlEngine::createWorkspaceSwitcher(Workspace *parent)
+QQuickItem *QmlEngine::createWorkspaceSwitcher(Workspace *workspace, QQuickItem *parent)
 {
-    return createComponent(workspaceSwitcher, parent, {{"workspaceManager", QVariant::fromValue(parent)}});
+    return createComponent(workspaceSwitcher, parent, {{"workspaceManager", QVariant::fromValue(workspace)}});
 }
 
 QQuickItem *QmlEngine::createNewAnimation(SurfaceWrapper *surface,

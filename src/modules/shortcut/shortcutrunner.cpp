@@ -155,7 +155,7 @@ void ShortcutRunner::stop()
 
 void ShortcutRunner::onActionTrigger(ShortcutAction action, const QString &name, bool isGesture, ShortcutController::KeyFlags keyFlags)
 {
-    if (!m_workspace->isEnabled())
+    if (!m_workspace->isActive())
         return;
 
     Q_UNUSED(isGesture)
@@ -189,7 +189,7 @@ void ShortcutRunner::onActionTrigger(ShortcutAction action, const QString &name,
 
 void ShortcutRunner::onActionProgress(ShortcutAction action, qreal progress, const QString &name)
 {
-    if (!m_workspace->isEnabled())
+    if (!m_workspace->isActive())
         return;
 
     Q_UNUSED(name);
@@ -233,7 +233,7 @@ void ShortcutRunner::onActionProgress(ShortcutAction action, qreal progress, con
 
 void ShortcutRunner::onActionFinish(ShortcutAction action, const QString &name, bool isTriggered)
 {
-    if (!m_workspace->isEnabled())
+    if (!m_workspace->isActive())
         return;
 
     Q_UNUSED(name);

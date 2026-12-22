@@ -9,21 +9,23 @@
 #include "core/rootsurfacecontainer.h"
 #include "output/output.h"
 #include "core/waylandserver.h"
-#include "surface/surfacecontainer.h"
 #include "surface/surfacewrapper.h"
 #include "treelanduserconfig.hpp"
 #include "workspaceanimationcontroller.h"
 
 #include <QRectF>
 
-Workspace::Workspace(SurfaceContainer *parent, TreelandUserConfig *config)
-    : SurfaceContainer(parent)
+Workspace::Workspace(TreelandUserConfig *config, QObject *parent)
+    : QObject(parent)
     , m_config(config)
     , m_currentIndex(0)
     , m_models(new WorkspaceListModel(this))
     , m_currentFilter(new SurfaceFilterProxyModel(this))
     , m_animationController(new WorkspaceAnimationController(this))
+    , m_surfaces(new SurfaceListModel(this))
 {
+    connect(m_surfaces, &SurfaceListModel::surfaceAdded, this, &Workspace::surfaceAdded);
+    connect(m_surfaces, &SurfaceListModel::surfaceRemoved, this, &Workspace::surfaceRemoved);
     Q_ASSERT(m_config);
     m_animationController->setConfig(m_config);
     m_showOnAllWorkspaceModel = new WorkspaceModel(this, ShowOnAllWorkspaceId, {});
@@ -135,14 +137,13 @@ void Workspace::addSurface(SurfaceWrapper *surface, int workspaceId)
 {
     if (!ownsSurface(surface))
         return;
-    Q_ASSERT(surface && !surface->container() && surface->workspaceId() == -1);
+    Q_ASSERT(surface && surface->workspaceId() == -1);
 
     auto model = modelFromId(workspaceId);
     Q_ASSERT(model);
 
-    SurfaceContainer::addSurface(surface);
-
     model->addSurface(surface);
+    m_surfaces->addSurface(surface);
 
     surface->setHasInitializeContainer(true);
 }
@@ -150,6 +151,11 @@ void Workspace::addSurface(SurfaceWrapper *surface, int workspaceId)
 void Workspace::addSurface(SurfaceWrapper *surface)
 {
     addSurface(surface, current()->id());
+}
+
+const QList<SurfaceWrapper *> &Workspace::surfaces() const
+{
+    return m_surfaces->surfaces();
 }
 
 void Workspace::moveModelTo(int workspaceId, int destinationIndex)
@@ -172,7 +178,6 @@ void Workspace::removeSurface(SurfaceWrapper *surface)
 {
     if (!ownsSurface(surface))
         return;
-    surface->setHasInitializeContainer(false);
 
     WorkspaceModel *from = nullptr;
     if (surface->showOnAllWorkspace())
@@ -182,7 +187,7 @@ void Workspace::removeSurface(SurfaceWrapper *surface)
     Q_ASSERT(from);
 
     from->removeSurface(surface);
-    SurfaceContainer::removeSurface(surface);
+    m_surfaces->removeSurface(surface);
 }
 
 int Workspace::modelIndexOfSurface(SurfaceWrapper *surface) const
@@ -263,7 +268,7 @@ void Workspace::switchToNext()
 {
     if (currentIndex() < m_models->rowCount() - 1) {
         switchTo(currentIndex() + 1);
-    } else if (isEnabled() && m_animationController->bounceEnabled()) {
+    } else if (isActive() && m_animationController->bounceEnabled()) {
         createSwitcher();
         m_animationController->bounce(currentIndex(), WorkspaceAnimationController::Right);
     }
@@ -273,7 +278,7 @@ void Workspace::switchToPrev()
 {
     if (currentIndex() > 0) {
         switchTo(currentIndex() - 1);
-    } else if (isEnabled() && m_animationController->bounceEnabled()) {
+    } else if (isActive() && m_animationController->bounceEnabled()) {
         createSwitcher();
         m_animationController->bounce(currentIndex(), WorkspaceAnimationController::Left);
     }
@@ -285,12 +290,12 @@ void Workspace::switchTo(int index, bool animated)
         return;
 
     // Inactive desktops may update their selection without affecting input or focus.
-    if (isEnabled())
+    if (isActive())
         WaylandServer::instance()->rootSurfaceContainer()->dismissAllPopups();
 
     auto oldCurrentIndex = currentIndex();
     setCurrentIndex(index);
-    if (!isEnabled())
+    if (!isActive())
         return;
 
     // Browsing workspaces must keep keyboard focus in the multitask view.
@@ -308,9 +313,7 @@ void Workspace::switchTo(int index, bool animated)
         // activateSurface restacks the target surface via stackToLast(), placing it above
         // the already-visible workspace switcher. Raise the switcher back on top so the
         // slide animation is not visually broken by the real window peeking through.
-        auto *switcherParent = m_switcher->parentItem();
-        Q_ASSERT(switcherParent && !switcherParent->childItems().isEmpty());
-        m_switcher->stackAfter(switcherParent->childItems().last());
+        restackSwitcher();
     }
 }
 
@@ -468,12 +471,12 @@ void Workspace::updateSurfaceOwnsOutput(SurfaceWrapper *surface)
             output = first;
     }
     if (!output) {
-        auto *cursor = rootContainer()->cursorOutput();
+        auto *cursor = WaylandServer::instance()->rootSurfaceContainer()->cursorOutput();
         if (canOwnWindow(cursor))
             output = cursor;
     }
     if (!output) {
-        auto *primary = rootContainer()->primaryOutput();
+        auto *primary = WaylandServer::instance()->rootSurfaceContainer()->primaryOutput();
         if (canOwnWindow(primary))
             output = primary;
     }
@@ -481,17 +484,47 @@ void Workspace::updateSurfaceOwnsOutput(SurfaceWrapper *surface)
         surface->setOwnsOutput(output);
 }
 
+void Workspace::setActive(bool active)
+{
+    if (m_active == active)
+        return;
+    m_active = active;
+    if (!active)
+        resetView();
+}
+
 void Workspace::createSwitcher()
 {
-    if (isEnabled() && m_switcherEnabled && !m_switcher) {
-        auto engine = WaylandServer::instance()->qmlEngine();
-        m_switcher = engine->createWorkspaceSwitcher(this);
-        connect(m_switcher, &QQuickItem::visibleChanged, m_switcher, [this] {
-            if (!m_switcher->isVisible()) {
-                m_switcher->deleteLater();
-            }
-        });
-    }
+    if (!isActive() || !m_switcherEnabled || m_switcher)
+        return;
+    auto *server = WaylandServer::instance();
+    auto *root = server->rootSurfaceContainer();
+    auto engine = server->qmlEngine();
+    m_switcher = engine->createWorkspaceSwitcher(this, root);
+    if (!m_switcher)
+        return;
+    m_switcher->setZ(stackingZ(StackingLayer::DesktopUi));
+    connect(m_switcher, &QQuickItem::visibleChanged, m_switcher, [this] {
+        if (!m_switcher->isVisible()) {
+            m_switcher->deleteLater();
+            m_switcher = nullptr;
+        }
+    });
+}
+
+void Workspace::restackSwitcher()
+{
+    if (!m_switcher)
+        return;
+    auto *root = WaylandServer::instance()->rootSurfaceContainer();
+    if (!root)
+        return;
+    // Keep the switcher above every window in its band, so a target window
+    // raised by activateSurface cannot peek through the slide animation.
+    if (auto *item = m_switcher.data())
+        item->QQuickItem::stackAfter(nullptr);
+    m_switcher->setZ(stackingZ(StackingLayer::DesktopUi));
+    root->raiseAuxiliaryItem(m_switcher);
 }
 void Workspace::reloadFromConfig()
 {
@@ -535,7 +568,7 @@ void Workspace::doSetCurrentIndex(int newCurrentIndex)
 
 void Workspace::startPreviewing(SurfaceWrapper *previewingItem)
 {
-    if (!isEnabled() || !ownsSurface(previewingItem))
+    if (!isActive() || !ownsSurface(previewingItem))
         return;
     if (m_previewingItem && m_previewingItem->shellSurface()) {
         // Check shellSurface() since SurfaceWrapper::aboutToBeInvalidated can't make QPointer null
@@ -677,12 +710,13 @@ void Workspace::doRemoveModel(int index)
         if (s->hasActiveCapability() && !s->showOnAllWorkspace())
             target->pushActivedSurface(s);
     }
-    if (isEnabled()
+    if (isActive()
         && WaylandServer::instance()->currentMode() != WaylandServer::CurrentMode::Multitaskview)
         WaylandServer::instance()->activateSurface(current->latestActiveSurface());
 
     if (m_switcher) {
         m_switcher->deleteLater();
+        m_switcher = nullptr;
     }
 
     for (int i = 0; i < count(); ++i) {

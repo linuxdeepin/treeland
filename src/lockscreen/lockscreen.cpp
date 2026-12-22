@@ -23,8 +23,9 @@
 
 WAYLIB_SERVER_USE_NAMESPACE
 
-LockScreen::LockScreen(ILockScreen *impl, SurfaceContainer *parent, GreeterProxy *greeterProxy)
-    : SurfaceContainer(parent)
+LockScreen::LockScreen(ILockScreen *impl, RootSurfaceContainer *root, GreeterProxy *greeterProxy)
+    : QObject(root)
+    , m_root(root)
     , m_impl(impl)
     , m_greeterProxy(greeterProxy)
     , m_delayTimer(std::make_unique<QTimer>(new QTimer))
@@ -35,18 +36,42 @@ LockScreen::LockScreen(ILockScreen *impl, SurfaceContainer *parent, GreeterProxy
     // Display desktop animation after lock screen animation with a delay of 300ms
     m_delayTimer->setInterval(300);
 
-    // The global login view is lazily created when this container becomes
+    m_rootItem = new QQuickItem(m_root);
+    m_rootItem->setZ(stackingZ(StackingLayer::LockScreen));
+    m_rootItem->setWidth(m_root->width());
+    m_rootItem->setHeight(m_root->height());
+    m_rootItem->setVisible(false);
+
+    // The global login view is lazily created when the lock screen becomes
     // visible (locked) and destroyed when it hides (unlocked). Track the
     // output under the cursor so the login UI follows the mouse without
     // recomputing the output on every cursor motion.
-    connect(this, &QQuickItem::visibleChanged, this, &LockScreen::onLoginViewVisibleChanged);
+    connect(m_rootItem, &QQuickItem::visibleChanged, this, &LockScreen::onLoginViewVisibleChanged);
 
     connect(m_greeterProxy, &GreeterProxy::lockChanged, this, &LockScreen::onLockChanged);
 
-    connect(rootContainer(),
+    connect(m_root,
             &RootSurfaceContainer::cursorOutputChanged,
             this,
             &LockScreen::repositionLoginView);
+    connect(m_root, &QQuickItem::widthChanged, this, [this] {
+        m_rootItem->setWidth(m_root->width());
+    });
+    connect(m_root, &QQuickItem::heightChanged, this, [this] {
+        m_rootItem->setHeight(m_root->height());
+    });
+}
+
+bool LockScreen::isVisible() const
+{
+    return m_rootItem && m_rootItem->isVisible();
+}
+
+void LockScreen::setVisible(bool visible)
+{
+    if (!m_rootItem || m_rootItem->isVisible() == visible)
+        return;
+    m_rootItem->setVisible(visible);
 }
 
 void LockScreen::lock()
@@ -126,7 +151,6 @@ void LockScreen::addOutput(Output *output)
         return;
     }
 
-    SurfaceContainer::addOutput(output);
     auto outputItem = output->outputItem();
     connect(outputItem, &WOutputItem::geometryChanged, this, &LockScreen::repositionLoginView);
 
@@ -140,12 +164,12 @@ void LockScreen::addOutput(Output *output)
         return;
     }
 
-    auto *item = m_impl->createLockScreen(output, this);
+    auto *item = m_impl->createLockScreen(output, m_rootItem);
     if (!item) {
         qCWarning(lcTlShell) << "Failed to create lock screen item for output" << output;
         return;
     }
-    item->setZ(stackingZ(StackingLayer::LockScreen));
+    item->setZ(0);
 
     connect(item, SIGNAL(hideAnimationFinished()), this, SLOT(onHideAnimationFinished()));
     connect(item, SIGNAL(switchUserRequested()), this, SLOT(onSwitchUserRequested()));
@@ -167,7 +191,6 @@ void LockScreen::removeOutput(Output *output)
 {
     qCDebug(lcTlShell) << "Removing output from lock screen:" << output;
 
-    SurfaceContainer::removeOutput(output);
     auto outputItem = output->outputItem();
     disconnect(outputItem, &WOutputItem::geometryChanged, this, &LockScreen::repositionLoginView);
 
@@ -233,7 +256,7 @@ void LockScreen::createLoginView()
     }
 
     qCDebug(lcTlShell) << "Creating global login view for lock screen";
-    auto *item = m_impl->createLockView(this);
+    auto *item = m_impl->createLockView(m_rootItem);
     if (!item) {
         qCWarning(lcTlShell) << "Failed to create global login view";
         return;
@@ -259,7 +282,7 @@ void LockScreen::destroyLoginView()
 
 Output *LockScreen::followerOutput() const
 {
-    auto *root = rootContainer();
+    auto *root = m_root;
     if (auto *out = root->cursorOutput()) {
         return out;
     }
@@ -300,12 +323,12 @@ void LockScreen::doRemoveLockSurface(WSessionLockSurface *surface)
         return;
     }
 
-    auto wrapper = rootContainer()->getSurface(surface);
+    auto wrapper = m_root->getSurface(surface);
     if (!wrapper) {
         qCWarning(lcTlShell) << "Removing lock surface with no container attached";
         return;
     }
-    rootContainer()->destroyForSurface(wrapper);
+    m_root->destroyForSurface(wrapper);
 }
 
 
@@ -342,8 +365,7 @@ void LockScreen::onLockSurfaceAdded(WSessionLockSurface *surface)
     wrapper->setOwnsOutput(output);
     wrapper->setPosition(outputItem->position());
 
-    addSurface(wrapper);
-
+    m_root->addSurface(wrapper);
     wrapper->setHasInitializeContainer(true);
 
     // Lock surfaces have no Activate capability, so ask for focus directly
@@ -390,7 +412,7 @@ void LockScreen::onOutputGeometryChanged()
         // Resize the lock surface to match the new output size
         lockSurface->configureSize(outputItem->size().toSize());
 
-        auto wrapper = rootContainer()->getSurface(lockSurface);
+        auto wrapper = m_root->getSurface(lockSurface);
         if (wrapper) {
             wrapper->setPosition(outputItem->position());
         }
@@ -482,7 +504,7 @@ void LockScreen::createFallbackItem(WOutputItem *outputItem)
     auto *engine = WaylandServer::instance()->qmlEngine();
     Q_ASSERT(engine);
 
-    auto *fallbackItem = engine->createLockScreenFallback(this, {
+    auto *fallbackItem = engine->createLockScreenFallback(m_rootItem, {
         {"outputItem", QVariant::fromValue(outputItem)}
     });
     Q_ASSERT(fallbackItem);

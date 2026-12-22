@@ -297,7 +297,6 @@ extern "C" void isolation_read(void *data)
     auto *bDesktop = sessionB->desktop();
     state->independent_desktops = sessionA->scene() != sessionB->scene()
         && aDesktop && bDesktop && aDesktop != bDesktop
-        && aDesktop->viewRoot() != bDesktop->viewRoot()
         && sessionA->windowConfigStore() != sessionB->windowConfigStore()
         && sessionA->windowConfigStore()->parent() == sessionA.get()
         && sessionB->windowConfigStore()->parent() == sessionB.get()

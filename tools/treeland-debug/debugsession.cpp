@@ -201,6 +201,7 @@ QJsonObject windowToJson(const WindowInfo &window)
         {"lastOutputsUpdateAutomatic", window.lastOutputsUpdateAutomatic()},
         {"container", window.container()},
         {"workspace", window.workspace()},
+        {"layerName", window.layerName()},
         {"layer", window.layer()},
         {"z", window.z()},
         {"type", window.type()},
