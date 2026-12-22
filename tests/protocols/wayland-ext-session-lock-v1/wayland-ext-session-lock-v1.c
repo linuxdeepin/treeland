@@ -27,6 +27,7 @@
 #include "server-bridge-api.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "xdg-toplevel-client.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -283,6 +284,19 @@ static int run(void) {
 		return 1;
 	}
 
+	/* 3b. Map an ordinary window while the lock screen is up. It must stay
+	 *     hidden (pure visibility flag), not be refused or unmapped. */
+	stage = 31;
+	struct xdg_toplevel_client lateWindow = { 0 };
+	if (!xdg_toplevel_client_create_with_solid_buffer(&conn, &lateWindow, 200, 150, 0xff112233u)) {
+		fprintf(stderr, "ext-session-lock failure at stage %u: late window map failed\n", stage);
+		return 1;
+	}
+	if (wl_display_roundtrip(conn.display) < 0) {
+		fprintf(stderr, "ext-session-lock failure at stage %u: late window commit failed\n", stage);
+		return 1;
+	}
+
 	/* 4. Commit a lock surface buffer at the configured size. */
 	stage = 4;
 	lock_surface = wl_compositor_create_surface(compositor);
@@ -321,6 +335,20 @@ static int run(void) {
 		return 1;
 	}
 
+	/* 4b. The late window is hidden while locked and the lock surface exists. */
+	stage = 45;
+	{
+		struct session_lock_server_state window_state = { 0 };
+		if (!invoke_on_server_thread(session_lock_read_window_state, &window_state)
+		    || !window_state.window_valid || !window_state.window_hidden) {
+			fprintf(stderr,
+				"ext-session-lock failure at stage %u: window mapped during lock "
+				"(valid=%d hidden=%d)\n",
+				stage, window_state.window_valid, window_state.window_hidden);
+			return 1;
+		}
+	}
+
 	/* 5. The production wrapper must cover the whole output, not the work area. */
 	stage = 5;
 	if (!read_server_state(&srv))
@@ -350,6 +378,12 @@ static int run(void) {
 			"expected the whole %dx%d output (work area height %d)\n",
 			stage, srv.wrapper_width, srv.wrapper_height, srv.wrapper_x, srv.wrapper_y,
 			srv.output_width, srv.output_height, srv.valid_area_height);
+		return 1;
+	}
+	if (!srv.lock_screen_ui_visible || srv.lock_surface_count < 1) {
+		fprintf(stderr,
+			"ext-session-lock failure at stage %u: lock UI visible=%d lock surfaces=%d\n",
+			stage, srv.lock_screen_ui_visible, srv.lock_surface_count);
 		return 1;
 	}
 	if (!srv.wrapper_visible) {

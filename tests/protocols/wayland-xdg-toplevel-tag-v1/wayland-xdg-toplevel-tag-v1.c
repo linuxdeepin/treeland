@@ -23,6 +23,8 @@
 #include <errno.h>
 
 static const char *const TEST_TAG = "treeland-tag-test";
+/* The tag that promotes a window into the PrivilegedOverlay band. */
+static const char *const PRIVILEGED_OVERLAY_TAG = "org.deepin.treeland.privileged-overlay";
 
 int protocol_test_run(const char *socket_name) {
 	struct client_connection conn;
@@ -69,6 +71,22 @@ int protocol_test_run(const char *socket_name) {
 		failed = 1;
 	} else if (strcmp(server.tag, TEST_TAG) != 0) {
 		TEST_ERROR("xdg-toplevel-tag: real tag \"%s\" != \"%s\"\n", server.tag, TEST_TAG);
+		failed = 1;
+	}
+
+	/* Long-tail: switching the tag to the privileged-overlay tag promotes the
+	 * band but keeps the window's workspace membership (no container move). */
+	server = (struct xdg_toplevel_tag_server_state){ 0 };
+	xdg_toplevel_tag_manager_v1_set_toplevel_tag(manager, tc.toplevel, PRIVILEGED_OVERLAY_TAG);
+	wl_display_roundtrip(conn.display);
+	if (invoke_on_server_thread(xdg_toplevel_tag_read_server_state, &server) == 0) {
+		TEST_ERROR("xdg-toplevel-tag: failed to read server state after overlay tag\n");
+		failed = 1;
+	} else if (!server.valid || !server.role_privileged
+		   || server.layer_band != 1600 /* StackingLayer::PrivilegedOverlay */
+		   || server.workspace_id < 0) {
+		TEST_ERROR("xdg-toplevel-tag: overlay promotion invalid role=%d band=%d workspace=%d\n",
+			   server.role_privileged, server.layer_band, server.workspace_id);
 		failed = 1;
 	}
 

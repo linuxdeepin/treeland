@@ -39,6 +39,7 @@ public:
     void setLockScreenImpl(ILockScreen *impl);
     void showLockScreen(bool switchToGreeter = true);
     bool isLockScreenAvailable() const;
+    LockScreen *lockScreen() const { return m_lockScreen; }
     void showShutdownMenu(WaylandServer::ShutdownMenuFocus focus =
                               WaylandServer::ShutdownMenuFocus::None);
     void showSwitchUser();
