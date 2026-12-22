@@ -56,7 +56,7 @@
 #include "session/session.h"
 #include "session/sessionoutputmanager.h"
 #include "session/sessionswitcher.h"
-#include "surface/surfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 #include "surface/surfacewrapper.h"
 #include "treelanduserconfig.hpp"
 #include "utils/fpsdisplaymanager.h"

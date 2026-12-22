@@ -206,6 +206,8 @@ public:
     QObject *parentOf(const QObject *item) const;
     bool isDirectChild(QObject *item, QObject *parent) const;
     bool isDescendantOf(QObject *item, QObject *ancestor) const;
+    // Number of direct children registered for `item` (diagnostics/tests).
+    int directChildCount(const QObject *item) const;
     QObject *sameLayerGroupRoot(QObject *item) const;
     QList<QObject *> ordered() const;
     QList<QObject *> orderedInLayer(StackingLayer layer) const;
@@ -219,17 +221,37 @@ private:
     int childrenGroupEndIndex(QObject *parent) const;
     void hoistChildrenAfter(QObject *item);
     void hoistParentGroupOf(QObject *item);
-    void resetParentOf(QObject *item);
+    // Detach only `item` from its own parent link.
+    void detachOwnParent(QObject *item);
+    // Drop every link whose parent is `item`; its children become independent.
+    void clearChildLinks(QObject *item);
+    void recordPendingParentKey(QObject *item);
+    void untrackPendingParentKey(QObject *item);
     void pruneParents();
     // Rebuild the position index after a structural change.
     void reindex();
     void rebuildChildCounts();
 
+    struct PendingParentKey
+    {
+        QObject *item = nullptr;
+        QPointer<QObject> guard;
+    };
+
     QList<Entry> m_entries;
     QHash<QObject *, QPointer<QObject>> m_parents;
+    // Keys of m_parents inserted before the item entered m_entries (setParent()
+    // on an unregistered item). prune() watches their guards so a destroyed
+    // pending key cannot leave a dangling parent link behind.
+    QList<PendingParentKey> m_pendingParentKeys;
     // Positions of live entries in m_entries, kept in sync by reindex().
     QHash<const QObject *, int> m_index;
-    // Number of direct children per parent; lets childless items skip the
-    // childrenGroupEndIndex()/hoistChildrenAfter() scans.
-    QHash<const QObject *, int> m_childCount;
+    // Number of registered direct children per parent; lets childless items
+    // skip the childrenGroupEndIndex()/hoistChildrenAfter() scans. Rebuilt
+    // lazily after any parent-link change so raw-pointer keys can never go
+    // stale across object destruction and address reuse.
+    mutable QHash<const QObject *, int> m_childCount;
+    mutable bool m_childCountDirty = true;
+    void markChildCountDirty() const { m_childCountDirty = true; }
+    void ensureChildCount() const;
 };

@@ -39,6 +39,10 @@ private Q_SLOTS:
     void removeCleansUpTable();
     void subSlotAuxiliaryOrder();
     void randomizedStressKeepsInvariants();
+    void removeDetachesParentLinks();
+    void setParentKeepsChildLinks();
+    void pendingParentKeyIsPruned();
+    void childCountTracksLinks();
 };
 
 namespace {
@@ -74,6 +78,15 @@ void checkInvariants(const StackingOrder &order, const char *step)
                      <= StackingOrder::rank(entries.at(i).layer),
                  step);
     }
+
+    // Cached direct-child counts must agree with the actual parent links.
+    QHash<QObject *, int> actualCounts;
+    for (QObject *candidate : items) {
+        if (QObject *parent = order.parentOf(candidate))
+            ++actualCounts[parent];
+    }
+    for (QObject *item : items)
+        QVERIFY2(order.directChildCount(item) == actualCounts.value(item, 0), step);
 
     // Same-band parent/child chains stay contiguous: every entry between a
     // parent and its same-band child must be a descendant of that parent.
@@ -680,6 +693,98 @@ void TestStackingOrder::randomizedStressKeepsInvariants()
     // A generous bound catches accidental quadratic regressions without being
     // flaky on slow CI machines.
     QVERIFY2(timer.elapsed() < 5000, "StackingOrder stress test took too long");
+}
+
+void TestStackingOrder::removeDetachesParentLinks()
+{
+    StackingOrder order;
+    QObject parent, child;
+    // The parent has no parent of its own: remove() must still detach the
+    // children pointing at it.
+    order.insert(&parent, StackingLayer::Normal);
+    order.insert(&child, StackingLayer::Normal, &parent);
+    QCOMPARE(order.parentOf(&child), &parent);
+
+    order.remove(&parent);
+    QCOMPARE(order.parentOf(&child), nullptr);
+    QCOMPARE(order.directChildCount(&parent), 0);
+    QVERIFY(order.contains(&child));
+}
+
+void TestStackingOrder::setParentKeepsChildLinks()
+{
+    StackingOrder order;
+    QObject grandparent, parent, child, newParent, sibling;
+    order.insert(&grandparent, StackingLayer::Normal);
+    order.insert(&parent, StackingLayer::Normal, &grandparent);
+    order.insert(&child, StackingLayer::Normal, &parent);
+    order.insert(&newParent, StackingLayer::Normal);
+    order.insert(&sibling, StackingLayer::Normal);
+
+    // Re-parenting the parent must not drop the child's link to it.
+    order.setParent(&parent, &newParent);
+    QCOMPARE(order.parentOf(&parent), &newParent);
+    QCOMPARE(order.parentOf(&child), &parent);
+    QCOMPARE(order.directChildCount(&parent), 1);
+
+    // The child still follows the parent when the parent is raised/lowered.
+    order.raise(&parent);
+    auto items = order.ordered();
+    QCOMPARE(items.indexOf(&child), items.indexOf(&parent) + 1);
+    order.lower(&parent);
+    items = order.ordered();
+    QCOMPARE(items.indexOf(&child), items.indexOf(&parent) + 1);
+    QCOMPARE(order.directChildCount(&grandparent), 0);
+}
+
+void TestStackingOrder::pendingParentKeyIsPruned()
+{
+    StackingOrder order;
+    QObject parent, orphan, sibling;
+    order.insert(&parent, StackingLayer::Normal);
+    order.insert(&sibling, StackingLayer::Normal);
+
+    // setParent() on an item that was never inserted registers the key; when
+    // that item is destroyed, prune() must drop the dangling link.
+    auto *pending = new QObject;
+    order.setParent(pending, &parent);
+    QCOMPARE(order.parentOf(pending), &parent);
+    // The pending item is not a registered child entry yet, so the registered
+    // child count stays at 0 while its own parent link is live.
+    QCOMPARE(order.directChildCount(&parent), 0);
+    delete pending;
+    order.prune();
+
+    // A fresh object allocated at the same address must not inherit the link.
+    QObject fresh;
+    QCOMPARE(order.parentOf(&fresh), nullptr);
+    QCOMPARE(order.directChildCount(&parent), 0);
+    QVERIFY(order.ordered().contains(&parent));
+    QVERIFY(order.ordered().contains(&sibling));
+}
+
+void TestStackingOrder::childCountTracksLinks()
+{
+    StackingOrder order;
+    QObject parent, a, b, c;
+    order.insert(&parent, StackingLayer::Normal);
+    order.insert(&a, StackingLayer::Normal, &parent);
+    order.insert(&b, StackingLayer::Normal, &parent);
+    QCOMPARE(order.directChildCount(&parent), 2);
+
+    order.setParent(&a, nullptr);
+    QCOMPARE(order.directChildCount(&parent), 1);
+    order.setParent(&a, &parent);
+    QCOMPARE(order.directChildCount(&parent), 2);
+    order.insert(&c, StackingLayer::Normal, &parent);
+    QCOMPARE(order.directChildCount(&parent), 3);
+
+    order.remove(&c);
+    QCOMPARE(order.directChildCount(&parent), 2);
+    order.remove(&parent);
+    QCOMPARE(order.directChildCount(&parent), 0);
+    QCOMPARE(order.parentOf(&a), nullptr);
+    QCOMPARE(order.parentOf(&b), nullptr);
 }
 
 QTEST_MAIN(TestStackingOrder)

@@ -15,9 +15,6 @@
 
 namespace {
 QPointer<SurfaceWrapper> g_wrapper;
-// The layer surface created without an explicit output, mapped after the main
-// top-layer fixture (dock panel).
-QPointer<SurfaceWrapper> g_floatingWrapper;
 QPointer<SurfaceWrapper> g_parent_popup;
 QPointer<SurfaceWrapper> g_child_popup;
 QPointer<SurfaceWrapper> g_window;
@@ -43,8 +40,6 @@ void onSurfaceWrapperAboutToRemove(SurfaceWrapper *wrapper)
 {
     if (wrapper == g_wrapper)
         g_wrapper = nullptr;
-    if (wrapper == g_floatingWrapper)
-        g_floatingWrapper = nullptr;
     if (wrapper == g_parent_popup)
         g_parent_popup = nullptr;
     if (wrapper == g_child_popup)

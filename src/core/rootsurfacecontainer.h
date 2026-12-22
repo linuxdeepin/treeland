@@ -3,7 +3,7 @@
 #pragma once
 
 #include <memory>
-#include "surface/surfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 #include "surface/seatsurfacemanager.h"
 #include "core/stackingorder.h"
 

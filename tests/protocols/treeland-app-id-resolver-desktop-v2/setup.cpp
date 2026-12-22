@@ -3,7 +3,7 @@
 #include "core/rootsurfacecontainer.h"
 #include "server-bridge.h"
 #include "core/waylandserver.h"
-#include "surface/surfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 #include "surface/surfacewrapper.h"
 #include "treeland-app-id-resolver-desktop-v2.h"
 #include "workspace/workspace.h"

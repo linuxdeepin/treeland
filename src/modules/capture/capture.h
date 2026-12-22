@@ -5,7 +5,7 @@
 
 #include "modules/capture/impl/capturev1impl.h"
 #include "modules/item-selector/itemselector.h"
-#include "surface/surfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 
 #include <wglobal.h>
 #include <woutput.h>
