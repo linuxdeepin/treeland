@@ -25,6 +25,7 @@ struct dde_shell_surface_v2_state {
     int wrapper_found;
     int wrapper_always_on_top;
     int wrapper_z;
+    int wrapper_layer;
     int skip_flags;
     int accept_keyboard_focus;
     int duplicate_errors;

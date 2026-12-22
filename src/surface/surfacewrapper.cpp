@@ -81,6 +81,7 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_attention(false)
     , m_isIMCandidatePanel(false)
     , m_isSnapMask(false)
+    , m_isCaptureMask(false)
     , m_resizable(false)
     , m_maximizable(false)
     , m_modal(false)
@@ -123,6 +124,7 @@ SurfaceWrapper::SurfaceWrapper(SurfaceWrapper *original, QQuickItem *parent)
     , m_attention(false)
     , m_isIMCandidatePanel(false)
     , m_isSnapMask(false)
+    , m_isCaptureMask(false)
     , m_resizable(false)
     , m_maximizable(false)
     , m_modal(false)
@@ -207,6 +209,7 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_attention(false)
     , m_isIMCandidatePanel(false)
     , m_isSnapMask(false)
+    , m_isCaptureMask(false)
     , m_resizable(false)
     , m_maximizable(false)
     , m_modal(false)
@@ -367,6 +370,14 @@ SurfaceWrapper::~SurfaceWrapper()
     if (m_coverContent) {
         delete m_coverContent;
         m_coverContent = nullptr;
+    }
+    if (m_minimizeAnimation) {
+        delete m_minimizeAnimation;
+        m_minimizeAnimation = nullptr;
+    }
+    if (m_showDesktopAnimation) {
+        delete m_showDesktopAnimation;
+        m_showDesktopAnimation = nullptr;
     }
     // Ensure we do not hold stale connections to shellSurface; QPointer may already be null.
     if (m_shellSurface) {
@@ -884,6 +895,7 @@ void SurfaceWrapper::startPrelaunchSplashHideSequence()
 
         m_geometryAnimation =
             m_engine->createGeometryAnimation(this, fromGeometry, toGeometry, container());
+        restackAuxiliaryItemAbove(m_geometryAnimation);
 
         bool ok = connect(m_geometryAnimation,
                           SIGNAL(ready()),
@@ -1672,6 +1684,7 @@ void SurfaceWrapper::setIMCandidatePanel(bool isIMCandidatePanel)
     if (m_isIMCandidatePanel == isIMCandidatePanel)
         return;
     m_isIMCandidatePanel = isIMCandidatePanel;
+    applyStackingLayer();
     Q_EMIT isIMCandidatePanelChanged();
 }
 
@@ -1685,6 +1698,7 @@ void SurfaceWrapper::setSnapMask(bool snapMask)
     if (m_isSnapMask == snapMask)
         return;
     m_isSnapMask = snapMask;
+    applyStackingLayer();
     Q_EMIT snapMaskChanged();
     updateSizeCapabilities();
 }
@@ -1903,7 +1917,7 @@ void SurfaceWrapper::ensureAboveParent()
     if (!root)
         return;
     root->stackingOrder().setParent(this, m_parentSurface);
-    root->restackSurface(this);
+    updateStackingLayer();
 }
 
 void SurfaceWrapper::updateClipRect()
@@ -2309,6 +2323,7 @@ bool SurfaceWrapper::startStateChangeAnimation(const QRectF &targetGeometry)
     m_geometryAnimation =
         m_engine->createGeometryAnimation(this, geometry(), targetGeometry, container());
     m_geometryAnimation->setProperty("enableBlur", blur());
+    restackAuxiliaryItemAbove(m_geometryAnimation);
     bool ok = connect(m_geometryAnimation, SIGNAL(ready()), this, SLOT(onAnimationReady()));
     Q_ASSERT(ok);
     ok = connect(m_geometryAnimation, SIGNAL(finished()), this, SLOT(onAnimationFinished()));
@@ -2461,6 +2476,7 @@ void SurfaceWrapper::startMinimizeAnimation(const QRectF &iconGeometry, uint dir
 
     m_minimizeAnimation =
         m_engine->createMinimizeAnimation(this, container(), iconGeometry, direction);
+    restackAuxiliaryItemAbove(m_minimizeAnimation);
 
     bool ok =
         connect(m_minimizeAnimation, SIGNAL(finished()), this, SLOT(onMinimizeAnimationFinished()));
@@ -2524,6 +2540,7 @@ void SurfaceWrapper::startShowDesktopAnimation(bool show)
     }
 
     m_showDesktopAnimation = m_engine->createShowDesktopAnimation(this, container(), show);
+    restackAuxiliaryItemAbove(m_showDesktopAnimation);
     bool ok = connect(m_showDesktopAnimation,
                       SIGNAL(finished()),
                       this,
@@ -3199,7 +3216,6 @@ bool SurfaceWrapper::stackBefore(QQuickItem *item)
         if (!root->stackingOrder().insertBelow(this, sibling))
             return false;
         root->restackSurface(this);
-        root->restackSurface(sibling);
         return true;
     }
 
@@ -3229,7 +3245,6 @@ bool SurfaceWrapper::stackAfter(QQuickItem *item)
         if (!root->stackingOrder().insertAbove(this, sibling))
             return false;
         root->restackSurface(this);
-        root->restackSurface(sibling);
         return true;
     }
 
@@ -3284,6 +3299,21 @@ void SurfaceWrapper::restackWindowAnimationAbove()
     restackAuxiliaryItemAbove(m_windowAnimation);
 }
 
+void SurfaceWrapper::restackAuxiliaryItems()
+{
+    restackAuxiliaryItemAbove(m_windowAnimation);
+    restackAuxiliaryItemAbove(m_geometryAnimation);
+    restackAuxiliaryItemAbove(m_minimizeAnimation);
+    restackAuxiliaryItemAbove(m_showDesktopAnimation);
+    restackAuxiliaryItemBelow(m_coverContent);
+}
+
+bool SurfaceWrapper::hasAuxiliaryItems() const
+{
+    return m_windowAnimation || m_geometryAnimation || m_minimizeAnimation
+        || m_showDesktopAnimation || m_coverContent;
+}
+
 void SurfaceWrapper::restackAuxiliaryItemAbove(QQuickItem *item)
 {
     if (!item || !parentItem() || item->parentItem() != parentItem())
@@ -3292,19 +3322,24 @@ void SurfaceWrapper::restackAuxiliaryItemAbove(QQuickItem *item)
     item->QQuickItem::stackAfter(this);
 }
 
+void SurfaceWrapper::restackAuxiliaryItemBelow(QQuickItem *item)
+{
+    if (!item || !parentItem() || item->parentItem() != parentItem())
+        return;
+    item->setZ(z());
+    item->QQuickItem::stackBefore(this);
+}
+
 void SurfaceWrapper::addSubSurface(SurfaceWrapper *surface)
 {
     Q_ASSERT(!surface->m_parentSurface);
     surface->m_parentSurface = this;
     m_subSurfaces.append(surface);
+    surface->updateStackingLayer();
     if (auto *root = container() ? container()->rootContainer() : nullptr) {
         root->stackingOrder().setParent(surface, this);
-        surface->updateStackingLayer();
         root->restackSurface(surface);
-    } else {
-        surface->updateStackingLayer();
     }
-    surface->ensureAboveParent();
     if (surface->m_type == Type::InputPopup)
         surface->updateVisible();
 }
@@ -3315,8 +3350,8 @@ void SurfaceWrapper::removeSubSurface(SurfaceWrapper *surface)
     surface->m_parentSurface = nullptr;
     if (auto *root = container() ? container()->rootContainer() : nullptr)
         root->stackingOrder().setParent(surface, nullptr);
-    surface->updateStackingLayer();
     m_subSurfaces.removeOne(surface);
+    surface->updateStackingLayer();
     if (surface->m_type == Type::InputPopup)
         surface->updateVisible();
 }
@@ -3638,6 +3673,7 @@ void SurfaceWrapper::setCoverEnabled(bool coverEnabled)
     } else if (coverEnabled && !m_coverContent) {
         m_coverContent = m_engine->createLaunchpadCover(this, m_ownsOutput, container());
         m_coverContent->setVisible(isVisible());
+        restackAuxiliaryItemBelow(m_coverContent);
     }
 
     Q_EMIT coverEnabledChanged();
@@ -3838,7 +3874,6 @@ bool SurfaceWrapper::hasFocusCapability() const
 
 void SurfaceWrapper::setHasInitializeContainer(bool value)
 {
-    Q_ASSERT(!value || m_container != nullptr);
     updateHasActiveCapability(ActiveControlState::HasInitializeContainer, value);
     Q_EMIT hasInitializeContainerChanged();
 
@@ -3866,60 +3901,80 @@ void SurfaceWrapper::updateWindowTransitionAnimationSource()
                                        QVariant::fromValue(m_windowTransition->sourceSurface()));
 }
 
-StackingLayer SurfaceWrapper::stackingLayer() const
+StackingLayer SurfaceWrapper::sourceStackingLayer() const
 {
-    if (m_stackingLayerOverride != StackingLayer::Unset)
-        return m_stackingLayerOverride;
-
-    StackingLayer base = StackingLayer::Unset;
-    for (auto *c = m_container.data(); c; c = c->parentContainer()) {
-        if (c->stackingLayer() != StackingLayer::Unset) {
-            base = c->stackingLayer();
-            break;
-        }
-    }
-    if (base == StackingLayer::Unset)
-        base = StackingLayer::Normal;
-
-    if (base == StackingLayer::Normal) {
-        // A child inherits overlay only when its own role is Normal: an
-        // explicit child role (e.g. OVERLAY) wins over the parent's state.
-        if (m_surfaceRole == SurfaceRole::Normal) {
-            for (auto *p = m_parentSurface; p; p = p->m_parentSurface) {
-                if (p->m_surfaceRole == SurfaceRole::PrivilegedOverlay)
-                    return StackingLayer::PrivilegedOverlay;
-                if (p->m_surfaceRole == SurfaceRole::Overlay)
-                    return StackingLayer::NormalOverlay;
+    switch (m_type) {
+    case Type::XdgPopup:
+    case Type::InputPopup:
+        return StackingLayer::Popup;
+    case Type::LockScreen:
+        return StackingLayer::LockScreen;
+    case Type::Layer: {
+        auto *layerSurface = qobject_cast<WLayerSurface *>(m_shellSurface.data());
+        if (layerSurface) {
+            switch (layerSurface->layer()) {
+            case WLayerSurface::LayerType::Background:
+                return StackingLayer::Background;
+            case WLayerSurface::LayerType::Bottom:
+                return StackingLayer::Bottom;
+            case WLayerSurface::LayerType::Top:
+                return StackingLayer::LayerTop;
+            case WLayerSurface::LayerType::Overlay:
+                return StackingLayer::LayerOverlay;
             }
         }
-        if (m_surfaceRole == SurfaceRole::PrivilegedOverlay)
-            return StackingLayer::PrivilegedOverlay;
-        if (m_surfaceRole == SurfaceRole::Overlay)
-            return StackingLayer::NormalOverlay;
-        if (m_surfaceRole == SurfaceRole::AlwaysOnTop || m_explicitAlwaysOnTop > 0)
-            return StackingLayer::NormalAlwaysOnTop;
-        if (m_explicitAlwaysOnBottom)
-            return StackingLayer::NormalAlwaysOnBottom;
-        return StackingLayer::Normal;
+        break;
+    }
+    default:
+        break;
     }
 
-    if (base == StackingLayer::Background && isDesktop())
-        return StackingLayer::BackgroundDesktop;
-    if (base == StackingLayer::LayerTop && (isLaunchpad() || isQuickLaunchpad()))
-        return StackingLayer::LayerTopLaunchpad;
-    return base;
+    // Transition: until the band containers are removed, a container may carry
+    // an explicit band. Workspace and other logic containers leave it Unset.
+    for (auto *c = m_container.data(); c; c = c->parentContainer()) {
+        if (c->stackingLayer() != StackingLayer::Unset)
+            return c->stackingLayer();
+    }
+    return StackingLayer::Normal;
 }
 
-void SurfaceWrapper::setStackingLayerOverride(StackingLayer layer)
+StackingLayer SurfaceWrapper::stackingLayer() const
 {
-    if (m_stackingLayerOverride == layer)
+    StackingLayerInputs in;
+    in.base = sourceStackingLayer();
+    in.isDesktop = isDesktop();
+    in.isLaunchpad = isLaunchpad() || isQuickLaunchpad();
+    in.privilegedOverlay = m_surfaceRole == SurfaceRole::PrivilegedOverlay;
+    in.snapMask = m_isSnapMask;
+    in.captureMask = m_isCaptureMask;
+    in.imCandidatePanel = m_isIMCandidatePanel;
+    in.overlayRole = m_surfaceRole == SurfaceRole::Overlay;
+    in.alwaysOnTop = m_surfaceRole == SurfaceRole::AlwaysOnTop || m_explicitAlwaysOnTop > 0;
+    in.alwaysOnBottom = m_explicitAlwaysOnBottom;
+    for (auto *p = m_parentSurface; p; p = p->m_parentSurface) {
+        if (p->m_surfaceRole == SurfaceRole::PrivilegedOverlay) {
+            in.parentPrivilegedOverlayRole = true;
+            break;
+        }
+        if (p->m_surfaceRole == SurfaceRole::Overlay)
+            in.parentOverlayRole = true;
+    }
+    if (m_parentSurface)
+        in.parent = m_parentSurface->stackingLayer();
+    return deriveStackingLayer(in);
+}
+
+void SurfaceWrapper::setCaptureMask(bool captureMask)
+{
+    if (m_isCaptureMask == captureMask)
         return;
-    m_stackingLayerOverride = layer;
-    // The override changes the derived layer directly; updateStackingLayer()
-    // would early-out on unchanged always-on-top flags.
+    m_isCaptureMask = captureMask;
     applyStackingLayer();
-    for (const auto &sub : std::as_const(m_subSurfaces))
-        sub->updateStackingLayer();
+}
+
+bool SurfaceWrapper::isCaptureMask() const
+{
+    return m_isCaptureMask;
 }
 
 void SurfaceWrapper::syncStackingLayer()
@@ -3930,17 +3985,24 @@ void SurfaceWrapper::syncStackingLayer()
 void SurfaceWrapper::applyStackingLayer()
 {
     const StackingLayer layer = stackingLayer();
-    const int localZ = stackingLocalZ(layer);
+    const int zValue = stackingZ(layer);
     auto *root = container() ? container()->rootContainer() : nullptr;
     const bool layerUnchanged = root && root->stackingOrder().contains(this)
         && root->stackingOrder().layer(this) == layer;
-    if (layerUnchanged && z() == localZ && m_appliedStackingLayer == layer)
+    if (layerUnchanged && z() == zValue && m_appliedStackingLayer == layer)
         return;
 
     m_appliedStackingLayer = layer;
-    QQuickItem::setZ(localZ);
+    QQuickItem::setZ(zValue);
     if (root)
         root->restackSurface(this);
+    propagateStackingLayerToSubSurfaces();
+}
+
+void SurfaceWrapper::propagateStackingLayerToSubSurfaces()
+{
+    for (const auto &sub : std::as_const(m_subSurfaces))
+        sub->updateStackingLayer();
 }
 
 void SurfaceWrapper::updateStackingLayer()
@@ -3961,14 +4023,12 @@ void SurfaceWrapper::updateStackingLayer()
     m_explicitAlwaysOnTop = newExplicitAlwaysOnTop;
     m_explicitAlwaysOnBottom = newExplicitAlwaysOnBottom;
 
-    // The role/container can change the layer without changing the explicit
-    // always-on-top flags, so compare the derived layer as well.
+    // The derived layer can change through the role, state or a parent band
+    // change even when the explicit always-on-top flags did not.
     if (!flagsChanged && stackingLayer() == m_appliedStackingLayer)
         return;
 
     applyStackingLayer();
-    for (const auto &sub : std::as_const(m_subSurfaces))
-        sub->updateStackingLayer();
 }
 
 #ifndef DISABLE_XWAYLAND

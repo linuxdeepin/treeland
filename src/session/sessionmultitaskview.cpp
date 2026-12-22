@@ -55,7 +55,7 @@ void SessionMultitaskView::toggleMultitaskView(IMultitaskView::ActiveReason reas
         if (!m_view)
             return;
         Q_ASSERT(view());
-        m_view->setZ(RootSurfaceContainer::OverlayZOrder);
+        m_view->setZ(stackingZ(StackingLayer::DesktopUi));
         connect(m_view, &QQuickItem::visibleChanged,
                 this, &SessionMultitaskView::onVisibleChanged);
         m_desktop->workspace()->setSwitcherEnabled(false);

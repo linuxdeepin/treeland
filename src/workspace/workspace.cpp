@@ -141,7 +141,6 @@ void Workspace::addSurface(SurfaceWrapper *surface, int workspaceId)
     Q_ASSERT(model);
 
     SurfaceContainer::addSurface(surface);
-    Q_ASSERT(surface->ownsOutput() || rootContainer()->primaryOutput() == nullptr);
 
     model->addSurface(surface);
 

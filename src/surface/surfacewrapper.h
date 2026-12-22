@@ -555,13 +555,13 @@ public Q_SLOTS:
     void stackToLast();
     void stackToFirst();
 
-    // Visual band this wrapper belongs to, derived from its container's band
-    // plus its own role/always-on-top/bottom state.
+    // Visual band this wrapper belongs to, derived from orthogonal state:
+    // source base + role modifiers + temporary scene overrides.
     StackingLayer stackingLayer() const;
-    // Per-surface override used by the few places that need a surface to sit
-    // in a layer different from its container's (desktop wallpaper, launchpad,
-    // a popup hosted in its parent's container).
-    void setStackingLayerOverride(StackingLayer layer);
+    // Temporary scene overrides: clear the flag to fall back to the derived
+    // role/state layer without losing always-on-top/bottom/overlay.
+    void setCaptureMask(bool captureMask);
+    bool isCaptureMask() const;
     // Refresh the layer in the root stacking order after container/role changes.
     void syncStackingLayer();
 
@@ -666,11 +666,16 @@ private:
     void bindVisibilitySocket(WAYLIB_SERVER_NAMESPACE::WSocket *socket);
     void updateSubSurfaceStacking();
     void restackAuxiliaryItemAbove(QQuickItem *item);
-    // Keep the window animation item directly above this wrapper after a restack.
+    void restackAuxiliaryItemBelow(QQuickItem *item);
+    // Restack the window animation item and the other auxiliary items above or
+    // below this wrapper.
     void restackWindowAnimationAbove();
-    bool hasWindowAnimation() const { return m_windowAnimation; }
+    void restackAuxiliaryItems();
+    bool hasAuxiliaryItems() const;
     void ensureAboveParent();
+    StackingLayer sourceStackingLayer() const;
     void applyStackingLayer();
+    void propagateStackingLayerToSubSurfaces();
     void updateClipRect();
     void geometryChange(const QRectF &newGeo, const QRectF &oldGeometry) override;
     void createNewOrClose(uint direction);
@@ -842,6 +847,7 @@ private:
     uint m_attention : 1;
     uint m_isIMCandidatePanel : 1;
     uint m_isSnapMask : 1;
+    uint m_isCaptureMask : 1;
     uint m_resizable : 1;
     uint m_maximizable : 1;
     uint m_modal : 1;
@@ -849,7 +855,6 @@ private:
     uint m_windowTransitionPending : 1 = 0;
 
     SurfaceRole m_surfaceRole = SurfaceRole::Normal;
-    StackingLayer m_stackingLayerOverride = StackingLayer::Unset;
     StackingLayer m_appliedStackingLayer = StackingLayer::Unset;
     std::optional<QPoint> m_autoPlaceCursorOffset;
     std::optional<QPointF> m_clientRequstPos;

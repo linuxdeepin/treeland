@@ -299,16 +299,23 @@ static int setup_role_surface(struct wl_surface *surface, void *data)
     return 1;
 }
 
-// Window z layers are 0 for normal, 1 for always-on-top, and 2 for overlay.
+// Global step-based stacking bands: Normal 400, NormalAlwaysOnTop 500,
+// NormalOverlay 600; the wrapper's z must equal its band value.
+enum {
+    LAYER_NORMAL = 400,
+    LAYER_NORMAL_ALWAYS_ON_TOP = 500,
+    LAYER_NORMAL_OVERLAY = 600,
+};
+
 static int check_role(struct client_connection *connection, struct role_client *client,
-                      uint32_t expected, unsigned count, int z)
+                      uint32_t expected, unsigned count, int layer)
 {
     struct dde_shell_surface_v2_state state = {0};
     if (wl_display_roundtrip(connection->display) < 0
         || !invoke_on_server_thread(dde_shell_v2_query_surface_state, &state))
         return 0;
     return !client->overflow && count > 0 && client->count == count && client->roles[count - 1] == expected
-        && state.wrapper_found && state.wrapper_z == z
+        && state.wrapper_found && state.wrapper_layer == layer && state.wrapper_z == layer
         && state.wrapper_always_on_top == (expected == TREELAND_DDE_SHELL_SURFACE_V2_ROLE_ALWAYS_ON_TOP);
 }
 
@@ -335,48 +342,48 @@ static int test_role_sync(const char *socket_name)
     CHECK_ROLE_CASE("role.map_normal", xdg_toplevel_client_create_with_surface_setup(
         &connection, &toplevel, setup_role_surface, &client));
     CHECK_ROLE_CASE("role.initial_overlay_then_normal",
-        check_role(&connection, &client, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_NORMAL, 2, 0)
+        check_role(&connection, &client, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_NORMAL, 2, LAYER_NORMAL)
         && client.roles[0] == TREELAND_DDE_SHELL_SURFACE_V2_ROLE_OVERLAY);
 
     treeland_dde_shell_surface_v2_set_role(client.surface, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_ALWAYS_ON_TOP);
     CHECK_ROLE_CASE("role.client_always_on_top",
-        check_role(&connection, &client, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_ALWAYS_ON_TOP, 3, 1));
+        check_role(&connection, &client, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_ALWAYS_ON_TOP, 3, LAYER_NORMAL_ALWAYS_ON_TOP));
     treeland_dde_shell_surface_v2_set_role(client.surface, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_ALWAYS_ON_TOP);
     CHECK_ROLE_CASE("role.unchanged_no_duplicate",
-        check_role(&connection, &client, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_ALWAYS_ON_TOP, 3, 1));
+        check_role(&connection, &client, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_ALWAYS_ON_TOP, 3, LAYER_NORMAL_ALWAYS_ON_TOP));
 
     enabled = 0;
     CHECK_ROLE_CASE("role.user_unpin",
         invoke_on_server_thread(dde_shell_v2_user_set_always_on_top, &enabled)
-        && check_role(&connection, &client, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_NORMAL, 4, 0));
+        && check_role(&connection, &client, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_NORMAL, 4, LAYER_NORMAL));
     enabled = 1;
     CHECK_ROLE_CASE("role.user_pin",
         invoke_on_server_thread(dde_shell_v2_user_set_always_on_top, &enabled)
-        && check_role(&connection, &client, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_ALWAYS_ON_TOP, 5, 1));
+        && check_role(&connection, &client, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_ALWAYS_ON_TOP, 5, LAYER_NORMAL_ALWAYS_ON_TOP));
 
     treeland_dde_shell_surface_v2_set_role(client.surface, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_OVERLAY);
     CHECK_ROLE_CASE("role.overlay_clears_pin",
-        check_role(&connection, &client, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_OVERLAY, 6, 2));
+        check_role(&connection, &client, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_OVERLAY, 6, LAYER_NORMAL_OVERLAY));
     treeland_dde_shell_surface_v2_set_role(client.surface, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_ALWAYS_ON_TOP);
     CHECK_ROLE_CASE("role.client_pin_from_overlay",
-        check_role(&connection, &client, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_ALWAYS_ON_TOP, 7, 1));
+        check_role(&connection, &client, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_ALWAYS_ON_TOP, 7, LAYER_NORMAL_ALWAYS_ON_TOP));
     treeland_dde_shell_surface_v2_set_role(client.surface, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_NORMAL);
     CHECK_ROLE_CASE("role.normal_clears_pin",
-        check_role(&connection, &client, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_NORMAL, 8, 0));
+        check_role(&connection, &client, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_NORMAL, 8, LAYER_NORMAL));
 
     child.manager = client.manager;
     CHECK_ROLE_CASE("role.map_overlay_child", xdg_toplevel_client_create_with_surface_setup(
         &connection, &child_toplevel, setup_role_surface, &child));
     xdg_toplevel_set_parent(child_toplevel.toplevel, toplevel.toplevel);
     CHECK_ROLE_CASE("role.child_overlay",
-        check_role(&connection, &child, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_OVERLAY, 1, 2));
+        check_role(&connection, &child, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_OVERLAY, 1, LAYER_NORMAL_OVERLAY));
 
     treeland_dde_shell_surface_v2_set_role(client.surface, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_ALWAYS_ON_TOP);
     CHECK_ROLE_CASE("role.parent_pin_keeps_child_overlay",
-        check_role(&connection, &child, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_OVERLAY, 1, 2));
+        check_role(&connection, &child, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_OVERLAY, 1, LAYER_NORMAL_OVERLAY));
     treeland_dde_shell_surface_v2_set_role(client.surface, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_NORMAL);
     CHECK_ROLE_CASE("role.parent_unpin_keeps_child_overlay",
-        check_role(&connection, &child, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_OVERLAY, 1, 2));
+        check_role(&connection, &child, TREELAND_DDE_SHELL_SURFACE_V2_ROLE_OVERLAY, 1, LAYER_NORMAL_OVERLAY));
     success = 1;
 cleanup:
     if (child.surface)

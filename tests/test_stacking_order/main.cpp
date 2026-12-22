@@ -27,7 +27,13 @@ private Q_SLOTS:
     void reinsertKeepsParentLink();
     void removeClearsParentLinks();
     void setLayerKeepsChildAboveParent();
-    void layerRoundTrip();
+    void globalZIsMonotonic();
+    void nestedPopupStaysAboveParent();
+    void popupInheritsHigherParentBand();
+    void parentBandChangeCascades();
+    void revokeOverrideRestoresModifier();
+    void derivePriorityOrder();
+    void removeCleansUpTable();
 };
 
 void TestStackingOrder::insertKeepsLayerOrder()
@@ -332,18 +338,155 @@ void TestStackingOrder::setLayerKeepsChildAboveParent()
     QCOMPARE(back.indexOf(&child), back.indexOf(&parent) + 1);
 }
 
-void TestStackingOrder::layerRoundTrip()
+void TestStackingOrder::globalZIsMonotonic()
 {
-    // Local z keeps the historical per-container values so the existing
-    // behavior is preserved in stage 1.
-    QCOMPARE(stackingLocalZ(StackingLayer::Normal), 0);
-    QCOMPARE(stackingLocalZ(StackingLayer::NormalAlwaysOnTop), 1);
-    QCOMPARE(stackingLocalZ(StackingLayer::NormalOverlay), 2);
-    QCOMPARE(stackingLocalZ(StackingLayer::PrivilegedOverlay), 3);
-    QCOMPARE(stackingLocalZ(StackingLayer::NormalAlwaysOnBottom), -1);
-    QCOMPARE(stackingLocalZ(StackingLayer::BackgroundDesktop), 1);
-    QCOMPARE(stackingLocalZ(StackingLayer::LayerTopLaunchpad), -1);
-    QCOMPARE(stackingLocalZ(StackingLayer::Popup), 5);
+    const QList<StackingLayer> order = {
+        StackingLayer::Background,
+        StackingLayer::BackgroundDesktop,
+        StackingLayer::Bottom,
+        StackingLayer::NormalAlwaysOnBottom,
+        StackingLayer::Normal,
+        StackingLayer::NormalAlwaysOnTop,
+        StackingLayer::NormalOverlay,
+        StackingLayer::DesktopUi,
+        StackingLayer::LayerTopLaunchpad,
+        StackingLayer::LayerTop,
+        StackingLayer::LayerOverlay,
+        StackingLayer::Popup,
+        StackingLayer::Capture,
+        StackingLayer::LockScreen,
+        StackingLayer::GlobalOverlay,
+        StackingLayer::SnapMask,
+        StackingLayer::PrivilegedOverlay,
+    };
+    for (int i = 1; i < order.size(); ++i) {
+        QVERIFY2(stackingZ(order.at(i - 1)) + 100 <= stackingZ(order.at(i)),
+                 qPrintable(QStringLiteral("band %1 must be at least 100 above %2")
+                                .arg(stackingLayerName(order.at(i)))
+                                .arg(stackingLayerName(order.at(i - 1)))));
+    }
+    // Sub-slot offsets stay inside their band.
+    QVERIFY(stackingZ(StackingLayer::Capture, CaptureMaskZOffset)
+            < stackingZ(StackingLayer::LockScreen));
+    QVERIFY(stackingZ(StackingLayer::LockScreen, LockScreenLoginViewZOffset)
+            < stackingZ(StackingLayer::GlobalOverlay));
+}
+
+void TestStackingOrder::nestedPopupStaysAboveParent()
+{
+    StackingOrder order;
+    QObject toplevel, popup, nested;
+    order.insert(&toplevel, StackingLayer::Normal);
+    order.insert(&popup, StackingLayer::Popup, &toplevel);
+    order.insert(&nested, StackingLayer::Popup, &popup);
+
+    const auto items = order.ordered();
+    QCOMPARE(items.indexOf(&popup), items.indexOf(&toplevel) + 1);
+    QCOMPARE(items.indexOf(&nested), items.indexOf(&popup) + 1);
+}
+
+void TestStackingOrder::popupInheritsHigherParentBand()
+{
+    // Popup band falls back to max(Popup, parent band).
+    StackingLayerInputs in;
+    in.base = StackingLayer::Popup;
+    in.parent = StackingLayer::Normal;
+    QCOMPARE(deriveStackingLayer(in), StackingLayer::Popup);
+
+    in.parent = StackingLayer::PrivilegedOverlay;
+    QCOMPARE(deriveStackingLayer(in), StackingLayer::PrivilegedOverlay);
+
+    in.base = StackingLayer::Popup;
+    in.parent = StackingLayer::NormalAlwaysOnTop;
+    QCOMPARE(deriveStackingLayer(in), StackingLayer::Popup);
+}
+
+void TestStackingOrder::parentBandChangeCascades()
+{
+    StackingOrder order;
+    QObject toplevel, popup, nested, other;
+    order.insert(&toplevel, StackingLayer::Normal);
+    order.insert(&other, StackingLayer::NormalAlwaysOnTop);
+    order.insert(&popup, StackingLayer::Popup, &toplevel);
+    order.insert(&nested, StackingLayer::Popup, &popup);
+
+    order.setLayer(&toplevel, StackingLayer::PrivilegedOverlay);
+    order.setLayer(&popup, StackingLayer::PrivilegedOverlay);
+    order.setLayer(&nested, StackingLayer::PrivilegedOverlay);
+
+    const auto items = order.ordered();
+    QCOMPARE(order.layer(&toplevel), StackingLayer::PrivilegedOverlay);
+    QVERIFY(items.indexOf(&popup) > items.indexOf(&toplevel));
+    QVERIFY(items.indexOf(&nested) > items.indexOf(&popup));
+    QVERIFY(items.indexOf(&other) < items.indexOf(&toplevel));
+}
+
+void TestStackingOrder::revokeOverrideRestoresModifier()
+{
+    StackingLayerInputs in;
+    in.base = StackingLayer::Normal;
+    in.alwaysOnTop = true;
+    in.captureMask = true;
+    QCOMPARE(deriveStackingLayer(in), StackingLayer::Capture);
+
+    in.captureMask = false;
+    QCOMPARE(deriveStackingLayer(in), StackingLayer::NormalAlwaysOnTop);
+
+    in.snapMask = true;
+    QCOMPARE(deriveStackingLayer(in), StackingLayer::SnapMask);
+    in.privilegedOverlay = true;
+    QCOMPARE(deriveStackingLayer(in), StackingLayer::PrivilegedOverlay);
+    in.privilegedOverlay = false;
+    QCOMPARE(deriveStackingLayer(in), StackingLayer::SnapMask);
+    in.snapMask = false;
+    QCOMPARE(deriveStackingLayer(in), StackingLayer::NormalAlwaysOnTop);
+}
+
+void TestStackingOrder::derivePriorityOrder()
+{
+    StackingLayerInputs in;
+    in.base = StackingLayer::Normal;
+    in.imCandidatePanel = true;
+    QCOMPARE(deriveStackingLayer(in), StackingLayer::Popup);
+    in.captureMask = true;
+    QCOMPARE(deriveStackingLayer(in), StackingLayer::Capture);
+    in.snapMask = true;
+    QCOMPARE(deriveStackingLayer(in), StackingLayer::SnapMask);
+    in.privilegedOverlay = true;
+    QCOMPARE(deriveStackingLayer(in), StackingLayer::PrivilegedOverlay);
+
+    // Parent overlay role is inherited only by a Normal child.
+    StackingLayerInputs child;
+    child.base = StackingLayer::Normal;
+    child.parentOverlayRole = true;
+    QCOMPARE(deriveStackingLayer(child), StackingLayer::NormalOverlay);
+    child.overlayRole = true;
+    QCOMPARE(deriveStackingLayer(child), StackingLayer::NormalOverlay);
+    child.overlayRole = false;
+    child.alwaysOnTop = true;
+    QCOMPARE(deriveStackingLayer(child), StackingLayer::NormalAlwaysOnTop);
+}
+
+void TestStackingOrder::removeCleansUpTable()
+{
+    StackingOrder order;
+    QObject a, b, child;
+    order.insert(&a, StackingLayer::Normal);
+    order.insert(&child, StackingLayer::Popup, &a);
+    order.insert(&b, StackingLayer::NormalAlwaysOnTop);
+
+    order.remove(&a);
+    QVERIFY(!order.contains(&a));
+    QVERIFY(order.contains(&child));
+    // Child parent link is reset when the parent leaves.
+    order.raise(&child);
+    QCOMPARE(order.ordered().last(), &child);
+    QVERIFY(order.indexOf(&b) < order.indexOf(&child));
+
+    order.remove(&child);
+    QVERIFY(!order.contains(&child));
+    order.clear();
+    QVERIFY(order.ordered().isEmpty());
 }
 
 QTEST_MAIN(TestStackingOrder)

@@ -102,7 +102,7 @@ int protocol_test_run(const char *socket_name)
 
     if (!read_state(&state) || !state.wrapper_created)
         goto failed;
-    if (state.z != 0 || state.effective_always_on_top != 0)
+    if (state.layer != 400 || state.z != 400 || state.effective_always_on_top != 0)
         goto failed;
     if (state.parent_item_count < 1)
         goto failed;
@@ -128,7 +128,7 @@ int protocol_test_run(const char *socket_name)
     if (last_topmost != 1)
         goto failed;
 
-    if (!read_state(&state) || state.z != 1 || state.effective_always_on_top != 1)
+    if (!read_state(&state) || state.layer != 500 || state.z != 500 || state.effective_always_on_top != 1)
         goto failed;
     stage = 6;
 
@@ -141,7 +141,7 @@ int protocol_test_run(const char *socket_name)
     if (last_topmost != 0)
         goto failed;
 
-    if (!read_state(&state) || state.z != 0 || state.effective_always_on_top != 0)
+    if (!read_state(&state) || state.layer != 400 || state.z != 400 || state.effective_always_on_top != 0)
         goto failed;
 
     treeland_wine_window_control_v1_destroy(control);

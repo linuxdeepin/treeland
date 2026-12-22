@@ -145,7 +145,7 @@ void LockScreen::addOutput(Output *output)
         qCWarning(lcTlShell) << "Failed to create lock screen item for output" << output;
         return;
     }
-    item->setZ(GreeterZOrder);
+    item->setZ(stackingZ(StackingLayer::LockScreen));
 
     connect(item, SIGNAL(hideAnimationFinished()), this, SLOT(onHideAnimationFinished()));
     connect(item, SIGNAL(switchUserRequested()), this, SLOT(onSwitchUserRequested()));
@@ -243,7 +243,7 @@ void LockScreen::createLoginView()
     connect(item, SIGNAL(animationPlayFinished()), this, SLOT(onAnimationPlayFinished()));
 
     m_loginView = item;
-    m_loginView->setZ(LoginViewZOrder);
+    m_loginView->setZ(stackingZ(StackingLayer::LockScreen, LockScreenLoginViewZOffset));
     repositionLoginView();
 }
 
