@@ -34,6 +34,7 @@
 #include <wxdgpopupsurfaceitem.h>
 
 #include <QQmlEngine>
+#include <QScopedValueRollback>
 
 #include <algorithm>
 #include <cmath>
@@ -165,7 +166,12 @@ Output *Output::createCopy(WOutput *output, Output *proxy, QQmlEngine *engine, Q
 Output::Output(WOutput *output, QObject *parent)
     : SurfaceListModel(parent)
     , m_backlight(Backlight::createForOutput(output))
+    , m_enabled(output->isEnabled())
 {
+    connect(output, &WOutput::enabledChanged, this, [this, output] {
+        if (!m_changingPowerState && !m_invalidated)
+            setLogicalEnabled(output->isEnabled());
+    });
     QString outputName = Output::getOutputId(output->handle());
     m_config = DConfigManager::instance()->outputConfig(outputName);
     connect(WaylandServer::instance(), &WaylandServer::desktopChanged, this, &Output::configChanged);
@@ -594,6 +600,38 @@ WOutputHelper::ExtraState Output::extraState() const
     if (!helper)
         return {};
     return helper->extraState();
+}
+
+bool Output::isEnabled() const
+{
+    return output() && m_enabled;
+}
+
+bool Output::isPoweredOn() const
+{
+    auto *native = output();
+    return native && native->isEnabled();
+}
+
+void Output::setLogicalEnabled(bool enabled)
+{
+    if (m_enabled == enabled)
+        return;
+    m_enabled = enabled;
+    Q_EMIT enabledChanged();
+}
+
+bool Output::setPoweredOn(bool on)
+{
+    if (!isEnabled() || isPoweredOn() == on)
+        return true;
+
+    // WOutput emits enabledChanged synchronously during a successful commit.
+    // A power transition must leave the configured desktop layout intact.
+    QScopedValueRollback<bool> powerCommitGuard(m_changingPowerState, true);
+    WOutputStateGuard state;
+    wlr_output_state_set_enabled(state.get(), on);
+    return wlr_output_commit_state(output()->handle(), state.get());
 }
 
 void Output::enable()

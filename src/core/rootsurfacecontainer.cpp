@@ -567,8 +567,7 @@ bool RootSurfaceContainer::isActiveLayoutOutput(const Output *output) const
     if (!output || !output->isSource() || !m_outputLayout)
         return false;
     auto *native = output->output();
-    return native && native->isEnabled()
-        && m_outputLayout->outputs().contains(native);
+    return output->isEnabled() && m_outputLayout->outputs().contains(native);
 }
 
 void RootSurfaceContainer::updateSurfaceOutputs(SurfaceWrapper *surface,
@@ -585,7 +584,7 @@ void RootSurfaceContainer::updateSurfaceOutputs(SurfaceWrapper *surface,
 
     if (surface->type() != SurfaceWrapper::Type::Layer) {
         for (auto *output : m_outputModel->objects()) {
-            if (!isActiveLayoutOutput(output))
+            if (!isActiveLayoutOutput(output) || !output->isPoweredOn())
                 continue;
 
             outputs.append(output->output());
@@ -611,7 +610,7 @@ void RootSurfaceContainer::updateSurfaceOutputs(SurfaceWrapper *surface,
     // A new window's initial position is (0,0) before placement, so geometry-based
     // intersection may not include ownsOutput. Add it to keep outputs consistent.
     auto *owns = surface->ownsOutput();
-    if (surface->positionAutomatic() && isActiveLayoutOutput(owns)) {
+    if (surface->positionAutomatic() && isActiveLayoutOutput(owns) && owns->isPoweredOn()) {
         if (WOutput *ownsOutput = owns->output(); !outputs.contains(ownsOutput))
             outputs.append(ownsOutput);
     }

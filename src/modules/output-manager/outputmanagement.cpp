@@ -320,7 +320,7 @@ void OutputManagerV2Private::set_primary_output(Resource *resource, const QStrin
     auto *native = o ? o->output() : nullptr;
     // v2: an empty or unknown uuid, and a disabled output, are rejected via
     // primary_output_failed instead of a protocol error.
-    if (!q->isActive() || !native || !native->isEnabled()) {
+    if (!q->isActive() || !native || !o->isEnabled()) {
         send_primary_output_failed(resource->handle, primary_output_failed_reason_invalid_output);
         return;
     }

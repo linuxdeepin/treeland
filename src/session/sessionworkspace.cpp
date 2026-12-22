@@ -119,8 +119,8 @@ void SessionWorkspace::syncOutputs()
     QList<QPointer<WOutput>> outputs;
     for (auto *output : m_root->outputs()) {
         auto *native = output->output();
-        connect(native, &WOutput::enabledChanged, this, &SessionWorkspace::syncOutputs, Qt::UniqueConnection);
-        if (native->isEnabled())
+        connect(output, &Output::enabledChanged, this, &SessionWorkspace::syncOutputs, Qt::UniqueConnection);
+        if (output->isEnabled())
             outputs.append(native);
     }
     for (const auto &output : std::as_const(m_outputs)) {

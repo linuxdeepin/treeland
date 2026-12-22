@@ -58,8 +58,7 @@ bool hasSavedOutputState(OutputConfig *config)
 
 bool outputMatchesId(Output *output, const QString &outputId)
 {
-    return output && output->output() && output->output()->isEnabled()
-        && output->getOutputId() == outputId;
+    return output && output->isEnabled() && output->getOutputId() == outputId;
 }
 
 bool currentPrimaryMatchesId(RootSurfaceContainer *rootContainer, const QString &outputId)
@@ -406,7 +405,6 @@ void OutputManager::connectOutputSignals(WAYLIB_SERVER_NAMESPACE::WOutput *outpu
     connect(output, &WOutput::modeChanged, this, &OutputManager::configurationChanged, Qt::UniqueConnection);
     connect(output, &WOutput::scaleChanged, this, &OutputManager::configurationChanged, Qt::UniqueConnection);
     connect(output, &WOutput::orientationChanged, this, &OutputManager::configurationChanged, Qt::UniqueConnection);
-    connect(output, &WOutput::enabledChanged, this, &OutputManager::configurationChanged, Qt::UniqueConnection);
     connect(output, &WOutput::positionChanged, this, &OutputManager::configurationChanged, Qt::UniqueConnection);
     connect(output, &WOutput::adaptiveSyncEnabledChanged, this, &OutputManager::configurationChanged, Qt::UniqueConnection);
 }
@@ -511,6 +509,7 @@ bool OutputManager::mirrorStatelessState(const WOutputState &state,
 
 void OutputManager::registerOutput(Output *output, bool addToLayout)
 {
+    connect(output, &Output::enabledChanged, this, &OutputManager::configurationChanged, Qt::UniqueConnection);
     if (addToLayout && !m_rootContainer->primaryOutput())
         setPrimaryOutput(output);
 
@@ -623,7 +622,7 @@ void OutputManager::processOutputAdded(WOutput *output)
     Output *activeSingle = singleOutputId.isEmpty() ? nullptr : findOutputById(singleOutputId);
     const bool keepDisabledForSingleOutput = !singleOutputId.isEmpty()
         && outputId != singleOutputId
-        && activeSingle && activeSingle->output() && activeSingle->output()->isEnabled();
+        && activeSingle && activeSingle->isEnabled();
     if (keepDisabledForSingleOutput) {
         createAndRegisterNormalOutput(output, true);
         qCInfo(lcTlOutput) << "Added non-selected output as disabled in single-output mode"
@@ -885,12 +884,11 @@ void OutputManager::finishInitialOutputScanIfReady()
         primaryOutput = findOutputById(singleOutputId);
     } else {
         Output *configured = findOutputById(m_config->primaryOutputId());
-        if (configured && configured->isSource() && configured->output()
-            && configured->output()->isEnabled()) {
+        if (configured && configured->isSource() && configured->isEnabled()) {
             primaryOutput = configured;
         } else if (configured && !configured->isSource()) {
             Output *proxy = configured->proxyOutput();
-            if (proxy && proxy->isSource() && proxy->output() && proxy->output()->isEnabled()) {
+            if (proxy && proxy->isSource() && proxy->isEnabled()) {
                 primaryOutput = proxy;
                 m_mirrorDelegatedPrimaryId = configured->getOutputId();
             }
@@ -898,8 +896,7 @@ void OutputManager::finishInitialOutputScanIfReady()
         if (!primaryOutput) {
             for (const auto &sourceUuid : std::as_const(desiredSources)) {
                 Output *candidate = findOutputByUuid(sourceUuid);
-                if (candidate && candidate->isSource() && candidate->output()
-                    && candidate->output()->isEnabled()) {
+                if (candidate && candidate->isSource() && candidate->isEnabled()) {
                     primaryOutput = candidate;
                     break;
                 }
@@ -955,22 +952,10 @@ void OutputManager::backendStarted()
 void OutputManager::wakePoweredOffOutputs()
 {
     for (auto *output : std::as_const(m_outputs)) {
-        auto *native = output ? output->output() : nullptr;
-        if (!native)
+        if (!output || !output->isEnabled() || output->isPoweredOn())
             continue;
-        auto *wlrOutput = native->handle();
-        if (wlrOutput->enabled || !wlrOutput->current_mode
-            || !m_powerOffOutputs.contains(wlrOutput)) {
-            continue;
-        }
-
-        WOutputStateGuard state;
-        wlr_output_state_set_enabled(state.get(), true);
-        if (!wlr_output_commit_state(wlrOutput, state.get())) {
-            qCWarning(lcTlCore) << "Failed to wake output" << wlrOutput->name;
-            continue;
-        }
-        m_powerOffOutputs.remove(wlrOutput);
+        if (!output->setPoweredOn(true))
+            qCWarning(lcTlOutput) << "Failed to wake output" << output->output()->name();
     }
 }
 
@@ -1021,8 +1006,6 @@ void OutputManager::outputRemoved(WOutput *output)
 
     WaylandServer::instance()->wallpaperManager()->removeOutputWallpaper(output->handle());
 
-    m_powerOffOutputs.remove(output->handle());
-
     // The windows that still point at this output are detached by ~Output(), which
     // every deletion path runs. It matters here: workspaceSurfaces() only covers the
     // current workspace and onScreenRemoved() re-homes them only while another
@@ -1038,13 +1021,9 @@ QList<Output *> OutputManager::activeLayoutOutputs() const
     QList<Output *> active;
     auto *layout = m_rootContainer ? m_rootContainer->outputLayout() : nullptr;
     for (Output *output : m_outputs) {
-        if (!output || !output->isSource())
+        if (!output || !output->isSource() || !output->isEnabled())
             continue;
         auto *native = output->output();
-        if (!native)
-            continue;
-        if (!native->isEnabled() && !m_powerOffOutputs.contains(native->handle()))
-            continue;
         if (layout && !layout->outputs().contains(native))
             continue;
         if (output->geometry().isEmpty())
@@ -1183,7 +1162,7 @@ void OutputManager::movePrimaryOutputAwayFrom(const Output *output)
             continue;
         }
         if (auto *candidate = outputFor(o);
-            candidate && candidate->isSource()) {
+            candidate && candidate->isSource() && candidate->isEnabled()) {
             setPrimaryOutput(candidate);
             return;
         }
@@ -1205,9 +1184,7 @@ void OutputManager::removeFromRootContainer(Output *output)
         return;
     }
 
-    const bool layoutExpected = output->isSource()
-        && (output->output()->isEnabled()
-            || m_powerOffOutputs.contains(output->output()->handle()));
+    const bool layoutExpected = output->isSource() && output->isEnabled();
     if (!inRoot || inLayout != layoutExpected) {
         qCWarning(lcTlCore) << "Output root/layout registration is inconsistent before removal"
                             << output->output()->name()
@@ -1611,7 +1588,7 @@ void OutputManager::enableAllOutputs()
 bool OutputManager::isOutputAvailable(const QString &uuid) const
 {
     Output *output = findOutputByUuid(uuid);
-    return output && output->output() && output->output()->isEnabled();
+    return output && output->isEnabled();
 }
 
 QList<OutputGroupMemberInfo> OutputManager::outputGroupMembers() const
@@ -1718,8 +1695,9 @@ Output *OutputManager::convertMirrorToNormal(int index)
     }
 
     auto *woutput = output->output();
-    const bool wasEnabled = woutput->isEnabled();
-    if (wasEnabled) {
+    const bool wasEnabled = output->isEnabled();
+    const bool wasPoweredOn = output->isPoweredOn();
+    if (wasPoweredOn) {
         WOutputStateGuard disabledState;
         wlr_output_state_set_enabled(disabledState.get(), false);
         if (!wlr_output_commit_state(woutput->handle(), disabledState.get())) {
@@ -1750,10 +1728,12 @@ Output *OutputManager::convertMirrorToNormal(int index)
     // output-management apply does for a disabled head: a disabled output must
     // not publish a wl_output global (layout membership drives it) nor take
     // part in the workspace geometry.
+    if (wasEnabled && !wasPoweredOn)
+        replacement->setLogicalEnabled(true);
     registerOutput(replacement, wasEnabled);
     // Keep the enabled state the output had: an output switched off by DPMS or
     // by single-output display must not be woken up again by leaving copy mode.
-    if (wasEnabled) {
+    if (wasPoweredOn) {
         replacement->enable();
     }
     if (hasSavedPosition) {
@@ -1845,12 +1825,12 @@ void OutputManager::applyOutputGroups()
         if (!source || !source->output()) {
             continue;
         }
-        if (!source->output()->isEnabled()) {
+        if (!source->isEnabled()) {
             source->enable();
         }
         if (auto *layout = m_rootContainer->outputLayout();
             source->isSource()
-            && source->output()->isEnabled()
+            && source->isEnabled()
             && layout
             && !layout->outputs().contains(source->output())) {
             layout->autoAdd(source->output());
@@ -1909,12 +1889,12 @@ void OutputManager::applyOutputGroups()
     // the loops above replace output objects and the container may still hold
     // the one it removed.
     QPointer<Output> primary = m_rootContainer->primaryOutput();
-    if (!primary || !m_outputs.contains(primary) || !primary->isSource()) {
+    if (!primary || !m_outputs.contains(primary) || !primary->isSource() || !primary->isEnabled()) {
         const auto surfaces = primary ? workspaceSurfaces(primary) : QList<SurfaceWrapper *>();
         Output *fallback = findOutputByUuid(desiredSources.value(0));
         if (!fallback) {
             for (auto *candidate : std::as_const(m_outputs)) {
-                if (candidate && candidate->isSource()) {
+                if (candidate && candidate->isSource() && candidate->isEnabled()) {
                     fallback = candidate;
                     break;
                 }
@@ -1935,11 +1915,10 @@ void OutputManager::applyOutputGroups()
         : configuredPrimaryId;
     if (!desiredPrimaryId.isEmpty()) {
         Output *desiredPrimary = findOutputById(desiredPrimaryId);
-        if (desiredPrimary && desiredPrimary->output() && desiredPrimary->output()->isEnabled()) {
+        if (desiredPrimary && desiredPrimary->isEnabled()) {
             if (!desiredPrimary->isSource()) {
                 Output *groupSource = desiredPrimary->proxyOutput();
-                if (groupSource && groupSource->isSource() && groupSource->output()
-                    && groupSource->output()->isEnabled()) {
+                if (groupSource && groupSource->isSource() && groupSource->isEnabled()) {
                     if (m_mirrorDelegatedPrimaryId.isEmpty()) {
                         m_mirrorDelegatedPrimaryId = desiredPrimaryId;
                     }
@@ -2108,34 +2087,13 @@ void OutputManager::setGamma(wlr_gamma_control_manager_v1_set_gamma_event *event
 
 void OutputManager::setPowerMode(wlr_output_power_v1_set_mode_event *event)
 {
-    auto *output = event->output;
-    WOutputStateGuard state;
+    auto *output = outputFor(WOutput::fromHandle(event->output));
+    if (!output)
+        return;
 
-    switch (event->mode) {
-    case ZWLR_OUTPUT_POWER_V1_MODE_OFF:
-        if (m_powerOffOutputs.contains(output) || !output->enabled) {
-            return;
-        }
-        wlr_output_state_set_enabled(state.get(), false);
-        if (!wlr_output_commit_state(output, state.get())) {
-            qCCritical(lcTlCore, "commit failed on output %s", output->name);
-            return;
-        }
-        m_powerOffOutputs.insert(output);
-        break;
-    case ZWLR_OUTPUT_POWER_V1_MODE_ON:
-        if (!m_powerOffOutputs.remove(output)) {
-            return;
-        }
-        wlr_output_state_set_enabled(state.get(), true);
-        if (!wlr_output_commit_state(output, state.get())) {
-            qCCritical(lcTlCore, "commit failed on output %s", output->name);
-            m_powerOffOutputs.insert(output);
-        }
-        break;
-    }
-
-    notifyOutputGroupsChanged();
+    const bool on = event->mode == ZWLR_OUTPUT_POWER_V1_MODE_ON;
+    if (!output->setPoweredOn(on))
+        qCWarning(lcTlOutput) << "Failed to change output power" << event->output->name << on;
 }
 
 void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
@@ -2151,8 +2109,9 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
                return !state.enabled || (state.x == 0 && state.y == 0);
            });
     const auto currentlyEnabledOutputCount = std::count_if(
-        states.cbegin(), states.cend(), [](const WOutputState &state) {
-            return state.output->isEnabled();
+        states.cbegin(), states.cend(), [this](const WOutputState &state) {
+            auto *output = outputFor(state.output);
+            return output && output->isEnabled();
         });
     const bool expandingFromSingleOutput =
         currentlyEnabledOutputCount == 1 && enabledOutputCount > 1;
@@ -2278,9 +2237,9 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
     if (m_initialOutputScanFinished && !m_config->singleOutputId().isEmpty()) {
         const QString singleOutputId = m_config->singleOutputId();
         for (const auto &state : std::as_const(states)) {
-            if (state.enabled && !state.output->isEnabled()) {
+            if (state.enabled) {
                 Output *output = outputFor(state.output);
-                if (output && output->getOutputId() != singleOutputId) {
+                if (output && !output->isEnabled() && output->getOutputId() != singleOutputId) {
                     clearSingleOutputConfig();
                     enableAllOutputs();
                     break;
@@ -2300,7 +2259,7 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
         if (!outputObject) {
             continue;
         }
-        if (!state.enabled && state.output->isEnabled()) {
+        if (!state.enabled && outputObject->isEnabled()) {
             onScreenDisabled(outputObject, workspaceSurfaces(outputObject));
         }
     }
@@ -2316,6 +2275,17 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
 
         Output *output = outputFor(state.output);
         if (!output) {
+            continue;
+        }
+
+        // A powered-off head cannot drive a render job. Disabling it only
+        // changes desktop membership, even if its native flag is already false.
+        if (!state.enabled && output->isEnabled() && !output->isPoweredOn()) {
+            output->setLogicalEnabled(false);
+            if (auto *layout = m_rootContainer->outputLayout();
+                layout && layout->outputs().contains(state.output)) {
+                layout->remove(state.output);
+            }
             continue;
         }
 
@@ -2660,18 +2630,18 @@ bool OutputManager::restoreConfiguredSingleOutput(const QList<SurfaceWrapper *> 
             continue;
         }
         if (output == singleOutput) {
-            if (!output->output()->isEnabled()) {
+            if (!output->isEnabled()) {
                 output->enable();
             }
             if (auto *layout = m_rootContainer->outputLayout();
-                output->output()->isEnabled()
+                output->isEnabled()
                 && layout
                 && !layout->outputs().contains(output->output())) {
                 layout->autoAdd(output->output());
             }
             continue;
         }
-        if (output->output()->isEnabled()) {
+        if (output->isPoweredOn()) {
             WOutputStateGuard state;
             wlr_output_state_set_enabled(state.get(), false);
             const bool committed = wlr_output_commit_state(output->output()->handle(), state.get());
@@ -2679,9 +2649,11 @@ bool OutputManager::restoreConfiguredSingleOutput(const QList<SurfaceWrapper *> 
                 qCWarning(lcTlOutput) << "Failed to disable non-selected output while restoring single-output display"
                                       << output->output()->name();
             }
+        } else {
+            output->setLogicalEnabled(false);
         }
         if (auto *layout = m_rootContainer->outputLayout();
-            !output->output()->isEnabled()
+            !output->isEnabled()
             && layout
             && layout->outputs().contains(output->output())) {
             layout->remove(output->output());
@@ -2704,7 +2676,7 @@ void OutputManager::storeSingleOutputConfig()
     int enabledOutputCount = 0;
     if (m_rootContainer) {
         for (auto *output : std::as_const(m_rootContainer->outputs())) {
-            if (!output || !output->output() || !output->output()->isEnabled()) {
+            if (!output || !output->isEnabled()) {
                 continue;
             }
 
@@ -2729,7 +2701,7 @@ Output *OutputManager::findFirstAvailableOutput(Output *excludeOutput) const
 
     const auto &outputs = m_rootContainer->outputs();
     for (auto *output : std::as_const(outputs)) {
-        if (output != excludeOutput && output && output->output() && output->output()->isEnabled()) {
+        if (output != excludeOutput && output && output->isEnabled()) {
             return output;
         }
     }
@@ -2756,13 +2728,11 @@ void OutputManager::onScreenAdded(Output *output, const QList<SurfaceWrapper *> 
         return;
     }
 
-    if (!output->output() || !output->output()->isEnabled())
+    if (!output->isEnabled())
         return;
 
     auto *primary = m_rootContainer->primaryOutput();
-    if (output->getOutputId() == m_config->primaryOutputId()
-        || (primary && primary->output() && !primary->output()->isEnabled()
-            && !m_powerOffOutputs.contains(primary->output()->handle()))) {
+    if (!primary || !primary->isEnabled() || output->getOutputId() == m_config->primaryOutputId()) {
         setPrimaryOutput(output);
     }
 }

@@ -300,8 +300,16 @@ private Q_SLOTS:
         QCOMPARE(outputManager->mode(), OutputManager::Mode::Copy);
     }
 
+    void hotplugNonSelectedSingleOutputStaysDisabled_data()
+    {
+        QTest::addColumn<bool>("powerOn");
+        QTest::newRow("awake") << true;
+        QTest::newRow("dpms-off") << false;
+    }
+
     void hotplugNonSelectedSingleOutputStaysDisabled()
     {
+        QFETCH(bool, powerOn);
         auto *server = WaylandServer::instance();
         auto *outputManager = server->outputHardware();
         auto *root = server->rootSurfaceContainer();
@@ -332,6 +340,10 @@ private Q_SLOTS:
             }
         }
         QVERIFY(out1->output()->isEnabled());
+        QSignalSpy enabledSpy(out1, &Output::enabledChanged);
+        QVERIFY(out1->setPoweredOn(powerOn));
+        QVERIFY(out1->isEnabled());
+        QCOMPARE(out1->isPoweredOn(), powerOn);
 
         QSignalSpy rowsInsertedSpy(root->outputModel(), &QAbstractItemModel::rowsInserted);
         QSignalSpy rowsRemovedSpy(root->outputModel(), &QAbstractItemModel::rowsRemoved);
@@ -345,7 +357,14 @@ private Q_SLOTS:
         QVERIFY(added);
         QVERIFY(root->outputs().contains(added));
         QVERIFY(!wout->isEnabled());
+        QVERIFY(!added->isEnabled());
         QVERIFY(!layout->outputs().contains(wout));
+        QVERIFY(out1->isEnabled());
+        QCOMPARE(out1->isPoweredOn(), powerOn);
+        outputManager->wakePoweredOffOutputs();
+        QVERIFY(out1->isPoweredOn());
+        QVERIFY(!added->isPoweredOn());
+        QCOMPARE(enabledSpy.count(), 0);
         QCOMPARE(rowsInsertedSpy.count(), 1);
         QCOMPARE(rowsRemovedSpy.count(), 0);
     }

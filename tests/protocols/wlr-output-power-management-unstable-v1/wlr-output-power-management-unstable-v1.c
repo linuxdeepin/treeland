@@ -42,6 +42,12 @@ static int read_server_state(struct output_power_server_state *state)
     return invoke_on_server_thread(output_power_read_server_state, state);
 }
 
+static int desktop_output_unchanged(struct output_power_server_state *state)
+{
+    return read_server_state(state) && state->output_count == 1
+        && state->logically_enabled && state->in_layout && state->primary;
+}
+
 static int invalid_mode_disconnects(const char *socket_name)
 {
     struct client_connection connection;
@@ -102,7 +108,8 @@ int protocol_test_run(const char *socket_name)
         goto done;
     zwlr_output_power_v1_add_listener(power, &power_listener, &events);
     if (wl_display_roundtrip(connection.display) < 0 || events.mode_count != 1
-        || events.last_mode != ZWLR_OUTPUT_POWER_V1_MODE_ON || events.failed_count)
+        || events.last_mode != ZWLR_OUTPUT_POWER_V1_MODE_ON || events.failed_count
+        || !desktop_output_unchanged(&state) || !state.enabled)
         goto done;
 
     second_power = zwlr_output_power_manager_v1_get_output_power(manager, output);
@@ -122,14 +129,14 @@ int protocol_test_run(const char *socket_name)
     stage = 3;
     if (wl_display_roundtrip(connection.display) < 0 || events.mode_count != 2
         || events.last_mode != ZWLR_OUTPUT_POWER_V1_MODE_OFF || events.failed_count
-        || !read_server_state(&state) || state.output_count != 1 || state.enabled)
+        || !desktop_output_unchanged(&state) || state.enabled)
         goto done;
 
     zwlr_output_power_v1_set_mode(power, ZWLR_OUTPUT_POWER_V1_MODE_ON);
     stage = 4;
     if (wl_display_roundtrip(connection.display) < 0 || events.mode_count != 3
         || events.last_mode != ZWLR_OUTPUT_POWER_V1_MODE_ON || events.failed_count
-        || !read_server_state(&state) || state.output_count != 1 || !state.enabled)
+        || !desktop_output_unchanged(&state) || !state.enabled)
         goto done;
 
     zwlr_output_power_v1_destroy(power);
@@ -143,10 +150,10 @@ done:
     if (result) {
         read_server_state(&state);
         fprintf(stderr,
-                "wlr-output-power failure at stage %d: events=(mode=%d last=%u failed=%d second-mode=%d second-failed=%d) server=(outputs=%d enabled=%d)\n",
+                "wlr-output-power failure at stage %d: events=(mode=%d last=%u failed=%d second-mode=%d second-failed=%d) server=(outputs=%d enabled=%d logical=%d layout=%d primary=%d)\n",
                 stage, events.mode_count, events.last_mode, events.failed_count,
                 second_events.mode_count, second_events.failed_count,
-                state.output_count, state.enabled);
+                state.output_count, state.enabled, state.logically_enabled, state.in_layout, state.primary);
     }
     if (second_power)
         zwlr_output_power_v1_destroy(second_power);

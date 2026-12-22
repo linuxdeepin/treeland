@@ -23,14 +23,10 @@
 
 ## 生产结果
 
-wlroots 原生实现 `wlr_output_power_manager_v1`；waylib 当前没有 wrapper。`WaylandServer::init()` 直接创建
-native manager，并注册其 `set_mode` signal 到 `WaylandServer::onSetOutputPowerMode()`。manager 由 wlroots
-在 `wl_display` 销毁时释放，`WaylandServer` 只保留 listener pointer，不手动销毁 native manager。
-
-`WaylandServer::onSetOutputPowerMode()` 对 OFF/ON 创建真实 `wlr_output_state`，调用
-`wlr_output_commit_state()`，并以 `m_powerOffOutputs` 区分协议关闭与其他 output-management 关闭。
-wlroots 在 output enabled commit 后向 control 发送 `mode`；fixture 再从同一个 production `WOutput`
-读取 `isEnabled()`，不以 client event 缓存代替业务结果。
+Treeland 在 `WaylandServer::init()` 创建 wlroots 原生的 `wlr_output_power_manager_v1`。
+`OutputManager::setPowerMode()` 将请求交给 `Output::setPoweredOn()`，通过
+`wlr_output_commit_state()` 切换硬件电源。熄屏期间 `Output::isEnabled()` 保持为真，
+`WOutput::isEnabled()` 为假。测试分别读取两个状态，并检查主屏和布局成员关系。
 
 ### E 级覆盖流程
 
@@ -38,11 +34,11 @@ wlroots 在 output enabled commit 后向 control 发送 `mode`；fixture 再从�
    显示器、GPU 或系统 display manager；
 2. client 获取唯一 output 的 power control，确认 wlroots 发送的初始 `mode(on)`；
 3. client 销毁 manager 但保留该 control，发送 `set_mode(off)`；native manager signal 进入
-   `WaylandServer::onSetOutputPowerMode()`，对真实 output commit disabled state；
+   `OutputManager::setPowerMode()`，对真实 output commit disabled state；
 4. client 同时断言 `mode(off)`，fixture 读取 production `WOutput::isEnabled()==false`；
 5. 同一 control 发送 `set_mode(on)`，以 `mode(on)` 和 `WOutput::isEnabled()==true` 验证恢复。
 
-步骤 4、5 的状态由 production output 提供，不调用 fixture setter，因此为 E 级。当前实现待首次 CI
+步骤 4、5 同时检查逻辑启用、主屏及布局成员关系。状态由 production output 提供，不调用 fixture setter，因此为 E 级。当前实现待首次 CI
 执行记录结果，不把未运行结果写成已通过。
 
 ## 已知边界 / 下一项结果

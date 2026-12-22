@@ -99,7 +99,7 @@ qreal SessionOutputManager::effectiveScale() const
         if (!output->isSource())
             continue;
         auto *native = output->output();
-        if (native && native->isEnabled())
+        if (output->isEnabled())
             scale = qMax(scale, qreal(native->scale()));
     }
 
@@ -188,7 +188,7 @@ void SessionOutputManager::publishConfiguration()
         const auto position = physical->position();
         states.append(WOutputState {
             .output = physical,
-            .enabled = physical->isEnabled(),
+            .enabled = output->isEnabled(),
             .mode = native->current_mode,
             .x = position.x(),
             .y = position.y(),

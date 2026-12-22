@@ -7,6 +7,7 @@
 #include "wlr-output-power-management-unstable-v1.h"
 
 #include <woutput.h>
+#include <woutputlayout.h>
 
 void protocol_test_setup(WaylandServer *)
 {
@@ -15,9 +16,15 @@ void protocol_test_setup(WaylandServer *)
 extern "C" void output_power_read_server_state(void *data)
 {
     output_power_server_state state {};
-    const auto outputs = WaylandServer::instance()->rootSurfaceContainer()->outputs();
+    auto *root = WaylandServer::instance()->rootSurfaceContainer();
+    const auto outputs = root->outputs();
     state.output_count = outputs.size();
-    if (!outputs.isEmpty())
-        state.enabled = outputs.constFirst()->output()->isEnabled();
+    if (!outputs.isEmpty()) {
+        auto *output = outputs.constFirst();
+        state.enabled = output->output()->isEnabled();
+        state.logically_enabled = output->isEnabled();
+        state.in_layout = root->outputLayout()->outputs().contains(output->output());
+        state.primary = root->primaryOutput() == output;
+    }
     *static_cast<output_power_server_state *>(data) = state;
 }

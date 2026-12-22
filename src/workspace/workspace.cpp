@@ -402,8 +402,7 @@ namespace {
 // geometry: neither may own a window.
 bool canOwnWindow(Output *candidate)
 {
-    return candidate && candidate->isSource() && candidate->output()
-        && candidate->output()->isEnabled();
+    return candidate && candidate->isSource() && candidate->isEnabled();
 }
 
 // Zero means "no overlap", which must never win: the caller then keeps the

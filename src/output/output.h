@@ -95,6 +95,11 @@ public:
     ~Output() override;
 
     bool isSource() const;
+    // Logical desktop membership survives DPMS. Power follows the native commit.
+    bool isEnabled() const;
+    bool isPoweredOn() const;
+    bool setPoweredOn(bool on);
+    void setLogicalEnabled(bool enabled);
 
     void addSurface(SurfaceWrapper *surface) override;
     void removeSurface(SurfaceWrapper *surface) override;
@@ -158,6 +163,7 @@ public:
                               const QRectF &outputRect) const;
 
 Q_SIGNALS:
+    void enabledChanged();
     void rotationOutputHandlerChanged();
     void configChanged();
     void exclusiveZoneChanged();
@@ -278,6 +284,8 @@ private:
     std::unique_ptr<Backlight> m_backlight = nullptr;
     OutputConfig *m_config;
     bool m_invalidated = false;
+    bool m_enabled = false;
+    bool m_changingPowerState = false;
     // Values last applied to the hardware, as opposed to config() which holds
     // the persisted value that still has to be restored on start and hotplug.
     // The negative / zero defaults mean "never applied".
