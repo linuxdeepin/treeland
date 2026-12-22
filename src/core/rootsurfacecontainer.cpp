@@ -11,7 +11,6 @@
 #include "placement/placement.h"
 #include "seat/seatmanager.h"
 #include "surface/surfacewrapper.h"
-#include "treelandconfig.hpp"
 #include "treelanduserconfig.hpp"
 #include "workspace/workspace.h"
 
@@ -28,20 +27,6 @@
 #include <QQuickWindow>
 
 WAYLIB_SERVER_USE_NAMESPACE
-
-namespace {
-
-void setPrimaryOutputConfig(Output *output)
-{
-    auto *server = WaylandServer::instance();
-    if (!server || !output)
-        return;
-
-    auto *config = server->globalConfig();
-    config->setPrimaryOutputId(output->getOutputId());
-}
-
-}
 
 OutputListModel::OutputListModel(QObject *parent)
     : ObjectListModel("output", parent)
@@ -503,17 +488,10 @@ Output *RootSurfaceContainer::primaryOutput() const
     return m_primaryOutput;
 }
 
-void RootSurfaceContainer::setPrimaryOutput(Output *newPrimaryOutput, bool updateDconfig)
+void RootSurfaceContainer::setPrimaryOutput(Output *output)
 {
-    if (updateDconfig && newPrimaryOutput)
-        setPrimaryOutputConfig(newPrimaryOutput);
-
-    Output *effectivePrimary = newPrimaryOutput;
-    if (effectivePrimary && !effectivePrimary->isSource())
-        effectivePrimary = effectivePrimary->proxyOutput();
-
-    if (m_primaryOutput != effectivePrimary) {
-        m_primaryOutput = effectivePrimary;
+    if (m_primaryOutput != output) {
+        m_primaryOutput = output;
         Q_EMIT primaryOutputChanged();
     }
 

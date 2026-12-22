@@ -250,6 +250,17 @@ OutputManager::~OutputManager()
     m_placementTracker.reset();
 }
 
+void OutputManager::setPrimaryOutput(Output *output, bool updateDconfig)
+{
+    if (updateDconfig && output)
+        m_config->setPrimaryOutputId(output->getOutputId());
+
+    if (output && !output->isSource())
+        output = output->proxyOutput();
+
+    m_rootContainer->setPrimaryOutput(output);
+}
+
 void OutputManager::onPrimaryOutputConfigChanged()
 {
     if (!m_mirrorDelegatedPrimaryId.isEmpty()
@@ -641,7 +652,7 @@ void OutputManager::processOutputAdded(WOutput *output)
                     if (m_mirrorDelegatedPrimaryId.isEmpty()) {
                         m_mirrorDelegatedPrimaryId = outputId;
                     }
-                    m_rootContainer->setPrimaryOutput(source, /*updateDconfig=*/false);
+                    setPrimaryOutput(source, /*updateDconfig=*/false);
                 }
                 updateModeFromGroups(resolvedGroups);
                 m_outputGroupManager->syncEffectiveState();
@@ -900,7 +911,7 @@ void OutputManager::finishInitialOutputScanIfReady()
     }
 
     if (primaryOutput) {
-        m_rootContainer->setPrimaryOutput(primaryOutput, singleOutputActive);
+        setPrimaryOutput(primaryOutput, singleOutputActive);
         const auto surfaces = workspaceSurfaces();
         if (!surfaces.isEmpty()) {
             moveSurfaces(surfaces, primaryOutput, nullptr);
@@ -916,7 +927,7 @@ void OutputManager::finishInitialOutputScanIfReady()
     // Re-trigger once initialOutputScanFinished is true so cursor placement
     // lands on the resolved primary output even if it was already active.
     if (primaryOutput) {
-        m_rootContainer->setPrimaryOutput(primaryOutput);
+        setPrimaryOutput(primaryOutput);
     }
     if (m_placementTracker) {
         m_placementTracker->init(outputLayoutId());
@@ -1837,7 +1848,7 @@ void OutputManager::applyOutputGroups()
             }
             // Temporarily delegate primary to this group's source without changing
             // primaryOutputId, before removeOutput() falls back to an unrelated screen.
-            m_rootContainer->setPrimaryOutput(source, /*updateDconfig=*/false);
+            setPrimaryOutput(source, /*updateDconfig=*/false);
         }
         m_outputs.removeAt(i);
         removeFromRootContainer(output);
@@ -1876,7 +1887,7 @@ void OutputManager::applyOutputGroups()
             }
         }
         if (fallback) {
-            m_rootContainer->setPrimaryOutput(fallback);
+            setPrimaryOutput(fallback);
             if (!surfaces.isEmpty()) {
                 moveSurfaces(surfaces, fallback, primary);
             }
@@ -1898,11 +1909,11 @@ void OutputManager::applyOutputGroups()
                     if (m_mirrorDelegatedPrimaryId.isEmpty()) {
                         m_mirrorDelegatedPrimaryId = desiredPrimaryId;
                     }
-                    m_rootContainer->setPrimaryOutput(groupSource, /*updateDconfig=*/false);
+                    setPrimaryOutput(groupSource, /*updateDconfig=*/false);
                 }
             } else if (m_mirrorDelegatedPrimaryId == desiredPrimaryId
                        || convertedFromMirror.contains(QPointer<Output>(desiredPrimary))) {
-                m_rootContainer->setPrimaryOutput(desiredPrimary, /*updateDconfig=*/false);
+                setPrimaryOutput(desiredPrimary, /*updateDconfig=*/false);
                 if (m_mirrorDelegatedPrimaryId == desiredPrimaryId) {
                     m_mirrorDelegatedPrimaryId.clear();
                 }
@@ -1967,7 +1978,7 @@ void OutputManager::restoreExtensionModeFromConfig()
     if (!primaryOutput) {
         primaryOutput = m_outputs.constFirst();
     }
-    m_rootContainer->setPrimaryOutput(primaryOutput);
+    setPrimaryOutput(primaryOutput);
     const auto surfaces = workspaceSurfaces();
     if (!surfaces.isEmpty()) {
         moveSurfaces(surfaces, primaryOutput, nullptr);
@@ -2643,7 +2654,7 @@ bool OutputManager::restoreConfiguredSingleOutput(const QList<SurfaceWrapper *> 
         }
     }
 
-    m_rootContainer->setPrimaryOutput(singleOutput, updatePrimaryOutputConfig);
+    setPrimaryOutput(singleOutput, updatePrimaryOutputConfig);
     m_rootContainer->moveSurfacesToOutput(surfaces, singleOutput, nullptr);
     return true;
 }
@@ -2700,7 +2711,7 @@ void OutputManager::switchPrimaryOutput(Output *from,
         return;
     }
 
-    m_rootContainer->setPrimaryOutput(to);
+    setPrimaryOutput(to);
     m_rootContainer->moveSurfacesToOutput(surfaces, to, from);
 }
 
@@ -2718,7 +2729,7 @@ void OutputManager::onScreenAdded(Output *output, const QList<SurfaceWrapper *> 
     if (output->getOutputId() == m_config->primaryOutputId()
         || (primary && primary->output() && !primary->output()->isEnabled()
             && !m_powerOffOutputs.contains(primary->output()->handle()))) {
-        m_rootContainer->setPrimaryOutput(output);
+        setPrimaryOutput(output);
     }
 }
 
@@ -2769,6 +2780,6 @@ void OutputManager::onScreenEnabled(Output *output)
 {
     if (m_mode == Mode::Extension && outputMatchesId(output, m_config->primaryOutputId())
         && m_rootContainer->primaryOutput() != output) {
-        m_rootContainer->setPrimaryOutput(output);
+        setPrimaryOutput(output);
     }
 }

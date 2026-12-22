@@ -4,13 +4,11 @@
 #include "sessionoutputchannel.h"
 #include "output/outputmanager.h"
 #include "output/output.h"
-#include "core/rootsurfacecontainer.h"
 
 #include <woutputmanagerv1.h>
 
-SessionOutputChannel::SessionOutputChannel(Session *session, OutputManager *hardware,
-                                         RootSurfaceContainer *root)
-    : SessionComponent(session), m_hardware(hardware), m_root(root)
+SessionOutputChannel::SessionOutputChannel(Session *session, OutputManager *hardware)
+    : SessionComponent(session), m_hardware(hardware)
 {
 }
 
@@ -29,7 +27,7 @@ void SessionOutputChannel::setScale(WAYLIB_SERVER_NAMESPACE::WOutput *output, qr
 void SessionOutputChannel::setPrimary(Output *output)
 {
     if (isActive())
-        m_root->setPrimaryOutput(output, true);
+        m_hardware->setPrimaryOutput(output, true);
 }
 
 void SessionOutputChannel::applyColor(Output *output, qreal brightness, uint32_t temperature,

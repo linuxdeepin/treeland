@@ -86,6 +86,7 @@ public:
     QList<SurfaceWrapper *> workspaceSurfaces(Output *filterOutput = nullptr) const;
     Output *outputFor(WAYLIB_SERVER_NAMESPACE::WOutput *output) const;
     Output *outputAtCursor() const;
+    void setPrimaryOutput(Output *output, bool updateDconfig = false);
     const QList<Output *> &outputs() const;
     void requestAdditionalOutputs();
     void applyMode(Mode mode);
