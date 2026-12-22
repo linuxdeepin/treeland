@@ -151,11 +151,9 @@ private:
     void collectSurfaceInfos(QList<WindowInfo> &infos,
                              SurfaceWrapper *surface,
                              int layer,
-                             const QString &containerName,
                              int z) const;
     WindowInfo buildWindowInfo(SurfaceWrapper *surface,
                                int layer,
-                               const QString &containerName,
                                int z) const;
     LayerInfo buildLayerInfo(StackingLayer layer) const;
 

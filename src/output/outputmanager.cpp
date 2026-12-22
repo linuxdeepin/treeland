@@ -1731,7 +1731,7 @@ Output *OutputManager::convertMirrorToNormal(int index)
         output->deactivate();
     }
 
-    // Leaving the container drops the layout entry and creating the normal
+    // Removing the output from RootSurfaceContainer drops the layout entry and creating the normal
     // output puts it back at an automatic position. Restore the configured one
     // before the state is saved, otherwise copy mode would rewrite the
     // arrangement the user made for that output.
@@ -1911,7 +1911,7 @@ void OutputManager::applyOutputGroups()
     }
 
     // A mirror can never be the primary output. The pointer is guarded because
-    // the loops above replace output objects and the container may still hold
+    // the loops above replace output objects and RootSurfaceContainer may still hold
     // the one it removed.
     QPointer<Output> primary = m_rootContainer->primaryOutput();
     if (!primary || !m_outputs.contains(primary) || !primary->isSource()) {

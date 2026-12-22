@@ -13,7 +13,6 @@
 #include "surface/surfacewrapper.h"
 #include "treelanduserconfig.hpp"
 #include "workspace/workspace.h"
-#include "core/shellhandler.h"
 
 #include <wcursor.h>
 #include <woutput.h>
@@ -436,6 +435,14 @@ void RootSurfaceContainer::addSurface(SurfaceWrapper *surface)
         updateSurfaceOutputs(surface, SurfaceWrapper::OutputsUpdateReason::SurfaceAdded);
     }
 
+    if (auto *server = WaylandServer::instance();
+        server && server->currentMode() == WaylandServer::CurrentMode::LockScreen
+        && surface->type() != SurfaceWrapper::Type::Layer
+        && surface->type() != SurfaceWrapper::Type::LockScreen) {
+        // Every non-exempt surface entering the scene while locked starts hidden.
+        surface->setHiddenByLockScreen(true);
+    }
+
     surface->updateStackingLayer();
 }
 
@@ -446,15 +453,7 @@ void RootSurfaceContainer::removeSurface(SurfaceWrapper *surface)
 
     cancelMoveResize(surface);
     m_stackingOrder.remove(surface);
-    // Logical workspace membership is a separate model; drop the surface from it
-    // so a recycled wrapper (or a later re-add) starts clean. workspaceForSurface()
-    // falls back to the shell handler's current workspace when the session is
-    // gone; during shutdown the shell handler may already be destroyed, so
-    // resolve everything through the server defensively.
-    if (auto *server = WaylandServer::instance()) {
-        if (auto *sh = server->shellHandler(); sh && surface->workspaceId() != -1)
-            sh->workspaceForSurface(surface)->removeSurface(surface);
-    }
+    Q_EMIT surfaceAboutToRemove(surface);
     surface->setInitialized(false);
     m_model->removeSurface(surface);
     Q_EMIT surfaceRemoved(surface);

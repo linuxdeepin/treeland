@@ -770,7 +770,7 @@ void Output::addSurface(SurfaceWrapper *surface)
         connect(surface,
                 &SurfaceWrapper::initializedChanged,
                 this,
-                &Output::handleSurfaceContainerReady);
+                &Output::handleSurfaceInitialized);
         layoutSurface(surface, ArrangeReason::InitialPlacement);
 
         if (surface->type() == SurfaceWrapper::Type::XdgPopup) {
@@ -898,9 +898,9 @@ void Output::arrangeLayerSurfaces()
 
 void Output::layoutSurface(SurfaceWrapper *surface, ArrangeReason reason)
 {
-    // A window is placed once: when its container becomes ready or when it
+    // A window is placed once: when it becomes initialized or when it
     // receives its first non-empty geometry (windows are created 0x0).
-    // Later container-ready or size changes only clamp the position -- they are
+    // Later initialization or size changes only clamp the position -- they are
     // not initial placements, and re-running the placement makes a resizing
     // window (e.g. an animated dialog) jump on every frame.
     if (!surface->hasInitialized())
@@ -927,7 +927,7 @@ void Output::handleSurfaceSizeChanged()
         layoutSurface(surface, ArrangeReason::SurfaceGeometryChanged);
 }
 
-void Output::handleSurfaceContainerReady()
+void Output::handleSurfaceInitialized()
 {
     if (auto surface = qobject_cast<SurfaceWrapper *>(sender()))
         layoutSurface(surface, ArrangeReason::InitialPlacement);

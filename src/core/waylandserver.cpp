@@ -370,11 +370,10 @@ void WaylandServer::tryInitRemoteSource()
 
 void WaylandServer::setWorkspaceVisible(bool visible)
 {
-    Q_UNUSED(visible)
     // Workspaces are pure logic objects now; visibility is a per-wrapper flag.
     // Lock-screen hiding must not reuse setHideByLockScreen() because that
     // resets MappedOrSplash / focus state and breaks unlocking focus restore.
-    const bool hide = m_currentMode == CurrentMode::LockScreen;
+    const bool hide = !visible || m_currentMode == CurrentMode::LockScreen;
     for (auto *surface : std::as_const(m_rootSurfaceContainer->surfaces())) {
         if (surface->type() == SurfaceWrapper::Type::Layer) {
             surface->setHideByLockScreen(hide);

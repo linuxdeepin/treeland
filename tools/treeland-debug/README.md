@@ -349,14 +349,14 @@ its frame callbacks, and `+Min` a minimized window:
 $ treeland-debug tree
 Mode: Normal
   (per window: active id type app-id state geometry [outputs] title)
-├─ Layer: normal (2)
+├─ Layer: normal (400)
 │  ├─ Workspace 1 (active)
 │     └─ * 93824992268800    xdg-toplevel   dde-file-manager        Normal          800x600+100+50      [+eDP-1]  Documents
 │  └─ Workspace 2
 │     └─  (no windows)
-├─ Layer: top (3)
+├─ Layer: layerTop (900)
 │  └─   93824992269056    layer-shell    dde-dock                Normal          1920x40+0+1040      [eDP-1,+HDMI-A-1]
-└─ Layer: overlay (4)
+└─ Layer: lockScreen (1300)
    └─   93824992269568    lock-screen    dde-lock                Fullscreen      1920x1080+0+0       [+eDP-1]
 ```
 
@@ -382,7 +382,8 @@ $ treeland-debug window 93824992268800
 Window id: 93824992268800 "Documents"
   App ID:               dde-file-manager
   Shell type:           xdg-toplevel
-  Layer:                2  Z: 3
+  Layer:                normal (400)  Z: 400
+  Session:              session-1
   Workspace:            1
   State:                Normal
   Visible:              yes

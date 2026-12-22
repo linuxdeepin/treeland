@@ -46,6 +46,7 @@ class Workspace : public QObject
 
 public:
     explicit Workspace(TreelandUserConfig *config, QObject *parent = nullptr);
+    ~Workspace() override;
     TreelandUserConfig *config() const;
     void resetView();
     WallpaperManager *wallpaperManager() const;

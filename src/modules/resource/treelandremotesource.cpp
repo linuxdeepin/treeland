@@ -796,10 +796,8 @@ static QString outputsUpdateReasonName(SurfaceWrapper::OutputsUpdateReason reaso
 
 WindowInfo TreelandRemoteSource::buildWindowInfo(SurfaceWrapper *surface,
                                                  int layer,
-                                                 const QString &containerName,
                                                  int z) const
 {
-    Q_UNUSED(containerName)
     WindowInfo info;
     info.setId(surfaceId(surface->surface()));
     info.setAppId(surface->appId());
@@ -880,14 +878,13 @@ WindowInfo TreelandRemoteSource::buildWindowInfo(SurfaceWrapper *surface,
 void TreelandRemoteSource::collectSurfaceInfos(QList<WindowInfo> &infos,
                                                SurfaceWrapper *surface,
                                                int layer,
-                                               const QString &containerName,
                                                int z) const
 {
-    infos.append(buildWindowInfo(surface, layer, containerName, z));
+    infos.append(buildWindowInfo(surface, layer, z));
     const auto subSurfaces = surface->subSurfaces();
     for (auto *child : subSurfaces) {
         if (child) {
-            collectSurfaceInfos(infos, child, layer, containerName, z);
+            collectSurfaceInfos(infos, child, layer, z);
         }
     }
 }
@@ -910,13 +907,11 @@ LayerInfo TreelandRemoteSource::buildLayerInfo(StackingLayer band) const
         bandSurfaces.append(surface);
     }
 
-    // Logically-owned surfaces (workspace members) group by workspace; the rest
-    // (layer-shell, popups, lock screen, capture) are listed flat on the band.
-    const bool workspaceBand = band == StackingLayer::Normal
-        || band == StackingLayer::NormalAlwaysOnTop
-        || band == StackingLayer::NormalAlwaysOnBottom
-        || band == StackingLayer::NormalOverlay;
-    if (workspaceBand && server->workspace()) {
+    // Only Normal groups its members by workspace; the modifier bands
+    // (AlwaysOnBottom/AlwaysOnTop/Overlay) and non-workspace bands list flat
+    // on the band so no window is dropped from the tree.
+    QSet<SurfaceWrapper *> grouped;
+    if (band == StackingLayer::Normal && server->workspace()) {
         auto *workspace = server->workspace();
         auto *activeDesktop = server->desktop();
         QList<WorkspaceInfo> workspaces;
@@ -932,24 +927,21 @@ LayerInfo TreelandRemoteSource::buildLayerInfo(StackingLayer band) const
                     || surface->desktop() != activeDesktop
                     || surface->workspaceId() != workspaceModel->id())
                     continue;
-                collectSurfaceInfos(windows, surface, layerZ, layerName, index++);
+                grouped.insert(surface);
+                collectSurfaceInfos(windows, surface, layerZ, index++);
             }
             workspaceInfo.setWindows(windows);
             workspaces.append(workspaceInfo);
         }
-        if (band == StackingLayer::Normal)
-            layerInfo.setWorkspaces(workspaces);
+        layerInfo.setWorkspaces(workspaces);
     }
 
     QList<WindowInfo> windows;
     for (int index = 0; index < bandSurfaces.size(); ++index) {
         auto *surface = bandSurfaces.at(index);
-        if (!surface || surface->parentSurface())
+        if (!surface || surface->parentSurface() || grouped.contains(surface))
             continue;
-        if (workspaceBand && surface->workspaceId() != -1
-            && surface->workspaceId() != Workspace::ShowOnAllWorkspaceId)
-            continue;
-        collectSurfaceInfos(windows, surface, layerZ, layerName, index);
+        collectSurfaceInfos(windows, surface, layerZ, index);
     }
     layerInfo.setWindows(windows);
     return layerInfo;
@@ -996,7 +988,6 @@ QList<WindowInfo> TreelandRemoteSource::getWindows()
         const int layer = stackingZ(surface->stackingLayer());
         infos.append(buildWindowInfo(surface,
                                     layer,
-                                    surface->session() ? surface->session()->id() : QString(),
                                     static_cast<int>(surface->z())));
     }
     return infos;
@@ -1350,7 +1341,6 @@ QList<ClientInfo> TreelandRemoteSource::getClients()
         entries[index].windows.append(
             buildWindowInfo(surface,
                             layer,
-                            surface->session() ? surface->session()->id() : QString(),
                             static_cast<int>(surface->z())));
     }
 

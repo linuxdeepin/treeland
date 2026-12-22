@@ -109,6 +109,10 @@ ShellHandler::ShellHandler(RootSurfaceContainer *rootContainer, [[maybe_unused]]
     watchXWaylandWorkspaceNames();
 #endif
     connect(m_workspace, &Workspace::workspaceAdded, this, &ShellHandler::workspaceAdded);
+    connect(m_rootSurfaceContainer,
+            &RootSurfaceContainer::surfaceAboutToRemove,
+            this,
+            &ShellHandler::onRootSurfaceAboutToRemove);
 }
 
 #ifndef DISABLE_XWAYLAND
@@ -202,16 +206,18 @@ void ShellHandler::addRootSurface(SurfaceWrapper *wrapper)
     // Every top-level wrapper enters the flat root scene once; its logical
     // workspace membership is tracked separately by WorkspaceModel.
     m_rootSurfaceContainer->addSurface(wrapper);
-    if (WaylandServer::instance()->currentMode() == WaylandServer::CurrentMode::LockScreen
-        && wrapper->type() != SurfaceWrapper::Type::Layer
-        && wrapper->type() != SurfaceWrapper::Type::LockScreen) {
-        // Windows created during lock screen must stay hidden from the start.
-        wrapper->setHiddenByLockScreen(true);
-    }
     if (wrapper->workspaceId() == -1 && wrapper->session()
         && wrapper->type() != SurfaceWrapper::Type::Layer) {
         workspaceForSurface(wrapper)->addSurface(wrapper);
     }
+}
+
+void ShellHandler::onRootSurfaceAboutToRemove(SurfaceWrapper *surface)
+{
+    // Logical workspace membership is detached here via signal so
+    // RootSurfaceContainer never reaches back into ShellHandler/Workspace.
+    if (surface && surface->workspaceId() != -1)
+        workspaceForSurface(surface)->removeSurface(surface);
 }
 
 void ShellHandler::updateWrapperParent(SurfaceWrapper *wrapper, WSurface *parentSurface)
@@ -234,6 +240,7 @@ void ShellHandler::updateWrapperParent(SurfaceWrapper *wrapper, WSurface *parent
             wrapper->setOwnsOutput(parentWrapper->ownsOutput());
         }
         wrapper->setInitialized(true);
+        wrapper->updateStackingLayer();
         return;
     }
 #endif
@@ -254,6 +261,7 @@ void ShellHandler::updateWrapperParent(SurfaceWrapper *wrapper, WSurface *parent
     } else if (wrapper->workspaceId() == -1) {
         workspaceForSurface(wrapper)->addSurface(wrapper);
     }
+    wrapper->updateStackingLayer();
 }
 
 SessionPrelaunch *ShellHandler::prelaunchForSurface(WToplevelSurface *surface) const
@@ -474,7 +482,7 @@ void ShellHandler::ensureXdgWrapper(WXdgToplevelSurface *surface, const QString 
     } else if (DDEShellSurfaceInterface::get(surface->surface())) {
         handleDdeShellSurfaceAdded(surface->surface(), wrapper);
     }
-    auto updateSurfaceWithParentContainer = [this, wrapper, surface] {
+    auto updateSurfaceParent = [this, wrapper, surface] {
         if (wrapper->surfaceRole() == SurfaceWrapper::SurfaceRole::PrivilegedOverlay)
             return;
         updateWrapperParent(wrapper, surface->parentSurface());
@@ -482,8 +490,8 @@ void ShellHandler::ensureXdgWrapper(WXdgToplevelSurface *surface, const QString 
 
     QObject::connect(surface, &WXdgToplevelSurface::parentXdgSurfaceChanged,
                          this,
-                         updateSurfaceWithParentContainer);
-    updateSurfaceWithParentContainer();
+                         updateSurfaceParent);
+    updateSurfaceParent();
     Q_ASSERT(wrapper->parentItem());
     setupSurfaceWindowMenu(wrapper);
     // Only setup active watcher for newly created wrappers;
@@ -787,7 +795,7 @@ void ShellHandler::ensureXwaylandWrapper(WXWaylandSurface *surface, const QStrin
     wrapper->setModal(surface->isModal());
     auto surfaceGuard = QPointer<WXWaylandSurface>(surface);
     auto wrapperGuard = QPointer<SurfaceWrapper>(wrapper);
-    auto updateSurfaceWithParentContainer = [this, surfaceGuard, wrapperGuard] {
+    auto updateSurfaceParent = [this, surfaceGuard, wrapperGuard] {
         if (!surfaceGuard || !wrapperGuard || wrapperGuard->shellSurface() != surfaceGuard)
             return;
 
@@ -801,12 +809,12 @@ void ShellHandler::ensureXwaylandWrapper(WXWaylandSurface *surface, const QStrin
     QObject::connect(surface,
                      &WXWaylandSurface::parentSurfaceChanged,
                      wrapper,
-                     updateSurfaceWithParentContainer);
+                     updateSurfaceParent);
     QObject::connect(surface,
                      &WXWaylandSurface::windowTypesChanged,
                      wrapper,
-                     updateSurfaceWithParentContainer);
-    updateSurfaceWithParentContainer();
+                     updateSurfaceParent);
+    updateSurfaceParent();
     Q_ASSERT(wrapper->parentItem());
     const auto initialState = surface->handle()->fullscreen
         ? SurfaceWrapper::State::Fullscreen

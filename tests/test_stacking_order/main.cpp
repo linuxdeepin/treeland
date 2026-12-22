@@ -43,6 +43,8 @@ private Q_SLOTS:
     void setParentKeepsChildLinks();
     void pendingParentKeyIsPruned();
     void childCountTracksLinks();
+    void parentCycleIsRejected();
+    void prunePendingParentKeyAfterEntryRemoval();
 };
 
 namespace {
@@ -785,6 +787,54 @@ void TestStackingOrder::childCountTracksLinks()
     QCOMPARE(order.directChildCount(&parent), 0);
     QCOMPARE(order.parentOf(&a), nullptr);
     QCOMPARE(order.parentOf(&b), nullptr);
+}
+
+void TestStackingOrder::parentCycleIsRejected()
+{
+    StackingOrder order;
+    QObject a, b, c;
+    order.insert(&a, StackingLayer::Normal);
+    order.insert(&b, StackingLayer::Normal, &a);
+    order.insert(&c, StackingLayer::Normal, &b);
+
+    // 2-node and 3-node cycles must be rejected without disturbing links.
+    order.setParent(&a, &b);
+    QCOMPARE(order.parentOf(&a), nullptr);
+    order.setParent(&a, &c);
+    QCOMPARE(order.parentOf(&a), nullptr);
+    QCOMPARE(order.parentOf(&b), &a);
+    QCOMPARE(order.parentOf(&c), &b);
+
+    order.insert(&a, StackingLayer::Normal, &c);
+    QCOMPARE(order.parentOf(&a), nullptr);
+    checkInvariants(order, "parentCycleIsRejected");
+}
+
+void TestStackingOrder::prunePendingParentKeyAfterEntryRemoval()
+{
+    StackingOrder order;
+    QObject parent;
+    order.insert(&parent, StackingLayer::Normal);
+
+    // Combine a destroyed registered entry with a live pending key and a
+    // destroyed pending key so pruneParents() runs all branches together.
+    auto *deadEntry = new QObject;
+    order.insert(deadEntry, StackingLayer::Normal);
+    auto *deadPending = new QObject;
+    order.setParent(deadPending, &parent);
+    auto *livePending = new QObject;
+    order.setParent(livePending, &parent);
+
+    delete deadEntry;
+    delete deadPending;
+    order.prune();
+
+    QCOMPARE(order.parentOf(livePending), &parent);
+    QVERIFY(order.ordered().contains(&parent));
+    QCOMPARE(order.ordered().size(), 1);
+    delete livePending;
+    order.prune();
+    QCOMPARE(order.directChildCount(&parent), 0);
 }
 
 QTEST_MAIN(TestStackingOrder)

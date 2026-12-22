@@ -230,7 +230,6 @@ private:
     void pruneParents();
     // Rebuild the position index after a structural change.
     void reindex();
-    void rebuildChildCounts();
 
     struct PendingParentKey
     {

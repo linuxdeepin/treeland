@@ -127,6 +127,7 @@ public Q_SLOTS:
 
 Q_SIGNALS:
     void surfaceAdded(SurfaceWrapper *surface);
+    void surfaceAboutToRemove(SurfaceWrapper *surface);
     void surfaceRemoved(SurfaceWrapper *surface);
     void primaryOutputChanged();
     void cursorOutputChanged(Output *output);
