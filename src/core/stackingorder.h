@@ -217,7 +217,15 @@ private:
     void hoistChildrenAfter(QObject *item);
     void resetParentOf(QObject *item);
     void pruneParents();
+    // Rebuild the position index after a structural change.
+    void reindex();
+    void rebuildChildCounts();
 
     QList<Entry> m_entries;
     QHash<QObject *, QPointer<QObject>> m_parents;
+    // Positions of live entries in m_entries, kept in sync by reindex().
+    QHash<const QObject *, int> m_index;
+    // Number of direct children per parent; lets childless items skip the
+    // childrenGroupEndIndex()/hoistChildrenAfter() scans.
+    QHash<const QObject *, int> m_childCount;
 };

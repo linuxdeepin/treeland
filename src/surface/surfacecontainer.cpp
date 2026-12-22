@@ -30,7 +30,6 @@ QMap<int, QVariant> SurfaceListModel::itemData(const QModelIndex &index) const
         ? WaylandServer::instance()->rootSurfaceContainer()
         : nullptr;
     const auto orderIndex = root ? root->stackingOrder().indexOf(surface) : -1;
-    Q_ASSERT(orderIndex >= 0);
     datas.insert(Qt::InitialSortOrderRole, orderIndex);
 
     return datas;
@@ -46,8 +45,10 @@ QVariant SurfaceListModel::data(const QModelIndex &index, int role) const
         const auto *root = WaylandServer::instance()
             ? WaylandServer::instance()->rootSurfaceContainer()
             : nullptr;
+        // A wrapper only leaves the stacking table when it is removed or while
+        // its close animation runs; report -1 instead of asserting so QML z
+        // bindings keep working in that window.
         const auto orderIndex = root ? root->stackingOrder().indexOf(surface) : -1;
-        Q_ASSERT(orderIndex >= 0);
         return orderIndex;
     }
 
