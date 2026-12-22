@@ -6,7 +6,7 @@
 #include "core/rootsurfacecontainer.h"
 #include "core/shellhandler.h"
 #include "output/output.h"
-#include "surface/surfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 #include "surface/surfacewrapper.h"
 #include "lockscreen/lockscreen.h"
 #include "lockscreen/lockscreenmanager.h"

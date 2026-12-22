@@ -20,7 +20,7 @@
 #include "dconfig/dconfigmanager.h"
 #include "input/inputmanager.h"
 #include "wallpaper/wallpapermanager.h"
-#include "surface/surfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 #include "seat/seatmanager.h"
 #include "common/treelandlogging.h"
 #include "core/rootsurfacecontainer.h"

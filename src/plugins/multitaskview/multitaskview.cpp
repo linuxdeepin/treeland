@@ -8,7 +8,7 @@
 #include "output/output.h"
 #include "core/waylandserver.h"
 #include "core/rootsurfacecontainer.h"
-#include "surface/surfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 #include "treelanduserconfig.hpp"
 #include "workspace/workspace.h"
 

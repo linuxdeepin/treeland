@@ -275,8 +275,8 @@ qt_add_qml_module(libtreeland
         surface/framegeometry.h
         surface/frameinputmask.cpp
         surface/frameinputmask.h
-        surface/surfacecontainer.cpp
-        surface/surfacecontainer.h
+        surface/surfacelistmodel.cpp
+        surface/surfacelistmodel.h
         surface/seatsurfacemanager.cpp
         surface/seatsurfacemanager.h
         surface/surfacefilterproxymodel.cpp

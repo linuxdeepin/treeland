@@ -4,7 +4,7 @@
 #pragma once
 
 #include "placement/cascadesequencer.h"
-#include "surface/surfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 
 #include <forward_list>
 

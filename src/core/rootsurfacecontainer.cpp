@@ -447,14 +447,13 @@ void RootSurfaceContainer::removeSurface(SurfaceWrapper *surface)
     cancelMoveResize(surface);
     m_stackingOrder.remove(surface);
     // Logical workspace membership is a separate model; drop the surface from it
-    // so a recycled wrapper (or a later re-add) starts clean. During shutdown
-    // the shell handler may already be gone, so resolve everything through the
-    // server defensively.
+    // so a recycled wrapper (or a later re-add) starts clean. workspaceForSurface()
+    // falls back to the shell handler's current workspace when the session is
+    // gone; during shutdown the shell handler may already be destroyed, so
+    // resolve everything through the server defensively.
     if (auto *server = WaylandServer::instance()) {
-        if (auto *sh = server->shellHandler();
-            sh && surface->workspaceId() != -1 && surface->session()) {
+        if (auto *sh = server->shellHandler(); sh && surface->workspaceId() != -1)
             sh->workspaceForSurface(surface)->removeSurface(surface);
-        }
     }
     surface->setInitialized(false);
     m_model->removeSurface(surface);

@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "surface/surfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 #include "input/inputmanager.h"
 #include "wallpaper/wallpapermanager.h"
 #include "modules/foreign-toplevel/foreigntoplevelmanagerv3.h"
