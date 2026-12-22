@@ -162,10 +162,8 @@ WaylandServer::~WaylandServer()
     // destroy before m_rootSurfaceContainer
     delete m_shellHandler;
     if (m_rootSurfaceContainer) {
-        for (auto s : std::as_const(m_rootSurfaceContainer->surfaces())) {
-            if (auto c = s->container())
-                c->removeSurface(s);
-        }
+        // RootSurfaceContainer owns every wrapper; deleting it tears the scene
+        // down. The stacking table and registry are members and go with it.
         delete m_rootSurfaceContainer;
         m_rootSurfaceContainer = nullptr;
     }
@@ -230,15 +228,17 @@ void WaylandServer::syncPaletteTypeWithWindowColorScheme(int32_t colorScheme)
 
 void WaylandServer::setWorkspaceVisible(bool visible)
 {
+    Q_UNUSED(visible)
+    // Workspaces are pure logic objects now; visibility is a per-wrapper flag.
+    // Lock-screen hiding must not reuse setHideByLockScreen() because that
+    // resets MappedOrSplash / focus state and breaks unlocking focus restore.
+    const bool hide = m_currentMode == CurrentMode::LockScreen;
     for (auto *surface : std::as_const(m_rootSurfaceContainer->surfaces())) {
-        if (surface->type() == SurfaceWrapper::Type::Layer) {
-            surface->setHideByLockScreen(m_currentMode == CurrentMode::LockScreen);
-        }
+        if (surface->type() == SurfaceWrapper::Type::Layer)
+            surface->setHideByLockScreen(hide);
+        else
+            surface->setHiddenByLockScreen(hide);
     }
-
-    // Client workspace visibility is immediate; wallpaper rendering is separate.
-    m_shellHandler->workspace()->setScale(1.0);
-    m_shellHandler->workspace()->setOpacity(visible ? 1.0 : 0.0);
 }
 
 QmlEngine *WaylandServer::qmlEngine() const
@@ -352,10 +352,6 @@ void WaylandServer::onWorkspaceChanged()
     if (m_currentMode == CurrentMode::Multitaskview)
         setCurrentMode(CurrentMode::Normal);
     deleteTaskSwitch();
-    if (m_currentMode != CurrentMode::LockScreen) {
-        workspace()->setOpacity(1.0);
-        workspace()->setScale(1.0);
-    }
     Q_EMIT workspaceChanged();
 }
 

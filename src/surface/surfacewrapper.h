@@ -39,7 +39,7 @@ class DesktopEnvironment;
 Q_MOC_INCLUDE("desktop/desktopenvironment.h")
 Q_MOC_INCLUDE("session/session.h")
 
-class SurfaceContainer;
+class RootSurfaceContainer;
 class SurfaceWindowTransition;
 class WindowTransitionTarget;
 class SurfaceWrapper : public QQuickItem
@@ -94,7 +94,6 @@ class SurfaceWrapper : public QQuickItem
     Q_PROPERTY(QColor borderColor READ borderColor NOTIFY borderChanged FINAL)
     Q_PROPERTY(bool borderVisible READ borderVisible NOTIFY borderChanged FINAL)
     Q_PROPERTY(DesktopEnvironment *desktop READ desktop NOTIFY desktopChanged FINAL)
-    Q_PROPERTY(SurfaceContainer* container READ container NOTIFY containerChanged FINAL)
     Q_PROPERTY(QQuickItem* titleBar READ titleBar NOTIFY noTitleBarChanged FINAL)
     Q_PROPERTY(QQuickItem* decoration READ decoration NOTIFY noDecorationChanged FINAL)
     Q_PROPERTY(bool visibleDecoration READ visibleDecoration NOTIFY visibleDecorationChanged FINAL)
@@ -388,7 +387,6 @@ public:
     Session *session() const;
     DesktopEnvironment *desktop() const;
     void setSession(Session *session);
-    SurfaceContainer *container() const;
 
     void addSubSurface(SurfaceWrapper *surface);
     void removeSubSurface(SurfaceWrapper *surface);
@@ -420,6 +418,12 @@ public:
     int workspaceId() const;
     void setWorkspaceId(int newWorkspaceId);
     void setHideByWorkspace(bool hide);
+    // Pure visibility flag used to hide non-exempt windows while the lock
+    // screen is up. Unlike setHideByLockScreen() it does not touch mapped/
+    // focus state, so activation history and unlock focus restore survive.
+    void setHiddenByLockScreen(bool hide);
+    bool isHiddenByLockScreen() const { return m_hiddenByLockScreen; }
+    bool isLockScreenExempt() const;
 
     bool alwaysOnTop() const;
     bool effectiveAlwaysOnTop() const;
@@ -592,7 +596,6 @@ Q_SIGNALS:
     void resizeRequested(Qt::Edges edges, bool overrideCursor);
     void windowMenuRequested(QPointF pos);
     void geometryChanged();
-    void containerChanged();
     void visibleDecorationChanged();
     void clipInOutputChanged();
     void noDecorationChanged();
@@ -649,7 +652,6 @@ private:
     void updateCornerRadius();
     void updateFrameGeometry();
     void setBoundedRect(const QRectF &newBoundedRect);
-    void setContainer(SurfaceContainer *newContainer);
     void setVisibleDecoration(bool newVisibleDecoration);
 
     void invalidate();
@@ -673,6 +675,7 @@ private:
     void restackAuxiliaryItems();
     bool hasAuxiliaryItems() const;
     void ensureAboveParent();
+    RootSurfaceContainer *rootContainer() const;
     StackingLayer sourceStackingLayer() const;
     void applyStackingLayer();
     void propagateStackingLayerToSubSurfaces();
@@ -742,7 +745,6 @@ private:
     QmlEngine *m_engine;
     QPointer<Session> m_session;
     QPointer<WAYLIB_SERVER_NAMESPACE::WSocket> m_visibilitySocket;
-    QPointer<SurfaceContainer> m_container;
     QList<SurfaceWrapper *> m_subSurfaces;
     SurfaceWrapper *m_parentSurface = nullptr;
 
@@ -840,6 +842,7 @@ private:
     uint m_hideByWorkspace : 1;
     uint m_hideByshowDesk : 1;
     uint m_hideByLockScreen : 1;
+    uint m_hiddenByLockScreen : 1;
     uint m_confirmHideByLockScreen : 1;
     uint m_blurPersonalization : 1;
     uint m_blurBackgroundEffect : 1;

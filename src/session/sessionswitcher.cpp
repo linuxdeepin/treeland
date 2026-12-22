@@ -39,8 +39,9 @@ QQuickItem *SessionSwitcher::ensureTaskSwitcher(Output *output)
 {
     if (!m_taskSwitcher) {
         m_taskSwitcher = m_engine->createTaskSwitcher(
-            output, m_desktop->viewRoot(), m_desktop);
+            output, m_runtime->rootSurfaceContainer(), m_desktop);
         m_taskSwitcher->setZ(stackingZ(StackingLayer::DesktopUi));
+        m_desktop->setTaskSwitcherItem(m_taskSwitcher);
         connect(m_taskSwitcher, SIGNAL(switchOnChanged()), this, SLOT(close()));
         connect(m_taskSwitcher, SIGNAL(exiting()), this, SLOT(onTaskSwitcherExiting()));
     }

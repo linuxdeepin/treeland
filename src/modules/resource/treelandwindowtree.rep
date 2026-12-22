@@ -13,6 +13,7 @@ POD WindowInfo(
     QString title,
     QString output,
     QString container,
+    QString layerName,
     int workspace,
     int layer,
     int z,

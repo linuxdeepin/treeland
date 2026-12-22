@@ -157,8 +157,6 @@ qt_add_qml_module(libtreeland
         dconfig/effectlevel.h
         dconfig/userconfigbackend.cpp
         dconfig/userconfigbackend.h
-        core/layersurfacecontainer.cpp
-        core/layersurfacecontainer.h
         core/qmlengine.cpp
         core/qmlengine.h
         core/rootsurfacecontainer.cpp

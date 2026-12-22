@@ -64,10 +64,11 @@ public:
     SessionSwitcher *switcher() const;
     SessionMultitaskView *multitaskView() const;
     void attachMultitaskView(SessionMultitaskView *view);
+    void setTaskSwitcherItem(QQuickItem *item);
+    void setMultitaskViewItem(QQuickItem *item);
     SessionOutputManager *outputs() const;
     ForeignToplevelManagerInterfaceV3 *windowManagement() const;
     SurfaceWrapper *activatedWindow() const;
-    QQuickItem *viewRoot() const;
     SessionInputChannel *inputChannel() const;
     void attachInputChannel(SessionInputChannel *channel);
     void attachOutputs(SessionOutputManager *outputs);
@@ -82,6 +83,7 @@ Q_SIGNALS:
     void activatedWindowChanged();
 
 private:
+    void setUiVisible(bool visible);
     void updateActivatedWindow();
     void closeDockPreview();
     void showDockPreview(std::vector<SurfaceWrapper *> surfaces,
@@ -102,7 +104,9 @@ private:
     SessionInputChannel *m_inputChannel = nullptr;
     SessionOutputManager *m_outputs = nullptr;
     QPointer<ForeignToplevelManagerInterfaceV3> m_windowManagement;
-    QPointer<QQuickItem> m_viewRoot;
     QPointer<QQuickItem> m_dockPreview;
+    QPointer<QQuickItem> m_multitaskViewItem;
+    QPointer<QQuickItem> m_taskSwitcherItem;
+    bool m_active = false;
     QPointer<SurfaceWrapper> m_activatedWindow;
 };

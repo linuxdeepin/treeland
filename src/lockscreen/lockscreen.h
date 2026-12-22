@@ -3,7 +3,6 @@
 
 #pragma once
 
-#include "surface/surfacecontainer.h"
 #include "core/waylandserver.h"
 #include "wglobal.h"
 #include <QPointer>
@@ -13,6 +12,10 @@
 class GreeterProxy;
 class QTimer;
 class ILockScreen;
+class Output;
+class RootSurfaceContainer;
+class SurfaceWrapper;
+class QQuickItem;
 
 #ifdef EXT_SESSION_LOCK_V1
 WAYLIB_SERVER_BEGIN_NAMESPACE
@@ -24,7 +27,7 @@ Q_MOC_INCLUDE(<wsessionlock.h>)
 Q_MOC_INCLUDE(<wsessionlocksurface.h>)
 #endif
 
-class LockScreen : public SurfaceContainer
+class LockScreen : public QObject
 {
     Q_OBJECT
     QML_ANONYMOUS
@@ -38,10 +41,13 @@ public:
     };
     Q_ENUM(CurrentMode)
 
-    explicit LockScreen(ILockScreen *impl, SurfaceContainer *parent, GreeterProxy *greeterProxy);
+    explicit LockScreen(ILockScreen *impl, RootSurfaceContainer *root, GreeterProxy *greeterProxy);
 
     bool available() const;
     bool isLocked() const;
+    // UI visibility of the lock-screen layer (greeter/fallback/login view).
+    bool isVisible() const;
+    void setVisible(bool visible);
     void lock();
     void shutdown(WaylandServer::ShutdownMenuFocus focus =
                       WaylandServer::ShutdownMenuFocus::None);
@@ -72,8 +78,8 @@ private Q_SLOTS:
 #endif
 
 public:
-    void addOutput(Output *output) override;
-    void removeOutput(Output *output) override;
+    void addOutput(Output *output);
+    void removeOutput(Output *output);
 
 private:
     void onLockChanged(bool locked);
@@ -83,6 +89,10 @@ private:
     void repositionLoginView();
     Output *followerOutput() const;
 
+    RootSurfaceContainer *const m_root{ nullptr };
+    // Visual host for all lock-screen UI items; lives directly under root in
+    // the LockScreen band.
+    QQuickItem *m_rootItem{ nullptr };
     ILockScreen *m_impl{ nullptr };
     GreeterProxy *m_greeterProxy{ nullptr };
     std::map<Output *, std::unique_ptr<QQuickItem, void (*)(QQuickItem *)>> m_components;

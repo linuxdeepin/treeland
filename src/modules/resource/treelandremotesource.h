@@ -7,6 +7,7 @@
 #include "modules/shortcut/shortcutcontroller.h"
 #include "rep_treelandwindowtree_source.h"
 #include "treelanddebugsocket.h"
+#include "core/stackingorder.h"
 
 #include <wglobal.h>
 
@@ -18,7 +19,6 @@
 #include <QElapsedTimer>
 
 class SurfaceWrapper;
-class SurfaceContainer;
 class TreelandConfig;
 class WaylandServer;
 class WorkspaceModel;
@@ -169,7 +169,7 @@ private:
                                int layer,
                                const QString &containerName,
                                int z) const;
-    LayerInfo buildLayerInfo(SurfaceContainer *container) const;
+    LayerInfo buildLayerInfo(StackingLayer layer) const;
 
     // Collects every toplevel SurfaceWrapper (no parent surface) reachable from
     // the root container, in a stable display order. Used by the flat window

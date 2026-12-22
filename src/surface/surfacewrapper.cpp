@@ -74,6 +74,7 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_hideByWorkspace(false)
     , m_hideByshowDesk(true)
     , m_hideByLockScreen(false)
+    , m_hiddenByLockScreen(false)
     , m_confirmHideByLockScreen(false)
     , m_blurPersonalization(false)
     , m_blurBackgroundEffect(false)
@@ -117,6 +118,7 @@ SurfaceWrapper::SurfaceWrapper(SurfaceWrapper *original, QQuickItem *parent)
     , m_hideByWorkspace(false)
     , m_hideByshowDesk(true)
     , m_hideByLockScreen(false)
+    , m_hiddenByLockScreen(false)
     , m_confirmHideByLockScreen(false)
     , m_blurPersonalization(false)
     , m_blurBackgroundEffect(false)
@@ -202,6 +204,7 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_hideByWorkspace(false)
     , m_hideByshowDesk(true)
     , m_hideByLockScreen(false)
+    , m_hiddenByLockScreen(false)
     , m_confirmHideByLockScreen(false)
     , m_blurPersonalization(false)
     , m_blurBackgroundEffect(false)
@@ -310,10 +313,8 @@ void SurfaceWrapper::invalidate()
     if (!m_skipDockPreView)
         setSkipDockPreView(true);
 
-    if (m_container) {
-        m_container->removeSurface(this);
-        m_container = nullptr;
-    }
+    if (auto *root = rootContainer())
+        root->removeSurface(this);
     if (m_ownsOutput) {
         m_ownsOutput->removeSurface(this);
         m_ownsOutput = nullptr;
@@ -872,7 +873,7 @@ void SurfaceWrapper::startPrelaunchSplashHideSequence()
     }
 
     const bool needImplicitSizeTransition = m_renderingEnabled && !m_sessionVisibilityChanging
-        && hasValidTargetImplicitSize && (container() != nullptr)
+        && hasValidTargetImplicitSize && (parentItem() != nullptr)
         && (!qFuzzyCompare(implicitWidth() + 1.0, targetImplicitSize.width() + 1.0)
             || !qFuzzyCompare(implicitHeight() + 1.0, targetImplicitSize.height() + 1.0));
 
@@ -894,7 +895,7 @@ void SurfaceWrapper::startPrelaunchSplashHideSequence()
         }
 
         m_geometryAnimation =
-            m_engine->createGeometryAnimation(this, fromGeometry, toGeometry, container());
+            m_engine->createGeometryAnimation(this, fromGeometry, toGeometry, rootContainer());
         restackAuxiliaryItemAbove(m_geometryAnimation);
 
         bool ok = connect(m_geometryAnimation,
@@ -1421,10 +1422,9 @@ bool SurfaceWrapper::checkSetSurfaceState(State newSurfaceState, bool allowRetar
     if (m_isSnapMask && (newSurfaceState == State::Maximized || newSurfaceState == State::Tiling))
         return false;
 
-    if (!container()
-        || container()->filterSurfaceStateChange(this, newSurfaceState, m_surfaceState)) {
+    auto *root = rootContainer();
+    if (!root || root->filterSurfaceStateChange(this, newSurfaceState, m_surfaceState))
         return false;
-    }
 
     return true;
 }
@@ -1454,7 +1454,8 @@ void SurfaceWrapper::requestSurfaceState(State newSurfaceState, bool animate)
         return;
     }
 
-    container()->endInteractiveMoveResize(this);
+    if (auto *root = rootContainer())
+        root->endInteractiveMoveResize(this);
 
     // The exposed state changes immediately, but when animating the shell
     // surface is only notified at the animation's first frame: the animation
@@ -1890,7 +1891,7 @@ void SurfaceWrapper::updateVisible()
     const bool hasInputPopupParent = (m_type != Type::InputPopup || m_parentSurface != nullptr);
     bool isVisible = m_renderingEnabled && !m_hideByWorkspace && !isMinimized() && (mapped || splash)
         && m_socketEnabled && m_hideByshowDesk && !m_confirmHideByLockScreen
-        && hasInputPopupParent;
+        && !m_hiddenByLockScreen && hasInputPopupParent;
     setVisible(isVisible);
 }
 
@@ -1913,7 +1914,7 @@ void SurfaceWrapper::ensureAboveParent()
         return;
     if (!parentItem() || parentItem() != m_parentSurface->parentItem())
         return;
-    auto *root = container() ? container()->rootContainer() : nullptr;
+    auto *root = rootContainer();
     if (!root)
         return;
     root->stackingOrder().setParent(this, m_parentSurface);
@@ -1932,8 +1933,10 @@ void SurfaceWrapper::updateClipRect()
 void SurfaceWrapper::geometryChange(const QRectF &newGeo, const QRectF &oldGeometry)
 {
     QRectF newGeometry = newGeo;
-    if (m_container && m_container->filterSurfaceGeometryChanged(this, newGeometry, oldGeometry))
-        return;
+    if (auto *root = rootContainer()) {
+        if (root->filterSurfaceGeometryChanged(this, newGeometry, oldGeometry))
+            return;
+    }
 
     if (shouldUpdateNormalGeometry()) {
         setNormalGeometry(newGeometry);
@@ -2096,7 +2099,7 @@ void SurfaceWrapper::beginWindowTransition(int direction,
     m_windowAnimation = m_engine->createWindowTransition(this,
                                                          fromGeometry,
                                                          toGeometry,
-                                                         container(),
+                                                         rootContainer(),
                                                          m_windowTransition->sourceSurface(),
                                                          direction);
 }
@@ -2111,7 +2114,7 @@ void SurfaceWrapper::createNewOrClose(uint direction)
     if (m_windowAnimation || m_windowTransitionPending)
         return;
 
-    if (m_container.isNull())
+    if (!rootContainer())
         return;
 
     if (direction == OPEN_ANIMATION && m_windowTransition->active()) {
@@ -2130,16 +2133,16 @@ void SurfaceWrapper::createNewOrClose(uint direction)
     case Type::XdgToplevel:
         [[fallthrough]];
     case Type::XWayland: {
-        m_windowAnimation = m_engine->createNewAnimation(this, container(), direction);
+        m_windowAnimation = m_engine->createNewAnimation(this, rootContainer(), direction);
         m_windowAnimation->setProperty("enableBlur", blur());
     } break;
     case Type::Layer: {
         auto *surface = qobject_cast<WLayerSurface *>(m_shellSurface);
         auto anchor = surface->getExclusiveZoneEdge();
         if (isLaunchpad()) {
-            m_windowAnimation = m_engine->createLaunchpadAnimation(this, direction, m_container);
+            m_windowAnimation = m_engine->createLaunchpadAnimation(this, direction, rootContainer());
         } else if (anchor != WLayerSurface::AnchorType::None) {
-            m_windowAnimation = m_engine->createLayerShellAnimation(this, container(), direction);
+            m_windowAnimation = m_engine->createLayerShellAnimation(this, rootContainer(), direction);
             m_windowAnimation->setProperty("position", QVariant::fromValue(anchor));
             m_windowAnimation->setProperty("enableBlur", blur());
         } else {
@@ -2321,7 +2324,7 @@ bool SurfaceWrapper::startStateChangeAnimation(const QRectF &targetGeometry)
         return false;
 
     m_geometryAnimation =
-        m_engine->createGeometryAnimation(this, geometry(), targetGeometry, container());
+        m_engine->createGeometryAnimation(this, geometry(), targetGeometry, rootContainer());
     m_geometryAnimation->setProperty("enableBlur", blur());
     restackAuxiliaryItemAbove(m_geometryAnimation);
     bool ok = connect(m_geometryAnimation, SIGNAL(ready()), this, SLOT(onAnimationReady()));
@@ -2475,7 +2478,7 @@ void SurfaceWrapper::startMinimizeAnimation(const QRectF &iconGeometry, uint dir
         return;
 
     m_minimizeAnimation =
-        m_engine->createMinimizeAnimation(this, container(), iconGeometry, direction);
+        m_engine->createMinimizeAnimation(this, rootContainer(), iconGeometry, direction);
     restackAuxiliaryItemAbove(m_minimizeAnimation);
 
     bool ok =
@@ -2491,6 +2494,25 @@ void SurfaceWrapper::setHideByShowDesk(bool show)
         return;
 
     m_hideByshowDesk = show;
+    updateVisible();
+}
+
+bool SurfaceWrapper::isLockScreenExempt() const
+{
+    // Privileged overlay, lock surfaces and layer-shell panels keep their own
+    // lock-screen visibility rules; everything else is hidden by the pure flag.
+    return m_surfaceRole == SurfaceRole::PrivilegedOverlay
+        || m_type == Type::LockScreen
+        || m_type == Type::Layer;
+}
+
+void SurfaceWrapper::setHiddenByLockScreen(bool hide)
+{
+    if (isLockScreenExempt())
+        hide = false;
+    if (m_hiddenByLockScreen == hide)
+        return;
+    m_hiddenByLockScreen = hide;
     updateVisible();
 }
 
@@ -2539,7 +2561,7 @@ void SurfaceWrapper::startShowDesktopAnimation(bool show)
         return;
     }
 
-    m_showDesktopAnimation = m_engine->createShowDesktopAnimation(this, container(), show);
+    m_showDesktopAnimation = m_engine->createShowDesktopAnimation(this, rootContainer(), show);
     restackAuxiliaryItemAbove(m_showDesktopAnimation);
     bool ok = connect(m_showDesktopAnimation,
                       SIGNAL(finished()),
@@ -2789,8 +2811,8 @@ void SurfaceWrapper::minimize(bool onAnimation)
     }
 
     // End any interactive move/resize before minimizing.
-    if (container())
-        container()->endInteractiveMoveResize(this);
+    if (auto *root = rootContainer())
+        root->endInteractiveMoveResize(this);
 
     abortGeometryAnimation();
 
@@ -3211,7 +3233,7 @@ bool SurfaceWrapper::stackBefore(QQuickItem *item)
     if (sibling && sibling->hasChild(this))
         return false;
 
-    auto *root = container() ? container()->rootContainer() : nullptr;
+    auto *root = rootContainer();
     if (root && sibling) {
         if (!root->stackingOrder().insertBelow(this, sibling))
             return false;
@@ -3240,7 +3262,7 @@ bool SurfaceWrapper::stackAfter(QQuickItem *item)
     if (sibling && hasChild(sibling))
         return false;
 
-    auto *root = container() ? container()->rootContainer() : nullptr;
+    auto *root = rootContainer();
     if (root && sibling) {
         if (!root->stackingOrder().insertAbove(this, sibling))
             return false;
@@ -3263,7 +3285,7 @@ void SurfaceWrapper::stackToLast()
     if (!parentItem())
         return;
 
-    auto *root = container() ? container()->rootContainer() : nullptr;
+    auto *root = rootContainer();
     if (!root)
         return;
 
@@ -3281,7 +3303,7 @@ void SurfaceWrapper::stackToFirst()
     if (!parentItem())
         return;
 
-    auto *root = container() ? container()->rootContainer() : nullptr;
+    auto *root = rootContainer();
     if (!root)
         return;
 
@@ -3336,7 +3358,7 @@ void SurfaceWrapper::addSubSurface(SurfaceWrapper *surface)
     surface->m_parentSurface = this;
     m_subSurfaces.append(surface);
     surface->updateStackingLayer();
-    if (auto *root = container() ? container()->rootContainer() : nullptr) {
+    if (auto *root = rootContainer()) {
         root->stackingOrder().setParent(surface, this);
         root->restackSurface(surface);
     }
@@ -3348,7 +3370,7 @@ void SurfaceWrapper::removeSubSurface(SurfaceWrapper *surface)
 {
     Q_ASSERT(surface->m_parentSurface == this);
     surface->m_parentSurface = nullptr;
-    if (auto *root = container() ? container()->rootContainer() : nullptr)
+    if (auto *root = rootContainer())
         root->stackingOrder().setParent(surface, nullptr);
     m_subSurfaces.removeOne(surface);
     surface->updateStackingLayer();
@@ -3361,17 +3383,12 @@ const QList<SurfaceWrapper *> &SurfaceWrapper::subSurfaces() const
     return m_subSurfaces;
 }
 
-SurfaceContainer *SurfaceWrapper::container() const
+RootSurfaceContainer *SurfaceWrapper::rootContainer() const
 {
-    return m_container;
-}
-
-void SurfaceWrapper::setContainer(SurfaceContainer *newContainer)
-{
-    if (m_container == newContainer)
-        return;
-    m_container = newContainer;
-    Q_EMIT containerChanged();
+    if (auto *root = qobject_cast<RootSurfaceContainer *>(parentItem()))
+        return root;
+    auto *server = WaylandServer::instance();
+    return server ? server->rootSurfaceContainer() : nullptr;
 }
 
 QQuickItem *SurfaceWrapper::titleBar() const
@@ -3671,7 +3688,7 @@ void SurfaceWrapper::setCoverEnabled(bool coverEnabled)
         m_coverContent->deleteLater();
         m_coverContent = nullptr;
     } else if (coverEnabled && !m_coverContent) {
-        m_coverContent = m_engine->createLaunchpadCover(this, m_ownsOutput, container());
+        m_coverContent = m_engine->createLaunchpadCover(this, m_ownsOutput, rootContainer());
         m_coverContent->setVisible(isVisible());
         restackAuxiliaryItemBelow(m_coverContent);
     }
@@ -3929,12 +3946,6 @@ StackingLayer SurfaceWrapper::sourceStackingLayer() const
         break;
     }
 
-    // Transition: until the band containers are removed, a container may carry
-    // an explicit band. Workspace and other logic containers leave it Unset.
-    for (auto *c = m_container.data(); c; c = c->parentContainer()) {
-        if (c->stackingLayer() != StackingLayer::Unset)
-            return c->stackingLayer();
-    }
     return StackingLayer::Normal;
 }
 
@@ -3985,8 +3996,12 @@ void SurfaceWrapper::syncStackingLayer()
 void SurfaceWrapper::applyStackingLayer()
 {
     const StackingLayer layer = stackingLayer();
-    const int zValue = stackingZ(layer);
-    auto *root = container() ? container()->rootContainer() : nullptr;
+    // A capture mask sits above the selector UI in the same band.
+    const int zValue = stackingZ(layer,
+                                 layer == StackingLayer::Capture && m_isCaptureMask
+                                     ? CaptureMaskZOffset
+                                     : 0);
+    auto *root = rootContainer();
     const bool layerUnchanged = root && root->stackingOrder().contains(this)
         && root->stackingOrder().layer(this) == layer;
     if (layerUnchanged && z() == zValue && m_appliedStackingLayer == layer)
@@ -3994,8 +4009,10 @@ void SurfaceWrapper::applyStackingLayer()
 
     m_appliedStackingLayer = layer;
     QQuickItem::setZ(zValue);
-    if (root)
-        root->restackSurface(this);
+    if (root) {
+        if (root->surfaces().contains(this))
+            root->restackSurface(this);
+    }
     propagateStackingLayerToSubSurfaces();
 }
 
@@ -4127,7 +4144,7 @@ SurfaceWrapper *SurfaceWrapper::lowestXWaylandSurfaceAbove() const
     if (!parentItem())
         return nullptr;
 
-    auto *root = container() ? container()->rootContainer() : nullptr;
+    auto *root = rootContainer();
     if (!root)
         return nullptr;
 

@@ -203,10 +203,17 @@ void printWindowDetail(const WindowInfo &w)
     out << fieldLine(QStringLiteral("App ID"),
                      w.appId().isEmpty() ? QStringLiteral("(none)") : w.appId());
     out << fieldLine(QStringLiteral("Shell type"), shellTypeName(w.type()));
+    if (!w.layerName().isEmpty())
+        out << fieldLine(QStringLiteral("Layer"),
+                         QStringLiteral("%1 (%2)  Z: %3")
+                             .arg(w.layerName())
+                             .arg(w.layer())
+                             .arg(w.z()));
+    else
+        out << fieldLine(QStringLiteral("Layer"),
+                         QStringLiteral("%1  Z: %2").arg(w.layer()).arg(w.z()));
     if (!w.container().isEmpty())
-        out << fieldLine(QStringLiteral("Container"), w.container());
-    out << fieldLine(QStringLiteral("Layer"),
-                     QStringLiteral("%1  Z: %2").arg(w.layer()).arg(w.z()));
+        out << fieldLine(QStringLiteral("Session"), w.container());
     out << fieldLine(QStringLiteral("Workspace"), QString::number(w.workspace()));
     out << fieldLine(QStringLiteral("State"), stateName(w.state()));
     out << fieldLine(QStringLiteral("Visible"), yesNo(w.visible()));
