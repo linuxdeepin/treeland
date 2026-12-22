@@ -3896,6 +3896,8 @@ bool SurfaceWrapper::hasFocusCapability() const
 
 void SurfaceWrapper::setHasInitializeContainer(bool value)
 {
+    if (hasInitializeContainer() == value)
+        return;
     updateHasActiveCapability(ActiveControlState::HasInitializeContainer, value);
     Q_EMIT hasInitializeContainerChanged();
 

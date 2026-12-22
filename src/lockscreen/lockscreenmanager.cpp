@@ -40,7 +40,10 @@ LockScreenManager::LockScreenManager(WaylandServer *server)
             server, &WaylandServer::lockScreenAvailableChanged);
 }
 
-LockScreenManager::~LockScreenManager() = default;
+LockScreenManager::~LockScreenManager()
+{
+    delete std::exchange(m_lockScreen, nullptr);
+}
 
 void LockScreenManager::collectGreeterWallpapers(WallpaperManager::WallpaperLibrary &wallpapers) const
 {
