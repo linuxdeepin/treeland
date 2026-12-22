@@ -141,6 +141,7 @@ private:
 
     Output *createNormalOutput(WAYLIB_SERVER_NAMESPACE::WOutput *output);
     Output *createCopyOutput(WAYLIB_SERVER_NAMESPACE::WOutput *output, Output *proxy);
+    void registerOutput(Output *output, bool addToLayout);
     Output *createAndRegisterNormalOutput(WAYLIB_SERVER_NAMESPACE::WOutput *output,
                                           bool disabledForSingleOutput,
                                           bool deferEnable = false);
@@ -163,6 +164,9 @@ private:
     bool mirrorStatelessState(const WAYLIB_SERVER_NAMESPACE::WOutputState &state,
                               WAYLIB_SERVER_NAMESPACE::WOutputHelper::ExtraState &extraState) const;
     bool ensureInRootContainer(Output *output);
+    // Moves the primary output off `output` when it is the current primary.
+    // Must run before the per-output surface containers of `output` are torn down.
+    void movePrimaryOutputAwayFrom(const Output *output);
     void removeFromRootContainer(Output *output);
     void removeFromRootContainer(WAYLIB_SERVER_NAMESPACE::WOutput *output);
     WAYLIB_SERVER_NAMESPACE::WOutputViewport *ownOutputViewport(

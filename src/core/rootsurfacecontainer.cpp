@@ -136,11 +136,9 @@ void RootSurfaceContainer::addOutput(Output *output)
 void RootSurfaceContainer::addOutput(Output *output, bool addToLayout)
 {
     m_outputModel->addObject(output);
-    if (addToLayout && output->isSource()) {
+    if (addToLayout) {
         if (auto *native = output->output())
             m_outputLayout->autoAdd(native);
-        if (!m_primaryOutput)
-            setPrimaryOutput(output);
     }
 
     // Register all outputs (including primary and proxy/copy) to ensure
@@ -202,13 +200,6 @@ void RootSurfaceContainer::onOutputEnabledChanged()
 void RootSurfaceContainer::removeOutput(Output *output)
 {
     m_outputModel->removeObject(output);
-
-    // Move the primary output away from the removed one *before* the sub containers
-    // are torn down: LayerSurfaceContainer::removeOutput() re-homes layer surfaces
-    // without an explicit output to primaryOutput(), and that must never be the
-    // output being removed (its OutputLayerSurfaceContainer is already gone by
-    // then).
-    movePrimaryOutputAwayFrom(output);
 
     // Finish any move/resize that grabbed a surface on this output before its
     // containers are torn down, so the seats still see them (same order as
@@ -499,30 +490,6 @@ void RootSurfaceContainer::setPrimaryOutput(Output *output)
     // output scan, after the first output already became primary, and the call
     // that resolves it may not change the primary at all.
     placeCursorOnPrimaryOutput();
-}
-
-void RootSurfaceContainer::movePrimaryOutputAwayFrom(const Output *output)
-{
-    if (!output || m_primaryOutput != output)
-        return;
-
-    // Entries of the layout can be in intermediate states (copy mode replacement,
-    // pending outputs) where getOutput() cannot resolve them, so skip those instead
-    // of giving up on the first one. Without a remaining output the primary becomes
-    // null: layer surfaces created without an explicit output are then closed
-    // instead of being re-homed to the output being removed.
-    for (auto *o : m_outputLayout->outputs()) {
-        if (o == output->output()) {
-            continue;
-        }
-        if (auto *candidate = WaylandServer::instance()->getOutput(o);
-            candidate && candidate->isSource()) {
-            setPrimaryOutput(candidate);
-            return;
-        }
-    }
-
-    setPrimaryOutput(nullptr);
 }
 
 const QList<Output *> &RootSurfaceContainer::outputs() const

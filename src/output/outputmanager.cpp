@@ -509,6 +509,14 @@ bool OutputManager::mirrorStatelessState(const WOutputState &state,
     return changed;
 }
 
+void OutputManager::registerOutput(Output *output, bool addToLayout)
+{
+    if (addToLayout && !m_rootContainer->primaryOutput())
+        setPrimaryOutput(output);
+
+    m_rootContainer->addOutput(output, addToLayout);
+}
+
 Output *OutputManager::createAndRegisterNormalOutput(WAYLIB_SERVER_NAMESPACE::WOutput *output,
                                                      bool disabledForSingleOutput,
                                                      bool deferEnable)
@@ -529,12 +537,12 @@ Output *OutputManager::createAndRegisterNormalOutput(WAYLIB_SERVER_NAMESPACE::WO
                     << output->name();
             }
         }
-        m_rootContainer->addOutput(o, false);
+        registerOutput(o, false);
         publishOutput(o);
         return o;
     }
 
-    m_rootContainer->addOutput(o, true);
+    registerOutput(o, true);
     const bool outputRegistered = ensureInRootContainer(o);
     if (!outputRegistered) {
         qCWarning(lcTlOutput) << "Failed to register output in root container" << output->name();
@@ -556,7 +564,7 @@ Output *OutputManager::createAndRegisterMirrorOutput(WAYLIB_SERVER_NAMESPACE::WO
     m_outputs.append(mirror);
     // Mirror outputs display a copy of their source output and must not enter
     // m_outputLayout, otherwise cursor and window bounds include a ghost region.
-    m_rootContainer->addOutput(mirror, false);
+    registerOutput(mirror, false);
     mirror->enable();
     publishOutput(mirror);
     return mirror;
@@ -1151,13 +1159,37 @@ bool OutputManager::ensureInRootContainer(Output *output)
     }
 
     if (!inRoot) {
-        m_rootContainer->addOutput(output);
+        registerOutput(output, true);
     } else if (!inLayout) {
         layout->autoAdd(output->output());
     }
 
     return m_rootContainer->outputs().contains(output)
         && layout->outputs().contains(output->output());
+}
+
+void OutputManager::movePrimaryOutputAwayFrom(const Output *output)
+{
+    if (!output || m_rootContainer->primaryOutput() != output)
+        return;
+
+    // Entries of the layout can be in intermediate states (copy mode replacement,
+    // pending outputs) where outputFor() cannot resolve them, so skip those instead
+    // of giving up on the first one. Without a remaining output the primary becomes
+    // null: layer surfaces created without an explicit output are then closed
+    // instead of being re-homed to the output being removed.
+    for (auto *o : m_rootContainer->outputLayout()->outputs()) {
+        if (o == output->output()) {
+            continue;
+        }
+        if (auto *candidate = outputFor(o);
+            candidate && candidate->isSource()) {
+            setPrimaryOutput(candidate);
+            return;
+        }
+    }
+
+    setPrimaryOutput(nullptr);
 }
 
 void OutputManager::removeFromRootContainer(Output *output)
@@ -1185,6 +1217,8 @@ void OutputManager::removeFromRootContainer(Output *output)
     }
 
     if (inRoot) {
+        // Layer surfaces without an explicit output need the new primary during teardown.
+        movePrimaryOutputAwayFrom(output);
         m_rootContainer->removeOutput(output);
     } else if (inLayout) {
         layout->remove(output->output());
@@ -1716,7 +1750,7 @@ Output *OutputManager::convertMirrorToNormal(int index)
     // output-management apply does for a disabled head: a disabled output must
     // not publish a wl_output global (layout membership drives it) nor take
     // part in the workspace geometry.
-    m_rootContainer->addOutput(replacement, wasEnabled);
+    registerOutput(replacement, wasEnabled);
     // Keep the enabled state the output had: an output switched off by DPMS or
     // by single-output display must not be woken up again by leaving copy mode.
     if (wasEnabled) {
@@ -1847,7 +1881,7 @@ void OutputManager::applyOutputGroups()
                 m_mirrorDelegatedPrimaryId = output->getOutputId();
             }
             // Temporarily delegate primary to this group's source without changing
-            // primaryOutputId, before removeOutput() falls back to an unrelated screen.
+            // primaryOutputId, before removeFromRootContainer() falls back to an unrelated screen.
             setPrimaryOutput(source, /*updateDconfig=*/false);
         }
         m_outputs.removeAt(i);
@@ -1859,7 +1893,7 @@ void OutputManager::applyOutputGroups()
         m_outputs.insert(i, replacement);
         // Mirror outputs stay out of m_outputLayout so the cursor and windows
         // cannot move into the mirrored screen's former extension region.
-        m_rootContainer->addOutput(replacement, false);
+        registerOutput(replacement, false);
         replacement->enable();
         // The wrapper left every container but still owns the windows of this
         // screen. Hand them to the source the mirror shows before deleteLater()
