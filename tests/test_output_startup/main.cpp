@@ -446,6 +446,125 @@ private Q_SLOTS:
         QVERIFY2(added->isActive(), "saved-config restore must mark the output active");
     }
 
+    // DPMS is a power operation, not a topology one: switching the panel off must
+    // leave the output in the layout, in the output model, as the primary output
+    // and in the published configuration, and switching it back on must not move
+    // any of them either.
+    void dpmsOffKeepsOutputInDesktop()
+    {
+        auto *server = WaylandServer::instance();
+        auto *outputManager = server->outputHardware();
+        auto *root = server->rootSurfaceContainer();
+        auto *layout = root ? root->outputLayout() : nullptr;
+        auto *groupManager = find_server_interface<OutputGroupManagerInterfaceV1>(server);
+        QVERIFY(server && outputManager && root && layout && groupManager);
+
+        for (const auto &group : groupManager->effectiveGroups())
+            QVERIFY(groupManager->dissolveGroup(group.name));
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+
+        Output *output = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+        QVERIFY(output && output->output());
+        QVERIFY(output->isActive() && output->isEnabled());
+        root->setPrimaryOutput(output);
+        QCOMPARE(root->primaryOutput(), output);
+
+        QSignalSpy activeSpy(output, &Output::activeChanged);
+        QSignalSpy configurationSpy(outputManager, &OutputManager::configurationChanged);
+
+        // The primitive zwlr_output_power_v1 set_mode uses for MODE_OFF.
+        QVERIFY(output->setPoweredOn(false));
+
+        QVERIFY2(output->isActive(), "DPMS must not take the output out of the desktop");
+        QVERIFY2(!output->isEnabled(), "DPMS must switch the panel off");
+        QVERIFY(layout->outputs().contains(output->output()));
+        QVERIFY(root->outputs().contains(output));
+        QCOMPARE(root->primaryOutput(), output);
+        QCOMPARE(activeSpy.count(), 0);
+        QCOMPARE(configurationSpy.count(), 0);
+
+        // Waking must not move the desktop either: the output never left it, so
+        // nothing may be published. The headless backend clears
+        // wlr_output::current_mode on disable and the wake path refuses to commit
+        // an enable without a mode, so the panel stays off here and only the
+        // desktop side is asserted.
+        outputManager->wakePoweredOffOutputs();
+
+        QVERIFY(output->isActive());
+        QVERIFY(layout->outputs().contains(output->output()));
+        QCOMPARE(root->primaryOutput(), output);
+        QCOMPARE(activeSpy.count(), 0);
+        QCOMPARE(configurationSpy.count(), 0);
+    }
+
+    // A sleeping output has no business being woken by an unrelated hotplug, which
+    // is what the desktop-state readers used to cause: they took "panel off" for
+    // "output gone" and re-enabled whatever they found inactive.
+    void dpmsOffThenHotplugDoesNotWake()
+    {
+        auto *server = WaylandServer::instance();
+        auto *outputManager = server->outputHardware();
+        auto *root = server->rootSurfaceContainer();
+        auto *groupManager = find_server_interface<OutputGroupManagerInterfaceV1>(server);
+        QVERIFY(server && outputManager && root && groupManager);
+
+        for (const auto &group : groupManager->effectiveGroups())
+            QVERIFY(groupManager->dissolveGroup(group.name));
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+
+        Output *asleep = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+        QVERIFY(asleep && asleep->output());
+        QVERIFY(asleep->setPoweredOn(false));
+        QVERIFY(asleep->isActive() && !asleep->isEnabled());
+
+        const int beforeOutputs = outputManager->outputs().size();
+        WOutput *wout = addHeadlessOutputWithIdentity("StartupAsleep", "SN-A1");
+        QVERIFY(wout);
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->outputs().size(), beforeOutputs + 1, 10s);
+
+        Output *added = outputManager->outputFor(wout);
+        QVERIFY(added && added->isActive());
+        QVERIFY2(!asleep->isEnabled(), "hotplug must not wake a sleeping output");
+        QVERIFY2(asleep->isActive(), "hotplug must not take a sleeping output out of the desktop");
+    }
+
+    // Leaving copy mode rebuilds the mirror into a normal output: the panel goes off
+    // while deactivate() detaches the hardware layers and comes back up with
+    // activate(), so a mirror that was only asleep ends up awake as a plain desktop
+    // output instead of staying dark behind the user's back.
+    void copyModeExitWakesAsleepOutput()
+    {
+        auto *server = WaylandServer::instance();
+        auto *outputManager = server->outputHardware();
+        auto *root = server->rootSurfaceContainer();
+        auto *layout = root ? root->outputLayout() : nullptr;
+        auto *groupManager = find_server_interface<OutputGroupManagerInterfaceV1>(server);
+        QVERIFY(server && outputManager && root && layout && groupManager);
+
+        for (const auto &group : groupManager->effectiveGroups())
+            QVERIFY(groupManager->dissolveGroup(group.name));
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+
+        const QString groupName = groupManager->createGroup(QString::fromLatin1(kUuid1),
+                                                            { QString::fromLatin1(kUuid2) });
+        QVERIFY(!groupName.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Copy, 5s);
+
+        Output *mirror = outputManager->findOutputByUuid(QString::fromLatin1(kUuid2));
+        QVERIFY(mirror && !mirror->isSource());
+        QVERIFY(mirror->setPoweredOn(false));
+        QVERIFY(mirror->isActive() && !mirror->isEnabled());
+
+        QVERIFY(groupManager->dissolveGroup(groupName));
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+
+        Output *restored = outputManager->findOutputByUuid(QString::fromLatin1(kUuid2));
+        QVERIFY(restored && restored->isSource() && restored->output());
+        QVERIFY2(restored->isActive(), "leaving copy mode must keep the output in the desktop");
+        QVERIFY2(restored->isEnabled(), "leaving copy mode brings the output back up awake");
+        QVERIFY(layout->outputs().contains(restored->output()));
+    }
+
     void extensionToCopyModeRemovesMirrorFromLayoutAndClampsCursor()
     {
         auto *server = WaylandServer::instance();

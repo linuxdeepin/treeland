@@ -1747,8 +1747,11 @@ Output *OutputManager::convertMirrorToNormal(int index)
     // not publish a wl_output global (layout membership drives it) nor take
     // part in the workspace geometry.
     registerOutput(replacement, wasActive);
-    // Keep the desktop membership the output had: an output switched off by DPMS
-    // or by single-output display must not be woken up again by leaving copy mode.
+    // Keep the desktop membership the output had. activate() also brings the panel
+    // that deactivate() switched off back up, and a mirror that was asleep comes
+    // back awake: leaving copy mode is the user turning the screen back into a
+    // desktop head, so restoring the off state would only add a second commit
+    // whose sole effect is the panel blinking off again.
     if (wasActive) {
         replacement->activate();
     }

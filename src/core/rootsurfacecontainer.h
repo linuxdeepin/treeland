@@ -148,11 +148,12 @@ private:
     void updateCursorOutput();
     // `reason` names the trigger and is reported by treeland-debug: GeometryChanged
     // and AddOutput are the shapes that empty the list, EnabledChanged is the one
-    // that refills it.
+    // that refills it (it is triggered by Output::activeChanged; the label keeps
+    // its historical name because it is part of the debug output).
     void updateSurfaceOutputs(SurfaceWrapper *surface, SurfaceWrapper::OutputsUpdateReason reason);
-    // Recomputes the outputs of every window after an output became enabled: a
+    // Recomputes the outputs of every window after an output joined the desktop: a
     // surface that left all outputs would otherwise never be re-entered.
-    void onOutputEnabledChanged();
+    void onOutputActiveChanged();
     QQuickItem *ensureEdgeTilePreview();
     void onSeatAdded(WSeat *seat);
     void onSeatRemoved(WSeat *seat);
