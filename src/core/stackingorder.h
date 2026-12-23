@@ -8,8 +8,10 @@
 #include <QPointer>
 #include <QSet>
 
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <utility>
 
 // Explicit visual band of a surface. The enum values are the global step-based
 // QtQuick z (band * 100) so a higher band always paints above every lower one,
@@ -51,7 +53,7 @@ inline int stackingZ(StackingLayer layer, int subOffset = 0)
     return static_cast<int>(layer) + subOffset;
 }
 
-inline int stackingRank(StackingLayer layer)
+inline constexpr int stackingRank(StackingLayer layer)
 {
     return static_cast<int>(layer);
 }
@@ -174,16 +176,145 @@ inline StackingLayer deriveStackingLayer(const StackingLayerInputs &in)
 // expressed in terms of layers, so a raise/lower only moves a surface inside
 // its own band; cross-band requests are no-ops.
 //
-// Besides the linear order it remembers parent/child links (popups and X11
-// transient windows) so raising a parent keeps its children immediately above.
+// Internally, requested order (StackingBaseOrder) and declarative parent links
+// (StackingConstraints) are stored separately, and the final linear order is
+// derived lazily by computeDerivedStackingOrder() (per-band forest pre-order).
+inline constexpr std::array<StackingLayer, 17> kAllStackingLayers = {
+    StackingLayer::Background,
+    StackingLayer::BackgroundDesktop,
+    StackingLayer::Bottom,
+    StackingLayer::NormalAlwaysOnBottom,
+    StackingLayer::Normal,
+    StackingLayer::NormalAlwaysOnTop,
+    StackingLayer::NormalOverlay,
+    StackingLayer::DesktopUi,
+    StackingLayer::LayerTopLaunchpad,
+    StackingLayer::LayerTop,
+    StackingLayer::LayerOverlay,
+    StackingLayer::Popup,
+    StackingLayer::Capture,
+    StackingLayer::LockScreen,
+    StackingLayer::GlobalOverlay,
+    StackingLayer::SnapMask,
+    StackingLayer::PrivilegedOverlay,
+};
+
+inline constexpr bool stackingLayerTableIsValid()
+{
+    for (std::size_t i = 0; i < kAllStackingLayers.size(); ++i) {
+        // The table must be strictly ordered by the step-based enum value.
+        if (stackingRank(kAllStackingLayers[i]) != static_cast<int>(i) * 100)
+            return false;
+        for (std::size_t j = i + 1; j < kAllStackingLayers.size(); ++j) {
+            if (kAllStackingLayers[i] == kAllStackingLayers[j])
+                return false;
+        }
+    }
+    return true;
+}
+
+static_assert(stackingLayerTableIsValid(), "kAllStackingLayers must be unique and ordered by stackingRank");
+static_assert(kAllStackingLayers.size()
+                  == static_cast<std::size_t>(static_cast<int>(StackingLayer::PrivilegedOverlay) / 100 + 1),
+              "kAllStackingLayers must cover every StackingLayer value");
+
+// Derive the dense index from kAllStackingLayers so the enumeration order and
+// per-band bucket index cannot drift apart.
+inline constexpr int stackingLayerIndex(StackingLayer layer)
+{
+    for (std::size_t i = 0; i < kAllStackingLayers.size(); ++i) {
+        if (kAllStackingLayers[i] == layer)
+            return static_cast<int>(i);
+    }
+    return -1;
+}
+
+struct StackingEntry
+{
+    QPointer<QObject> item;
+    StackingLayer layer = StackingLayer::Normal;
+};
+
+// Per-band requested stacking order (bottom to top) before parent/child
+// grouping constraints are expanded.
+class StackingBaseOrder
+{
+public:
+    static constexpr int BandCount = static_cast<int>(kAllStackingLayers.size());
+
+    void insert(QObject *item, StackingLayer layer);
+    void remove(QObject *item);
+    void clear();
+
+    bool contains(const QObject *item) const;
+    StackingLayer layer(const QObject *item) const;
+    void setLayer(QObject *item, StackingLayer newLayer);
+
+    void raise(QObject *item);
+    void lower(QObject *item);
+    bool moveAfter(QObject *item, QObject *target);
+    bool moveBefore(QObject *item, QObject *target);
+
+    const QList<QPointer<QObject>> &bucket(StackingLayer layer) const;
+    bool prune();
+
+private:
+    struct LayerRecord
+    {
+        QPointer<QObject> guard;
+        StackingLayer layer = StackingLayer::Unset;
+    };
+
+    std::array<QList<QPointer<QObject>>, BandCount> m_buckets;
+    QHash<const QObject *, LayerRecord> m_layers;
+};
+
+// Declarative parent < child constraints. Links registered before either side
+// enters StackingBaseOrder are kept safely with QPointer guards and take effect
+// once both sides are inserted; prune() drops links to destroyed objects.
+class StackingConstraints
+{
+public:
+    bool setParent(QObject *child, QObject *parent);
+    bool clearParent(QObject *child);
+    bool clearChildrenOf(QObject *parent);
+    void clear();
+
+    QObject *parentOf(const QObject *child) const;
+    bool isDirectChild(const QObject *item, const QObject *parent) const;
+    bool isDescendantOf(const QObject *item, const QObject *ancestor) const;
+    int directChildCount(const QObject *parent, const StackingBaseOrder &base) const;
+    bool prune();
+
+private:
+    struct Link
+    {
+        QPointer<QObject> child;
+        QPointer<QObject> parent;
+    };
+
+    QHash<const QObject *, Link> m_links;
+};
+
+struct LowerBandParentInversion
+{
+    QObject *child = nullptr;
+    StackingLayer childLayer = StackingLayer::Unset;
+    QObject *parent = nullptr;
+    StackingLayer parentLayer = StackingLayer::Unset;
+};
+
+// Pure derivation: emit bands in ascending order and perform a pre-order
+// traversal of each band's parent/child forest following base order.
+QList<StackingEntry> computeDerivedStackingOrder(
+    const StackingBaseOrder &base,
+    const StackingConstraints &constraints,
+    QList<LowerBandParentInversion> *inversionsOut = nullptr);
+
 class StackingOrder
 {
 public:
-    struct Entry
-    {
-        QPointer<QObject> item;
-        StackingLayer layer = StackingLayer::Normal;
-    };
+    using Entry = StackingEntry;
 
     void insert(QObject *item, StackingLayer layer, QObject *parent = nullptr);
     void remove(QObject *item);
@@ -197,7 +328,8 @@ public:
     void raise(QObject *item);
     void lower(QObject *item);
     // Move a child to the top/bottom of its parent's direct-children group
-    // (stackToLast/stackToFirst on a transient window).
+    // (stackToLast/stackToFirst on a transient window). Falls back to
+    // raise()/lower() in the child's own band when unparented or cross-band.
     void raiseChild(QObject *item);
     void lowerChild(QObject *item);
     // Return false when the two items live in different layers: a lower-band
@@ -205,11 +337,11 @@ public:
     bool insertAbove(QObject *item, QObject *sibling);
     bool insertBelow(QObject *item, QObject *sibling);
 
-    const QList<Entry> &entries() const { return m_entries; }
+    const QList<Entry> &entries() const;
     int indexOf(const QObject *item) const;
     QObject *parentOf(const QObject *item) const;
-    bool isDirectChild(QObject *item, QObject *parent) const;
-    bool isDescendantOf(QObject *item, QObject *ancestor) const;
+    bool isDirectChild(const QObject *item, const QObject *parent) const;
+    bool isDescendantOf(const QObject *item, const QObject *ancestor) const;
     // Number of direct children registered for `item` (diagnostics/tests).
     int directChildCount(const QObject *item) const;
     QObject *sameLayerGroupRoot(QObject *item) const;
@@ -217,46 +349,24 @@ public:
     QList<QObject *> orderedInLayer(StackingLayer layer) const;
     void prune();
 
+    const StackingBaseOrder &baseOrder() const { return m_baseOrder; }
+    const StackingConstraints &constraints() const { return m_constraints; }
+
     static int rank(StackingLayer layer) { return stackingRank(layer); }
 
 private:
-    int layerEndInsertIndex(StackingLayer layer) const;
-    int layerBeginInsertIndex(StackingLayer layer) const;
-    int childrenGroupEndIndex(QObject *parent) const;
-    void hoistChildrenAfter(QObject *item);
-    void hoistParentGroupOf(QObject *item);
-    // Detach only `item` from its own parent link.
-    void detachOwnParent(QObject *item);
-    // Drop every link whose parent is `item`; its children become independent.
-    void clearChildLinks(QObject *item);
-    void recordPendingParentKey(QObject *item);
-    void untrackPendingParentKey(QObject *item);
-    void pruneParents();
-    // Rebuild the position index after a structural change.
-    void reindex();
+    void markDerivedDirty() { m_derivedDirty = true; }
+    void ensureDerived() const;
+    QObject *sameBandParent(const QObject *item) const;
 
-    struct PendingParentKey
-    {
-        QObject *item = nullptr;
-        QPointer<QObject> guard;
-    };
+    StackingBaseOrder m_baseOrder;
+    StackingConstraints m_constraints;
 
-    QList<Entry> m_entries;
-    QHash<QObject *, QPointer<QObject>> m_parents;
-    // Keys of m_parents inserted before the item entered m_entries (setParent()
-    // on an unregistered item). prune() watches their guards so a destroyed
-    // pending key cannot leave a dangling parent link behind.
-    QList<PendingParentKey> m_pendingParentKeys;
-    // Positions of live entries in m_entries, kept in sync by reindex().
-    QHash<const QObject *, int> m_index;
-    // Number of registered direct children per parent; lets childless items
-    // skip the childrenGroupEndIndex()/hoistChildrenAfter() scans. Rebuilt
-    // lazily after any parent-link change so raw-pointer keys can never go
-    // stale across object destruction and address reuse.
-    mutable QHash<const QObject *, int> m_childCount;
-    mutable bool m_childCountDirty = true;
-    void markChildCountDirty() const { m_childCountDirty = true; }
-    void ensureChildCount() const;
+    mutable QList<Entry> m_derivedEntries;
+    mutable QHash<const QObject *, int> m_derivedIndex;
+    mutable QHash<const QObject *, int> m_derivedChildCounts;
+    mutable bool m_derivedDirty = false;
+    mutable QHash<const QObject *, std::pair<StackingLayer, const QObject *>> m_warnedInversions;
 };
 
 enum class StackingDirtyReason

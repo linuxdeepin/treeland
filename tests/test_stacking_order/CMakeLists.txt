@@ -4,6 +4,7 @@ qt_add_executable(test_stacking_order
     main.cpp
     "${PROJECT_SOURCE_DIR}/src/core/stackingorder.cpp"
     "${PROJECT_SOURCE_DIR}/src/core/stackingorder.h"
+    "${PROJECT_SOURCE_DIR}/src/common/treelandlogging.cpp"
 )
 target_include_directories(test_stacking_order PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(test_stacking_order PRIVATE Qt::Test)
