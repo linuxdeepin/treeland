@@ -123,6 +123,14 @@ public:
     void activate();
     void deactivate();
 
+    // Power-only transition: commits the native enable flag and nothing else.
+    // The single entry point for DPMS, because DPMS is a power operation and must
+    // never move the output in or out of the desktop. isActive() is untouched, so
+    // an output switched off this way stays in the layout, keeps its wl_output and
+    // is simply dark: isActive() && !isEnabled() is exactly that state.
+    // No-op when the flag already has the requested value; false on commit failure.
+    bool setPoweredOn(bool on);
+
     void addSurface(SurfaceWrapper *surface) override;
     void removeSurface(SurfaceWrapper *surface) override;
 

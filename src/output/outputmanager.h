@@ -235,7 +235,6 @@ private:
     QList<Output *> m_outputs;
     QList<WAYLIB_SERVER_NAMESPACE::WOutput *> m_initialOutputs;
     QMap<WAYLIB_SERVER_NAMESPACE::WOutput *, OutputConfig *> m_pendingOutputs;
-    QSet<wlr_output *> m_powerOffOutputs;
     bool m_backendStartFinished = false;
     bool m_initialOutputScanFinished = false;
     bool m_finishingInitialScan = false;

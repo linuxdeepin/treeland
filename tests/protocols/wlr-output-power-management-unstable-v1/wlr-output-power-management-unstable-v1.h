@@ -6,4 +6,6 @@
 struct output_power_server_state {
     int output_count;
     int enabled;
+    int active;
+    int in_layout;
 };

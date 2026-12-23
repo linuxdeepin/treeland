@@ -443,6 +443,7 @@ private Q_SLOTS:
         QCOMPARE(wout->scale(), 1.5);
         QCOMPARE(wout->orientation(), WOutput::Transform::R90);
         QCOMPARE(added->geometry().topLeft(), QPointF(2000, 0));
+        QVERIFY2(added->isActive(), "saved-config restore must mark the output active");
     }
 
     void extensionToCopyModeRemovesMirrorFromLayoutAndClampsCursor()
