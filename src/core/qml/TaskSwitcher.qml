@@ -27,6 +27,7 @@ Item {
     property bool enableRadius: true
     property bool enableAnimation: GraphicsInfo.api !== GraphicsInfo.Software
                                    && (WaylandServer.config?.animationTaskSwitcher ?? true)
+    readonly property int animationDuration: 300
     readonly property int leftpreferredMargin: 20
     readonly property int rightpreferredMargin: 20
     readonly property real radius: enableRadius ? 18 : 0
@@ -42,7 +43,8 @@ Item {
             // and modifiers used to open it.
             root.forceActiveFocus()
             mask.opacity = 0.5
-            currentContext.loaderStatus = 0
+            previewFade.stop()
+            previewItem.progress = 1
 
             if (root.enableAnimation) {
                 switchItemAnimation.stop()
@@ -104,8 +106,8 @@ Item {
             enabled: root.enableAnimation
 
             NumberAnimation {
-                duration: 400
-                easing.type: Easing.OutExpo
+                duration: root.animationDuration
+                easing.type: Easing.OutCubic
             }
         }
 
@@ -134,6 +136,15 @@ Item {
 
         Item {
             id: previewItem
+            property real progress: 1
+
+            NumberAnimation on progress {
+                id: previewFade
+                running: false
+                to: 1
+                duration: 180
+                easing.type: Easing.InOutQuad
+            }
 
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -141,6 +152,7 @@ Item {
 
             TaskWindowPreview {
                 id: previewContext
+                opacity: 1 - previewItem.progress
                 enabled: false
                 visible: previewWindows.count === 0
 
@@ -150,6 +162,7 @@ Item {
 
             TaskWindowPreview {
                 id: currentContext
+                opacity: previewItem.progress
                 visible: previewWindows.count === 0
 
                 sourceSurface: switchView.currentItem ? switchView.currentItem.surface : null
@@ -309,23 +322,22 @@ Item {
 
         property bool isInAni: true
         property real fromeY
-        readonly property int duration: 400
         readonly property real toY: root.height - 60
 
         YAnimator {
             target: switchItem
             from: switchItemAnimation.isInAni ? switchItemAnimation.toY : switchItemAnimation.fromeY
             to: switchItemAnimation.isInAni ? switchItemAnimation.fromeY : switchItemAnimation.toY
-            duration: switchItemAnimation.duration
-            easing.type: Easing.OutExpo
+            duration: root.animationDuration
+            easing.type: Easing.OutCubic
         }
 
         OpacityAnimator {
             target: switchItem
             from: switchItemAnimation.isInAni ? 0.0 : 1.0
             to: switchItemAnimation.isInAni ? 1.0 : 0.0
-            duration: switchItemAnimation.duration
-            easing.type: Easing.OutExpo
+            duration: root.animationDuration
+            easing.type: Easing.OutCubic
         }
 
         onStopped: switchItem.y = switchItemAnimation.fromeY
@@ -334,7 +346,6 @@ Item {
     Repeater {
         id: previewWindows
 
-        property bool reverse: false
         property bool animationRunning: false
         property int finishedAnimations: 0
         property int totalAnimations: previewWindows.count
@@ -365,7 +376,7 @@ Item {
             previewWindows.model = []
             previewWindows.finishedAnimations = 0
 
-            if (!interrupted && !previewWindows.reverse) {
+            if (!interrupted) {
                 showTask(false)
                 root.switchOn = false
             }
@@ -388,50 +399,48 @@ Item {
                     previewWindows.finishAnimation(false)
             }
 
+            OpacityAnimator {
+                id: backgroundFade
+                target: windowItem.surface
+                from: 0.0
+                to: 1.0
+                duration: root.animationDuration
+                easing.type: Easing.OutCubic
+                onFinished: windowItem.animationFinished()
+            }
+
             ParallelAnimation {
                 id: previewAnimation
 
                 property real scaleFrom
-                property int  opacityFrom: 0.0
                 property real xFrom
                 property real yFrom
                 property real xTo
                 property real yTo
-                property int duration: 400
                 property Item target
 
                 ScaleAnimator {
                     target: previewAnimation.target
-                    from: previewWindows.reverse ? 1 : previewAnimation.scaleFrom
-                    to: previewWindows.reverse ? previewAnimation.scaleFrom : 1
-                    duration: previewAnimation.duration
-                    easing.type: Easing.OutExpo
-                }
-
-                OpacityAnimator {
-                    loops: surface
-                           && (root.desktop.activatedWindow === surface || surface.visible) ? 1 : 0
-                    target: previewAnimation.target;
-                    from: previewWindows.reverse ? 1.0 : previewAnimation.opacityFrom
-                    to: previewWindows.reverse ? previewAnimation.opacityFrom : 1.0
-                    duration: previewAnimation.duration
-                    easing.type: Easing.OutExpo
+                    from: previewAnimation.scaleFrom
+                    to: 1
+                    duration: root.animationDuration
+                    easing.type: Easing.OutCubic
                 }
 
                 XAnimator {
                     target: previewAnimation.target
-                    from: previewWindows.reverse ? previewAnimation.xTo : previewAnimation.xFrom
-                    to: previewWindows.reverse ? previewAnimation.xFrom : previewAnimation.xTo
-                    duration: previewAnimation.duration
-                    easing.type: Easing.OutExpo
+                    from: previewAnimation.xFrom
+                    to: previewAnimation.xTo
+                    duration: root.animationDuration
+                    easing.type: Easing.OutCubic
                 }
 
                 YAnimator {
                     target: previewAnimation.target
-                    from: previewWindows.reverse ? previewAnimation.yTo : previewAnimation.yFrom
-                    to: previewWindows.reverse ? previewAnimation.yFrom : previewAnimation.yTo
-                    duration: previewAnimation.duration
-                    easing.type: Easing.OutExpo
+                    from: previewAnimation.yFrom
+                    to: previewAnimation.yTo
+                    duration: root.animationDuration
+                    easing.type: Easing.OutCubic
                 }
 
                 onFinished: windowItem.animationFinished()
@@ -470,20 +479,16 @@ Item {
 
                     if (surface === root.desktop.activatedWindow) {
                         surface.transformOrigin = Item.TopLeft
-                        previewAnimation.opacityFrom = 1.0
                         surface.opacity = 1.0
+                        previewAnimation.start()
                     } else {
-                        previewAnimation.duration = 500
-                        surface.x = previewAnimation.xFrom
-                        surface.y = previewAnimation.yFrom
                         surface.opacity = 0.0
-                        surface.scale = previewAnimation.scaleFrom
+                        backgroundFade.start()
                     }
-
-                    previewAnimation.start()
                 }
 
                 function onRestoreSurfaces() {
+                    backgroundFade.stop()
                     previewAnimation.stop()
 
                     if (!surface || !surface.shellSurface)
@@ -513,22 +518,23 @@ Item {
         }
     }
 
-    function ensurePreview() {
-        if (!previewContext.sourceComponent && root.enableAnimation)
-            previewContext.sourceComponent = previewContext.previewComponent
-
-        if (root.enableAnimation) {
-            previewContext.loaderStatus = 1
-            previewContext.loaderStatus = 0
-        }
-
+    function ensurePreview(previousSurface) {
         if (!currentContext.sourceComponent)
             currentContext.sourceComponent = currentContext.previewComponent
 
-        if (root.enableAnimation) {
-            currentContext.loaderStatus = 0
-            currentContext.loaderStatus = 1
+        if (!root.enableAnimation || !previousSurface || previousSurface === currentContext.sourceSurface)
+            return
+
+        if (!previewContext.sourceComponent)
+            previewContext.sourceComponent = previewContext.previewComponent
+
+        // Reversing a switch swaps the layers. For a third window, reuse the dimmer layer.
+        previewFade.stop()
+        if (previewContext.sourceSurface === currentContext.sourceSurface || previewItem.progress >= 0.5) {
+            previewContext.sourceSurface = previousSurface
+            previewItem.progress = 1 - previewItem.progress
         }
+        previewFade.start()
     }
 
     function prejudgment(sameApp) {
@@ -536,9 +542,7 @@ Item {
 
         if (switchView.count <= 1) {
             if (switchView.count === 1 && sameApp !== true) {
-                previewContext.sourceSurface = switchView.currentItem.surface
-                if (!previewContext.sourceComponent && root.enableAnimation)
-                    previewContext.sourceComponent = previewContext.previewComponent
+                ensurePreview(null)
                 showTask(true);
             }
             return false;
@@ -590,11 +594,11 @@ Item {
 
     function switchIndex(next) {
         if ((next >= 0 && next < switchView.count) && showTask(true)) {
-            previewContext.sourceSurface = switchView.currentItem.surface
+            const previousSurface = switchView.currentItem.surface
             switchView.currentIndex = next
             root.model.activeIndex = switchView.currentIndex
 
-            ensurePreview()
+            ensurePreview(previousSurface)
         }
     }
 
@@ -633,11 +637,7 @@ Item {
         root.exiting()
 
         if (root.enableAnimation) {
-            previewContext.loaderStatus = -1
-            currentContext.loaderStatus = -1
-        }
-
-        if (root.enableAnimation) {
+            previewFade.stop()
             mask.opacity = 0.0
 
             switchItemAnimation.stop()
@@ -654,10 +654,8 @@ Item {
                 : root.desktop.activatedWindow
 
         if (playSurfaceAnimation && surfaceSnapshot.length > 0) {
-            previewWindows.reverse = false
             previewWindows.beginAnimation(surfaceSnapshot, activationSurface, focusReason)
         } else {
-            previewWindows.reverse = false
             previewWindows.finishedAnimations = 0
             previewWindows.model = []
             // Skipping the animation must not skip the selection: beginAnimation()

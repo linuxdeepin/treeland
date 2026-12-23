@@ -9,10 +9,8 @@ import org.deepin.dtk.style 1.0 as DS
 
 Loader {
     id: root
-    readonly property bool enableAnimation: WaylandServer.config?.animationTaskSwitcher ?? true
 
     signal clicked()
-    property int loaderStatus: 0
     property SurfaceWrapper sourceSurface
     property alias previewComponent: sourceComponent
 
@@ -27,74 +25,6 @@ Loader {
 
     height: !sourceSurface ? 0 : refHeight ? preferredHeight : preferredWidth * sourceSurface.height / sourceSurface.width
     width: !sourceSurface ? 0 : refHeight ? preferredHeight * sourceSurface.width / sourceSurface.height : preferredWidth
-
-    onLoaderStatusChanged: {
-        if (loaderStatus === -1) {
-            enterAnimation.stop()
-            exitAnimation.stop()
-        }
-    }
-
-    states: [
-        State {
-            name: 'none'
-            when: root.loaderStatus === 0
-        },
-        State {
-            name: 'loaded'
-            when: root.loaderStatus === 1
-        }
-    ]
-    transitions: [
-        Transition {
-            from: "none"
-            to: "loaded"
-            enabled: root.enableAnimation
-
-            ParallelAnimation {
-                id: enterAnimation
-                ScaleAnimator {
-                    target: root
-                    from: 0.5
-                    to: 1.0
-                    duration: 400
-                    easing.type: Easing.OutExpo
-                }
-
-                OpacityAnimator {
-                    target: root
-                    from: 0.0
-                    to: 1.0
-                    duration: 100
-                    easing.type: Easing.OutExpo
-                }
-            }
-        },
-        Transition {
-            from: "loaded"
-            to: "none"
-            enabled: root.enableAnimation
-
-            ParallelAnimation {
-                id: exitAnimation
-                ScaleAnimator {
-                    target: root
-                    from: 1.0
-                    to: 0.5
-                    duration: 400
-                    easing.type: Easing.OutExpo
-                }
-
-                OpacityAnimator {
-                    target: root
-                    from: 1.0
-                    to: 0.0
-                    duration: 400
-                    easing.type: Easing.OutExpo
-                }
-            }
-        }
-    ]
 
     Component {
         id: sourceComponent
