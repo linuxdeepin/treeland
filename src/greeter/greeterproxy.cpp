@@ -23,12 +23,13 @@
 // Qt
 #include <QCommandLineOption>
 #include <QCommandLineParser>
-#include <QDBusInterface>
+#include <QDBusMessage>
 #include <QDBusPendingCall>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusReply>
 #include <QDBusServiceWatcher>
+#include <QDBusVariant>
 #include <QGuiApplication>
 #include <QLocalSocket>
 #include <QScopeGuard>
@@ -182,6 +183,22 @@ GreeterProxy::GreeterProxy(QObject *parent)
                  "PrepareForSleep",
                  this,
                  SLOT(onPrepareForSleep(bool)));
+    conn.connect(Logind::serviceName(),
+                 Logind::managerPath(),
+                 Logind::managerIfaceName(),
+                 "PrepareForShutdown",
+                 this,
+                 SLOT(onPrepareForShutdown(bool)));
+    if (Logind::managerIfaceName() == QLatin1String("org.freedesktop.login1.Manager")) {
+        auto request = QDBusMessage::createMethodCall(Logind::serviceName(),
+            Logind::managerPath(), QStringLiteral("org.freedesktop.DBus.Properties"),
+            QStringLiteral("Get"));
+        request << Logind::managerIfaceName() << QStringLiteral("PreparingForShutdown");
+        auto *watcher = new QDBusPendingCallWatcher(
+            QDBusConnection::systemBus().asyncCall(request, 1000), this);
+        connect(watcher, &QDBusPendingCallWatcher::finished,
+                this, &GreeterProxy::onPreparingForShutdownQueried);
+    }
     conn.connect("org.deepin.DisplayManager",
                  "/org/deepin/DisplayManager",
                  "org.deepin.DisplayManager",
@@ -483,6 +500,12 @@ void GreeterProxy::onSessionRemoved(const QString &id, const QDBusObjectPath &pa
     auto session = sessionManager->sessionForId(id);
     if (session && (session->logindPath().isEmpty() || session->logindPath() == path.path())) {
         QString username = session->username();
+        if (m_preparingForShutdown) {
+            qCInfo(lcTlGreeter) << "Deferring session removal during shutdown: id=" << id
+                                << ", user=" << username;
+            m_deferredSessionRemovals.append({ id, path });
+            return;
+        }
         qCInfo(lcTlGreeter) << "Session removed: id=" << id << ", user=" << username;
         const bool wasActive = sessionManager->activeSession().lock() == session;
         userModel()->updateUserLoginState(username, false);
@@ -503,6 +526,40 @@ void GreeterProxy::onPrepareForSleep(bool preparing)
         m_preparingForSleep = preparing;
         Q_EMIT preparingForSleepChanged(preparing);
     }
+}
+
+void GreeterProxy::onPrepareForShutdown(bool preparing)
+{
+    m_preparingForShutdownFromSignal = true;
+    qCInfo(lcTlGreeter) << "logind PrepareForShutdown:" << preparing;
+    if (m_preparingForShutdown == preparing)
+        return;
+    m_preparingForShutdown = preparing;
+    if (preparing)
+        return;
+
+    const auto deferred = m_deferredSessionRemovals;
+    m_deferredSessionRemovals.clear();
+    for (const auto &removal : deferred)
+        onSessionRemoved(removal.id, removal.path);
+}
+
+void GreeterProxy::onPreparingForShutdownQueried(QDBusPendingCallWatcher *watcher)
+{
+    watcher->deleteLater();
+    if (m_preparingForShutdownFromSignal)
+        return;
+
+    const QDBusPendingReply<QDBusVariant> reply = *watcher;
+    if (reply.isError()) {
+        qCWarning(lcTlGreeter) << "Cannot query logind PreparingForShutdown:"
+                               << reply.error().message();
+        return;
+    }
+    if (!reply.value().variant().toBool() || m_preparingForShutdown)
+        return;
+    qCInfo(lcTlGreeter) << "logind reports shutdown already in progress";
+    m_preparingForShutdown = true;
 }
 
 bool GreeterProxy::currentUserHasSession() const
