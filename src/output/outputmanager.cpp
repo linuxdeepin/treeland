@@ -528,15 +528,10 @@ Output *OutputManager::createAndRegisterNormalOutput(WAYLIB_SERVER_NAMESPACE::WO
     m_outputs.append(o);
 
     if (disabledForSingleOutput) {
-        if (output->isEnabled()) {
-            WOutputStateGuard disabledState;
-            wlr_output_state_set_enabled(disabledState.get(), false);
-            if (!wlr_output_commit_state(output->handle(), disabledState.get())) {
-                qCCritical(lcTlOutput)
-                    << "Failed to disable non-selected output in single-output mode"
-                    << output->name();
-            }
-        }
+        // Not only a hardware switch-off: the output also leaves the desktop, so
+        // deactivate() drops it from the layout and keeps it from publishing a
+        // wl_output global.
+        o->deactivate();
         registerOutput(o, false);
         publishOutput(o);
         return o;
@@ -548,7 +543,7 @@ Output *OutputManager::createAndRegisterNormalOutput(WAYLIB_SERVER_NAMESPACE::WO
         qCWarning(lcTlOutput) << "Failed to register output in root container" << output->name();
     }
     if (!deferEnable && outputRegistered && !output->isEnabled()) {
-        o->enable();
+        o->activate();
     }
     return o;
 }
@@ -565,7 +560,7 @@ Output *OutputManager::createAndRegisterMirrorOutput(WAYLIB_SERVER_NAMESPACE::WO
     // Mirror outputs display a copy of their source output and must not enter
     // m_outputLayout, otherwise cursor and window bounds include a ghost region.
     registerOutput(mirror, false);
-    mirror->enable();
+    mirror->activate();
     publishOutput(mirror);
     return mirror;
 }
@@ -1384,7 +1379,7 @@ void OutputManager::restoreOutputConfig(WAYLIB_SERVER_NAMESPACE::WOutput *output
 
     auto *config = outputObject->config();
     if (!hasSavedOutputState(config)) {
-        outputObject->enable();
+        outputObject->activate();
         return;
     }
 
@@ -1411,13 +1406,13 @@ void OutputManager::restoreOutputConfig(WAYLIB_SERVER_NAMESPACE::WOutput *output
                             << "height:" << height
                             << "refresh:" << refresh
                             << "scale:" << scale;
-        outputObject->enable();
+        outputObject->activate();
         return;
     }
     if (transform < WL_OUTPUT_TRANSFORM_NORMAL || transform > WL_OUTPUT_TRANSFORM_FLIPPED_270) {
         qCWarning(lcTlCore) << "Ignoring invalid output dconfig for" << output->name()
                             << "transform:" << transform;
-        outputObject->enable();
+        outputObject->activate();
         return;
     }
 
@@ -1438,7 +1433,7 @@ void OutputManager::restoreOutputConfig(WAYLIB_SERVER_NAMESPACE::WOutput *output
             qCWarning(lcTlOutput)
                 << "Failed to enable output with saved config, falling back to default mode"
                 << output->name();
-            outputObject->enable();
+            outputObject->activate();
             return;
         }
     } else {
@@ -1718,14 +1713,9 @@ Output *OutputManager::convertMirrorToNormal(int index)
     }
 
     auto *woutput = output->output();
-    const bool wasEnabled = woutput->isEnabled();
-    if (wasEnabled) {
-        WOutputStateGuard disabledState;
-        wlr_output_state_set_enabled(disabledState.get(), false);
-        if (!wlr_output_commit_state(woutput->handle(), disabledState.get())) {
-            qCWarning(lcTlOutput) << "Failed to disable output before leaving copy mode"
-                                  << woutput->name();
-        }
+    const bool wasActive = output->isActive();
+    if (wasActive) {
+        output->deactivate();
     }
 
     // Leaving the container drops the layout entry and creating the normal
@@ -1750,11 +1740,11 @@ Output *OutputManager::convertMirrorToNormal(int index)
     // output-management apply does for a disabled head: a disabled output must
     // not publish a wl_output global (layout membership drives it) nor take
     // part in the workspace geometry.
-    registerOutput(replacement, wasEnabled);
-    // Keep the enabled state the output had: an output switched off by DPMS or
-    // by single-output display must not be woken up again by leaving copy mode.
-    if (wasEnabled) {
-        replacement->enable();
+    registerOutput(replacement, wasActive);
+    // Keep the desktop membership the output had: an output switched off by DPMS
+    // or by single-output display must not be woken up again by leaving copy mode.
+    if (wasActive) {
+        replacement->activate();
     }
     if (hasSavedPosition) {
         if (auto *layout = m_rootContainer->outputLayout();
@@ -1846,7 +1836,7 @@ void OutputManager::applyOutputGroups()
             continue;
         }
         if (!source->output()->isEnabled()) {
-            source->enable();
+            source->activate();
         }
         if (auto *layout = m_rootContainer->outputLayout();
             source->isSource()
@@ -1894,7 +1884,7 @@ void OutputManager::applyOutputGroups()
         // Mirror outputs stay out of m_outputLayout so the cursor and windows
         // cannot move into the mirrored screen's former extension region.
         registerOutput(replacement, false);
-        replacement->enable();
+        replacement->activate();
         // The wrapper left every container but still owns the windows of this
         // screen. Hand them to the source the mirror shows before deleteLater()
         // frees the output they point at. The list is copied because
@@ -1994,7 +1984,7 @@ void OutputManager::restoreExtensionModeFromConfig()
             continue;
         }
 
-        outputObject->enable();
+        outputObject->activate();
         if (auto *layout = m_rootContainer->outputLayout();
             outputObject->isSource()
             && outputObject->output()->isEnabled()
@@ -2515,6 +2505,21 @@ void OutputManager::handleOutputCommit(
                 if (auto *outputObject = outputFor(output))
                     isTransientMirror = isEffectiveMirrorUuid(outputObject->uuid());
             }
+            // This is where desktop membership follows the protocol: a head the
+            // client disabled leaves it, a head it enabled enters it. Done before
+            // the layout updates below, so they see the new membership.
+            //
+            // Only a committed enabled bit may move it: a stateless mirror commit
+            // can carry just mode/scale/transform, and the request's enabled value
+            // is not the hardware's then. Reading the committed state instead of
+            // the captured request also means a superseded apply cannot write a
+            // stale value: WOutputHelper::commit() drains its after-commit jobs
+            // inside the commit that produced committedState, so the state checked
+            // above is the newest one to reach the hardware.
+            if (committedState->committed & WLR_OUTPUT_STATE_ENABLED) {
+                if (auto *outputObject = outputFor(output))
+                    outputObject->setActive(committedState->enabled);
+            }
             auto *layout = m_rootContainer->outputLayout();
             if (layout && enabled && !isTransientMirror
                 && !layout->outputs().contains(output)) {
@@ -2661,7 +2666,7 @@ bool OutputManager::restoreConfiguredSingleOutput(const QList<SurfaceWrapper *> 
         }
         if (output == singleOutput) {
             if (!output->output()->isEnabled()) {
-                output->enable();
+                output->activate();
             }
             if (auto *layout = m_rootContainer->outputLayout();
                 output->output()->isEnabled()
@@ -2671,15 +2676,9 @@ bool OutputManager::restoreConfiguredSingleOutput(const QList<SurfaceWrapper *> 
             }
             continue;
         }
-        if (output->output()->isEnabled()) {
-            WOutputStateGuard state;
-            wlr_output_state_set_enabled(state.get(), false);
-            const bool committed = wlr_output_commit_state(output->output()->handle(), state.get());
-            if (!committed) {
-                qCWarning(lcTlOutput) << "Failed to disable non-selected output while restoring single-output display"
-                                      << output->output()->name();
-            }
-        }
+        // A non-selected output leaves the desktop, so deactivate() also drops it
+        // from the layout below.
+        output->deactivate();
         if (auto *layout = m_rootContainer->outputLayout();
             !output->output()->isEnabled()
             && layout

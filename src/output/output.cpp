@@ -165,6 +165,7 @@ Output *Output::createCopy(WOutput *output, Output *proxy, QQmlEngine *engine, Q
 Output::Output(WOutput *output, QObject *parent)
     : SurfaceListModel(parent)
     , m_backlight(Backlight::createForOutput(output))
+    , m_active(output->isEnabled())
 {
     QString outputName = Output::getOutputId(output->handle());
     m_config = DConfigManager::instance()->outputConfig(outputName);
@@ -596,7 +597,27 @@ WOutputHelper::ExtraState Output::extraState() const
     return helper->extraState();
 }
 
-void Output::enable()
+bool Output::isActive() const
+{
+    return output() && m_active;
+}
+
+bool Output::isEnabled() const
+{
+    auto *native = output();
+    return native && native->isEnabled();
+}
+
+void Output::setActive(bool active)
+{
+    if (m_active == active)
+        return;
+
+    m_active = active;
+    Q_EMIT activeChanged();
+}
+
+void Output::activate()
 {
     // Nothing left to enable once the native output is gone.
     auto *native = output();
@@ -638,6 +659,35 @@ void Output::enable()
                            << "cached:" << cachedEnabled
                            << "was enabled:" << outputEnabled;
     }
+
+    // Recorded last, so a failed commit leaves the output out of the desktop
+    // instead of claiming a state the hardware never reached.
+    setActive(true);
+}
+
+void Output::deactivate()
+{
+    auto *native = output();
+    if (!native) {
+        setActive(false);
+        return;
+    }
+
+    // Mirror image of activate(): the panel goes off before the output leaves the
+    // desktop, so a failed commit never leaves a lit screen that the compositor
+    // treats as absent. It also keeps the documented invariant true on failure:
+    // !isActive() implies !isEnabled().
+    if (native->isEnabled()) {
+        WOutputStateGuard newState;
+        wlr_output_state_set_enabled(newState.get(), false);
+        if (!wlr_output_commit_state(native->handle(), newState.get())) {
+            qCWarning(lcTlOutput) << "Failed to disable output" << native->name()
+                                  << "- keeping it in the desktop";
+            return;
+        }
+    }
+
+    setActive(false);
 }
 
 void Output::updateOutputHardwareLayers()
