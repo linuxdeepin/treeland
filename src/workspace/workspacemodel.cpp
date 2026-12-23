@@ -144,9 +144,14 @@ void WorkspaceModel::pushActivedSurface(SurfaceWrapper *surface)
     m_activedSurfaceHistory.push_front(surface);
 }
 
-void WorkspaceModel::removeActivedSurface(SurfaceWrapper *surface)
+bool WorkspaceModel::removeActivedSurface(SurfaceWrapper *surface)
 {
+    const auto sizeBefore = std::distance(m_activedSurfaceHistory.begin(),
+                                          m_activedSurfaceHistory.end());
     m_activedSurfaceHistory.remove(surface);
+    const auto sizeAfter = std::distance(m_activedSurfaceHistory.begin(),
+                                         m_activedSurfaceHistory.end());
+    return sizeBefore != sizeAfter;
 }
 
 void WorkspaceModel::clearActivedSurface()

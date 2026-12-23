@@ -58,7 +58,8 @@ public:
     SurfaceWrapper *latestActiveSurfaceOfApp(const QString &appId,
                                              SurfaceWrapper *exclude = nullptr) const;
     void pushActivedSurface(SurfaceWrapper *surface);
-    void removeActivedSurface(SurfaceWrapper *surface);
+    // Returns true when the wrapper was present in the history.
+    bool removeActivedSurface(SurfaceWrapper *surface);
     void clearActivedSurface();
 
     int activeHistoryIndex(SurfaceWrapper *surface) const;

@@ -5,6 +5,7 @@
 #include "core/shellhandler.h"
 #include "core/waylandserver.h"
 #include "surface/surfacewrapper.h"
+#include "workspace/workspace.h"
 
 #include <wbackend.h>
 #include <wxdgtoplevelsurface.h>
@@ -56,4 +57,32 @@ void xdg_toplevel_tag_read_server_state(void *data)
     const QByteArray utf8 = xdgSurface->tag().toUtf8();
     std::strncpy(state->tag, utf8.constData(), sizeof(state->tag) - 1);
     state->tag[sizeof(state->tag) - 1] = '\0';
+}
+
+void xdg_toplevel_tag_read_workspace_counts(void *data)
+{
+    auto *counts = static_cast<struct xdg_toplevel_tag_workspace_counts *>(data);
+    counts->workspace_surfaces = 0;
+    counts->model_surfaces = 0;
+    counts->active_history_hits = 0;
+
+    auto *server = WaylandServer::instance();
+    auto *ws = server ? server->workspace() : nullptr;
+    if (!ws)
+        return;
+
+    counts->workspace_surfaces = ws->surfaces().size();
+    for (int i = 0; i < ws->count(); ++i) {
+        auto *model = ws->modelAt(i);
+        if (!model)
+            continue;
+        counts->model_surfaces += model->surfaces().size();
+        if (model->latestActiveSurface())
+            ++counts->active_history_hits;
+    }
+    if (auto *all = ws->showOnAllWorkspaceModel()) {
+        counts->model_surfaces += all->surfaces().size();
+        if (all->latestActiveSurface())
+            ++counts->active_history_hits;
+    }
 }

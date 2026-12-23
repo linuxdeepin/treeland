@@ -74,22 +74,36 @@ void Workspace::moveSurfaceTo(SurfaceWrapper *surface, int workspaceId)
 {
     if (!ownsSurface(surface))
         return;
+    if (surface->workspaceId() == -1) {
+        qCWarning(lcTlWorkspace)
+            << "moveSurfaceTo: surface has no workspace membership yet, ignoring move to"
+            << workspaceId << surface;
+        return;
+    }
     if (workspaceId == -1)
         workspaceId = current()->id();
 
-    Q_ASSERT(surface);
     if (surface->workspaceId() == workspaceId)
         return;
 
-    WorkspaceModel *from = nullptr;
-    Q_ASSERT(surface->workspaceId() != -1);
-    if (surface->showOnAllWorkspace())
-        from = m_showOnAllWorkspaceModel;
-    else
-        from = modelFromId(surface->workspaceId());
-
+    // Look up the bucket that actually stores the wrapper by workspaceId:
+    // showOnAllWorkspace() is also true for popups and privileged overlays that
+    // live outside m_showOnAllWorkspaceModel.
+    WorkspaceModel *from = modelFromId(surface->workspaceId());
     WorkspaceModel *to = modelFromId(workspaceId);
-    if (!from || !to)
+    if (!to) {
+        qCWarning(lcTlWorkspace)
+            << "moveSurfaceTo: unknown destination workspace id" << workspaceId
+            << "for surface" << surface;
+        return;
+    }
+    if (!from) {
+        qCWarning(lcTlWorkspace)
+            << "moveSurfaceTo: surface has invalid workspace id" << surface->workspaceId()
+            << "for surface" << surface;
+        return;
+    }
+    if (from == to)
         return;
 
     from->removeSurface(surface);
@@ -188,14 +202,28 @@ void Workspace::removeSurface(SurfaceWrapper *surface)
     if (!ownsSurface(surface))
         return;
 
-    WorkspaceModel *from = nullptr;
-    if (surface->showOnAllWorkspace())
-        from = m_showOnAllWorkspaceModel;
-    else
-        from = modelFromId(surface->workspaceId());
-    Q_ASSERT(from);
+    // Locate the real backing model by workspaceId first, then fall back to a
+    // scan across every model so a wrapper whose showOnAllWorkspace() flipped
+    // (or was never moved out of a normal bucket) can never stay behind as a
+    // dangling pointer.
+    WorkspaceModel *from = modelFromId(surface->workspaceId());
+    if (!from || !from->hasSurface(surface)) {
+        if (m_showOnAllWorkspaceModel->hasSurface(surface)) {
+            from = m_showOnAllWorkspaceModel;
+        } else {
+            from = nullptr;
+            for (auto *model : std::as_const(m_models->objects())) {
+                if (model->hasSurface(surface)) {
+                    from = model;
+                    break;
+                }
+            }
+        }
+    }
 
-    from->removeSurface(surface);
+    if (from)
+        from->removeSurface(surface);
+    removeActivedSurface(surface);
     m_surfaces->removeSurface(surface);
     surface->setInitialized(false);
 }
@@ -618,24 +646,32 @@ void Workspace::removeActivedSurface(SurfaceWrapper *surface)
 {
     if (!ownsSurface(surface))
         return;
-    if (surface->showOnAllWorkspace()) [[unlikely]] {
-        for (auto wpModel : std::as_const(m_models->objects()))
-            wpModel->removeActivedSurface(surface);
-        m_showOnAllWorkspaceModel->removeActivedSurface(surface);
-    } else {
-        auto wpModel = modelFromId(surface->workspaceId());
-        if (!wpModel) {
-            if (surface->workspaceId() == -1) {
-                qCDebug(lcTlWorkspace)
-                    << "Surface is not in a workspace yet, skip activation history"
-                    << surface;
-            } else {
-                qCWarning(lcTlWorkspace)
-                    << "Surface has invalid workspace id" << surface->workspaceId() << surface;
-            }
-            return;
-        }
-        wpModel->removeActivedSurface(surface);
+
+    const int workspaceId = surface->workspaceId();
+    if (workspaceId == -1) {
+        qCWarning(lcTlWorkspace)
+            << "removeActivedSurface: surface has no workspace membership, "
+               "clearing its activation history from every model"
+            << surface;
+    } else if (!modelFromId(workspaceId)) {
+        qCWarning(lcTlWorkspace)
+            << "removeActivedSurface: surface has invalid workspace id" << workspaceId
+            << "for surface" << surface;
+    }
+
+    // Always purge from every model: a wrapper promoted to a global role (e.g.
+    // PrivilegedOverlay) may have been pushed into all workspaces and later
+    // revoked back to Normal before removal.
+    bool removedAny = false;
+    for (auto wpModel : std::as_const(m_models->objects())) {
+        removedAny = wpModel->removeActivedSurface(surface) || removedAny;
+    }
+    removedAny = m_showOnAllWorkspaceModel->removeActivedSurface(surface) || removedAny;
+
+    if (!removedAny && workspaceId != -1) {
+        qCWarning(lcTlWorkspace)
+            << "removeActivedSurface: surface was not present in any activation history"
+            << surface << "workspace id" << workspaceId;
     }
 }
 

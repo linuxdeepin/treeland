@@ -13,6 +13,15 @@ Item {
     height: output.outputItem.height
     clip: true
 
+    function shouldProxy(surface) {
+        return surface.ownsOutput === output
+            && !surface.minimized
+            && !surface.isIMCandidatePanel
+            && !surface.isSnapMask
+            && !surface.isCaptureMask
+            && surface.surfaceRole !== SurfaceWrapper.PrivilegedOverlay
+    }
+
     Repeater {
         model: workspace
         delegate: Loader {
@@ -24,8 +33,7 @@ Item {
             x: surface.x - output.outputItem.x
             y: surface.y - output.outputItem.y
             z: orderIndex
-            active: surface.ownsOutput === output
-                    && !surface.minimized
+            active: root.shouldProxy(surface)
             sourceComponent: SurfaceProxy {
                 surface: loader.surface
                 fullProxy: true
@@ -43,8 +51,7 @@ Item {
             x: surface.x - output.outputItem.x
             y: surface.y - output.outputItem.y
             z: orderIndex
-            active: surface.ownsOutput === output
-                    && !surface.minimized
+            active: root.shouldProxy(surface)
             sourceComponent: SurfaceProxy {
                 surface: allLoader.surface
                 fullProxy: true
