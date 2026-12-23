@@ -3,7 +3,8 @@
 include_guard(GLOBAL)
 
 function(treeland_add_headless_integration_test)
-    cmake_parse_arguments(ARGS "" "NAME;HEADLESS_OUTPUTS;TIMEOUT" "SOURCES" ${ARGN})
+    cmake_parse_arguments(ARGS "" "NAME;HEADLESS_OUTPUTS;TIMEOUT"
+        "SOURCES;ARGS;ENVIRONMENT" ${ARGN})
     if(NOT ARGS_NAME OR NOT ARGS_SOURCES)
         message(FATAL_ERROR "treeland_add_headless_integration_test requires NAME and SOURCES")
     endif()
@@ -41,9 +42,16 @@ function(treeland_add_headless_integration_test)
     file(COPY "${PROJECT_SOURCE_DIR}/misc/dconfig/"
         DESTINATION "${dsg_dir}/configs/org.deepin.dde.treeland")
 
-    add_test(NAME ${target} COMMAND ${target})
+    # Extra entries seed a startup input that changes the production init path,
+    # so one target binary can back several isolated CTest runs.
+    set(extra_env "")
+    foreach(entry IN LISTS ARGS_ENVIRONMENT)
+        string(APPEND extra_env "${entry};")
+    endforeach()
+
+    add_test(NAME ${target} COMMAND ${target} ${ARGS_ARGS})
     set_tests_properties(${target} PROPERTIES
-        ENVIRONMENT "WLR_BACKENDS=headless;WLR_RENDERER=pixman;WLR_HEADLESS_OUTPUTS=${ARGS_HEADLESS_OUTPUTS};${xwayland_env}DSG_DATA_DIRS=${dsg_dir}:/usr/share/dsg;TREELAND_PROTOCOL_TEST_DSG_DIR=${dsg_dir}"
+        ENVIRONMENT "WLR_BACKENDS=headless;WLR_RENDERER=pixman;WLR_HEADLESS_OUTPUTS=${ARGS_HEADLESS_OUTPUTS};${xwayland_env}${extra_env}DSG_DATA_DIRS=${dsg_dir}:/usr/share/dsg;TREELAND_PROTOCOL_TEST_DSG_DIR=${dsg_dir}"
         ENVIRONMENT_MODIFICATION "QT_NO_XDG_DESKTOP_PORTAL=set:1"
         SKIP_REGULAR_EXPRESSION "SKIP   :"
         SKIP_RETURN_CODE 77
