@@ -153,36 +153,36 @@ void RootSurfaceContainer::addOutput(Output *output, bool addToLayout)
         updateSurfaceOutputs(s, SurfaceWrapper::OutputsUpdateReason::AddOutput);
     }
 
-    // A disabled output is dropped by updateSurfaceOutputs(), and a surface can
-    // be left with no output at all (e.g. the screen was turned off by DPMS)
-    // until it is re-enabled. That is not a geometry change, so nothing would
-    // recompute the outputs: the surface would keep an empty frame pacing output
-    // and freeze forever. Recompute here once the output is really enabled
-    // again, which also covers the first enable commit of a newly added output.
-    // A member slot instead of a lambda: Output is recreated (mirror/extension
-    // switching) while its WOutput lives on, so the handler must not capture it,
-    // and UniqueConnection keeps one handler per WOutput however often the
-    // output is registered again.
-    if (auto *native = output->output())
-        QObject::connect(native,
-                         &WOutput::enabledChanged,
-                         this,
-                         &RootSurfaceContainer::onOutputEnabledChanged,
-                         Qt::UniqueConnection);
+    // An output that is not part of the desktop is dropped by
+    // updateSurfaceOutputs(), and a surface can be left with no output at all
+    // until the output joins the desktop. That is not a geometry change, so
+    // nothing would recompute the outputs: the surface would keep an empty frame
+    // pacing output and freeze forever. Recompute here once the output really is
+    // part of the desktop, which also covers the first activation of a newly
+    // added output. Keyed on Output and not on WOutput: this is about desktop
+    // membership, so DPMS (which only switches the panel) must not trigger it.
+    // UniqueConnection keeps one handler per Output however often it is
+    // registered again.
+    QObject::connect(output,
+                     &Output::activeChanged,
+                     this,
+                     &RootSurfaceContainer::onOutputActiveChanged,
+                     Qt::UniqueConnection);
 }
 
-void RootSurfaceContainer::onOutputEnabledChanged()
+void RootSurfaceContainer::onOutputActiveChanged()
 {
-    // enabledChanged() carries no argument, read the new state from the sender.
-    // Disabling keeps the previous behaviour (the lists are cleared only when
-    // something recomputes them); re-enabling is the case that has to heal.
-    auto *woutput = qobject_cast<WOutput *>(sender());
-    if (!woutput || !woutput->isEnabled())
+    // activeChanged() carries no argument, read the new state from the sender.
+    // Leaving the desktop keeps the previous behaviour (the lists are cleared
+    // only when something recomputes them); joining it is the case that has to
+    // heal.
+    auto *output = qobject_cast<Output *>(sender());
+    if (!output || !output->isActive())
         return;
 
-    // The initial output scan disables outputs, so the first valid geometry of
-    // the primary output shows up here. The placement itself happens once: a
-    // later enable does not move the pointer.
+    // The initial output scan leaves outputs inactive until they are restored, so
+    // the first valid geometry of the primary output shows up here. The placement
+    // itself happens once: a later activation does not move the pointer.
     placeCursorOnPrimaryOutput();
 
     // Layer surfaces keep the outputs their OutputLayerSurfaceContainer gave
@@ -604,9 +604,9 @@ void RootSurfaceContainer::updateSurfaceOutputs(SurfaceWrapper *surface,
         }
     } else {
         // Unreachable today: every caller skips layer surfaces (see the loops in
-        // addOutput() and onOutputEnabledChanged()). This branch has no
-        // isEnabled() filter, so making it reachable needs one first, or a layer
-        // surface lands back on an output that is still off.
+        // addOutput() and onOutputActiveChanged()). This branch has no isActive()
+        // filter, so making it reachable needs one first, or a layer surface lands
+        // back on an output that is no longer part of the desktop.
         const QRectF geometry = surface->geometry();
         outputs = m_outputLayout->getIntersectedOutputs(geometry.toRect());
     }
