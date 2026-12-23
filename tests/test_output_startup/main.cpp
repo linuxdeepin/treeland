@@ -184,6 +184,17 @@ void flushConfig(ConfigType *config)
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 }
 
+// Single-output mode can only be exercised race-free as a startup input: a
+// live DConfig setValue() has no ack, so the daemon's asynchronous echo of
+// the previous value can briefly overwrite the local cache right after the
+// write, and an assertion made immediately afterwards can read that stale
+// value. See main() below, which seeds globalConfig's singleOutputId before
+// the compositor starts when this is set.
+bool singleOutputStartupSeeded()
+{
+    return qgetenv("TREELAND_TEST_SINGLE_OUTPUT_STARTUP") == "1";
+}
+
 } // namespace
 
 class OutputStartupTest : public QObject
@@ -214,6 +225,11 @@ private Q_SLOTS:
     {
         auto *server = WaylandServer::instance();
         if (!server)
+            return;
+        // The seeded run executes exactly one case per process and the
+        // process exits right after, so there is nothing shared left to
+        // reset.
+        if (singleOutputStartupSeeded())
             return;
         auto *outputManager = server->outputHardware();
         auto *root = server->rootSurfaceContainer();
@@ -360,36 +376,37 @@ private Q_SLOTS:
         QCOMPARE(outputManager->mode(), OutputManager::Mode::Copy);
     }
 
+    // Single-output mode is seeded as a startup input in the dedicated
+    // test_output_startup_single_output run (see main() and
+    // singleOutputStartupSeeded()) instead of being written to DConfig here:
+    // DConfig's setValue() has no ack, and the daemon's asynchronous echo of
+    // the previous value can briefly overwrite the local cache right after a
+    // runtime write, racing an assertion made immediately afterwards.
     void hotplugNonSelectedSingleOutputStaysDisabled()
     {
+        if (!singleOutputStartupSeeded())
+            QSKIP("requires the TREELAND_TEST_SINGLE_OUTPUT_STARTUP seed; see "
+                  "test_output_startup_single_output");
+
         auto *server = WaylandServer::instance();
         auto *outputManager = server->outputHardware();
         auto *root = server->rootSurfaceContainer();
         auto *layout = root ? root->outputLayout() : nullptr;
-        auto *groupManager = find_server_interface<OutputGroupManagerInterfaceV1>(server);
-        QVERIFY(server && outputManager && root && layout && groupManager);
+        QVERIFY(server && outputManager && root && layout);
 
-        for (const auto &group : groupManager->effectiveGroups())
-            QVERIFY(groupManager->dissolveGroup(group.name));
-        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
-
+        // The initial output scan already converged on the seeded
+        // single-output selection before this test runs, so these read no
+        // runtime write-then-read-back race.
         Output *out1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
+        Output *out2 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid2));
         QVERIFY(out1 && out1->output());
-        server->globalConfig()->setSingleOutputId(out1->getOutputId());
-        flushConfig(server->globalConfig());
+        QVERIFY(out2 && out2->output());
         QCOMPARE(server->globalConfig()->singleOutputId(), out1->getOutputId());
-
-        for (Output *output : std::as_const(outputManager->outputs())) {
-            if (!output || output == out1 || !output->output())
-                continue;
-            if (output->isActive()) {
-                output->deactivate();
-            }
-            if (layout->outputs().contains(output->output())) {
-                layout->remove(output->output());
-            }
-        }
         QVERIFY(out1->output()->isEnabled());
+        QVERIFY(!out2->output()->isEnabled());
+        QVERIFY(layout->outputs().contains(out1->output()));
+        QVERIFY(!layout->outputs().contains(out2->output()));
+        QCOMPARE(root->primaryOutput(), out1);
 
         QSignalSpy rowsInsertedSpy(root->outputModel(), &QAbstractItemModel::rowsInserted);
         QSignalSpy rowsRemovedSpy(root->outputModel(), &QAbstractItemModel::rowsRemoved);
@@ -1193,16 +1210,25 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    globalConfig->setOutputGroups(QString::fromLatin1(kStartupGroupName));
     cfg1->setUuid(QString::fromLatin1(kUuid1));
-    cfg1->setGroupName(QString::fromLatin1(kStartupGroupName));
-    cfg1->setJoinTime(1000);
-    cfg1->setLastSetSourceTime(2000);
-
     cfg2->setUuid(QString::fromLatin1(kUuid2));
-    cfg2->setGroupName(QString::fromLatin1(kStartupGroupName));
-    cfg2->setJoinTime(1500);
-    cfg2->setLastSetSourceTime(0);
+
+    if (singleOutputStartupSeeded()) {
+        // Single-output mode as a startup input: no group, HEADLESS-1
+        // selected, HEADLESS-2 disabled by the initial output scan (see
+        // singleOutputStartupSeeded() and
+        // hotplugNonSelectedSingleOutputStaysDisabled()).
+        globalConfig->setSingleOutputId(QStringLiteral("HEADLESS-1"));
+    } else {
+        globalConfig->setOutputGroups(QString::fromLatin1(kStartupGroupName));
+        cfg1->setGroupName(QString::fromLatin1(kStartupGroupName));
+        cfg1->setJoinTime(1000);
+        cfg1->setLastSetSourceTime(2000);
+
+        cfg2->setGroupName(QString::fromLatin1(kStartupGroupName));
+        cfg2->setJoinTime(1500);
+        cfg2->setLastSetSourceTime(0);
+    }
 
     Treeland::Treeland treeland;
 
