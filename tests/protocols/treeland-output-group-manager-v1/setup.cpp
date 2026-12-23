@@ -88,7 +88,7 @@ void ensureOutputsEnabled(WaylandServer *server)
 {
     for (auto *output : server->rootSurfaceContainer()->outputs()) {
         if (output && output->output() && !output->output()->isEnabled())
-            output->enable();
+            output->activate();
     }
 }
 } // namespace
@@ -136,12 +136,9 @@ extern "C" void output_group_set_output_enabled(void *data)
             break;
 
         if (request->enabled) {
-            output->enable();
+            output->activate();
         } else {
-            WOutputStateGuard state;
-            wlr_output_state_set_enabled(state.get(), false);
-            if (!wlr_output_commit_state(output->output()->handle(), state.get()))
-                return;
+            output->deactivate();
         }
         break;
     }

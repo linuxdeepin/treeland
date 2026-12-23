@@ -209,7 +209,7 @@ private Q_SLOTS:
                 if (!output || !output->output())
                     continue;
                 if (!output->output()->isEnabled())
-                    output->enable();
+                    output->activate();
                 if (!layout->outputs().contains(output->output()))
                     layout->autoAdd(output->output());
             }
@@ -369,7 +369,7 @@ private Q_SLOTS:
 
         Output *out2 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid2));
         QVERIFY(out2 && out2->output());
-        out2->enable();
+        out2->activate();
         if (!layout->outputs().contains(out2->output())) {
             layout->autoAdd(out2->output());
         }
@@ -752,7 +752,7 @@ private Q_SLOTS:
         // runtime primary follows back to out4.
         out4 = outputManager->findOutputByUuid(out4Uuid);
         QVERIFY(out4 && out4->output());
-        out4->enable();
+        out4->activate();
         QTRY_VERIFY_WITH_TIMEOUT(out4->output()->isEnabled(), 5s);
         groupManager->notifyOutputAvailabilityChanged();
         QTRY_VERIFY_WITH_TIMEOUT(
