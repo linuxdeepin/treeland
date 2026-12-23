@@ -6,6 +6,10 @@
 #include <QList>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
+
+#include <cstdint>
+#include <functional>
 
 // Explicit visual band of a surface. The enum values are the global step-based
 // QtQuick z (band * 100) so a higher band always paints above every lower one,
@@ -253,4 +257,46 @@ private:
     mutable bool m_childCountDirty = true;
     void markChildCountDirty() const { m_childCountDirty = true; }
     void ensureChildCount() const;
+};
+
+enum class StackingDirtyReason
+{
+    LayerChanged,
+    OrderChanged,
+    ParentChanged,
+    SurfaceAdded,
+    SurfaceRemoved,
+};
+
+// Nested RAII-friendly transaction state machine that coalesces dirty stacking
+// bands and flushes synchronously when the outermost block closes.
+class StackingUpdateTransaction
+{
+public:
+    using FlushCallback = std::function<void(const QSet<StackingLayer> &dirtyBands, bool fullDirty)>;
+
+    explicit StackingUpdateTransaction(FlushCallback callback = {});
+
+    void setFlushCallback(FlushCallback callback);
+
+    void begin();
+    void end();
+
+    bool isBlocked() const { return m_blockCount > 0; }
+    bool isFlushing() const { return m_flushing; }
+    int blockDepth() const { return m_blockCount; }
+    bool hasPendingWork() const { return m_fullDirty || !m_dirtyBands.isEmpty(); }
+    uint64_t flushCount() const { return m_flushCount; }
+
+    void markBandDirty(StackingLayer layer);
+    void markFullDirty();
+    void flush();
+
+private:
+    FlushCallback m_flushCallback;
+    QSet<StackingLayer> m_dirtyBands;
+    int m_blockCount = 0;
+    bool m_fullDirty = false;
+    bool m_flushing = false;
+    uint64_t m_flushCount = 0;
 };

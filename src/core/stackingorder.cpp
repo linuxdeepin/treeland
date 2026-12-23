@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 #include "stackingorder.h"
 
+#include <QScopeGuard>
 #include <QSet>
 #include <utility>
 
@@ -642,4 +643,77 @@ QList<QObject *> StackingOrder::orderedInLayer(StackingLayer layer) const
             result.append(entry.item.data());
     }
     return result;
+}
+
+StackingUpdateTransaction::StackingUpdateTransaction(FlushCallback callback)
+    : m_flushCallback(std::move(callback))
+{
+}
+
+void StackingUpdateTransaction::setFlushCallback(FlushCallback callback)
+{
+    m_flushCallback = std::move(callback);
+}
+
+void StackingUpdateTransaction::begin()
+{
+    ++m_blockCount;
+}
+
+void StackingUpdateTransaction::end()
+{
+    Q_ASSERT(m_blockCount > 0);
+    if (m_blockCount == 0)
+        return;
+    if (--m_blockCount == 0 && hasPendingWork() && !m_flushing)
+        flush();
+}
+
+void StackingUpdateTransaction::markBandDirty(StackingLayer layer)
+{
+    if (layer == StackingLayer::Unset)
+        return;
+    m_dirtyBands.insert(layer);
+    if (!isBlocked() && !m_flushing)
+        flush();
+}
+
+void StackingUpdateTransaction::markFullDirty()
+{
+    m_fullDirty = true;
+    if (!isBlocked() && !m_flushing)
+        flush();
+}
+
+void StackingUpdateTransaction::flush()
+{
+    if (isBlocked() || m_flushing || !hasPendingWork())
+        return;
+
+    m_flushing = true;
+    [[maybe_unused]] auto resetFlushing = qScopeGuard([this] {
+        m_flushing = false;
+    });
+
+    constexpr int MaxReenterPasses = 8;
+    int passes = 0;
+    while (hasPendingWork() && m_blockCount == 0) {
+        if (passes >= MaxReenterPasses) {
+            Q_ASSERT_X(false,
+                       "StackingUpdateTransaction::flush",
+                       "Exceeded maximum re-entrant flush passes");
+            m_dirtyBands.clear();
+            m_fullDirty = false;
+            break;
+        }
+        ++passes;
+
+        QSet<StackingLayer> bands;
+        bands.swap(m_dirtyBands);
+        const bool full = std::exchange(m_fullDirty, false);
+        ++m_flushCount;
+
+        if (m_flushCallback)
+            m_flushCallback(bands, full);
+    }
 }

@@ -26,12 +26,27 @@
 #include <wlayersurface.h>
 
 #include <QQuickWindow>
+#include <algorithm>
+#include <array>
 
 WAYLIB_SERVER_USE_NAMESPACE
 
 OutputListModel::OutputListModel(QObject *parent)
     : ObjectListModel("output", parent)
 {
+}
+
+RootSurfaceContainer::StackingUpdateBlocker::StackingUpdateBlocker(RootSurfaceContainer *root)
+    : m_root(root)
+{
+    if (m_root)
+        m_root->beginStackingUpdate();
+}
+
+RootSurfaceContainer::StackingUpdateBlocker::~StackingUpdateBlocker()
+{
+    if (m_root)
+        m_root->endStackingUpdate();
 }
 
 RootSurfaceContainer::RootSurfaceContainer(QQuickItem *parent)
@@ -41,10 +56,15 @@ RootSurfaceContainer::RootSurfaceContainer(QQuickItem *parent)
     , m_cursor(new WCursor(this))
 {
     m_cursor->setEventWindow(window());
+    m_stackingTransaction.setFlushCallback(
+        [this](const QSet<StackingLayer> &dirtyBands, bool fullDirty) {
+            onFlushStackingUpdates(dirtyBands, fullDirty);
+        });
 }
 
 RootSurfaceContainer::~RootSurfaceContainer()
 {
+    m_stackingTransaction.setFlushCallback({});
     if (!m_model->surfaces().isEmpty()) {
         qCCritical(lcTlSurface)
             << "RootSurfaceContainer destroyed with surfaces still attached:" << m_model->surfaces();
@@ -142,6 +162,43 @@ void RootSurfaceContainer::destroyForSurface(SurfaceWrapper *wrapper)
     wrapper->destroy();
 }
 
+void RootSurfaceContainer::beginStackingUpdate()
+{
+    m_stackingTransaction.begin();
+}
+
+void RootSurfaceContainer::endStackingUpdate()
+{
+    m_stackingTransaction.end();
+}
+
+bool RootSurfaceContainer::isStackingUpdateBlocked() const
+{
+    return m_stackingTransaction.isBlocked();
+}
+
+void RootSurfaceContainer::markSurfaceStackingDirty(SurfaceWrapper *surface,
+                                                    [[maybe_unused]] StackingDirtyReason reason)
+{
+    if (!surface)
+        return;
+    const StackingLayer layer = m_stackingOrder.contains(surface)
+        ? m_stackingOrder.layer(surface)
+        : surface->stackingLayer();
+    if (layer != StackingLayer::Unset)
+        markBandStackingDirty(layer);
+}
+
+void RootSurfaceContainer::markBandStackingDirty(StackingLayer layer)
+{
+    m_stackingTransaction.markBandDirty(layer);
+}
+
+void RootSurfaceContainer::flushStackingUpdates()
+{
+    m_stackingTransaction.flush();
+}
+
 void RootSurfaceContainer::restackSurface(SurfaceWrapper *surface)
 {
     if (!surface)
@@ -150,31 +207,40 @@ void RootSurfaceContainer::restackSurface(SurfaceWrapper *surface)
     const StackingLayer layer = surface->stackingLayer();
     if (layer == StackingLayer::Unset)
         return;
-    if (!m_stackingOrder.contains(surface)) {
+
+    const StackingLayer oldLayer = m_stackingOrder.contains(surface)
+        ? m_stackingOrder.layer(surface)
+        : StackingLayer::Unset;
+    if (oldLayer == StackingLayer::Unset) {
         m_stackingOrder.insert(surface, layer, surface->parentSurface());
-    } else {
+    } else if (oldLayer != layer) {
         m_stackingOrder.setLayer(surface, layer);
     }
 
-    QQuickItem *parent = surface->parentItem();
-    if (!parent)
-        return;
+    StackingUpdateBlocker blocker(this);
+    if (oldLayer != StackingLayer::Unset && oldLayer != layer)
+        markBandStackingDirty(oldLayer);
+    markBandStackingDirty(layer);
+}
 
-    // Cross-band order is guaranteed by the global z. Only the single band of
-    // the target wrapper needs its QtQuick insertion order synced, so switching
-    // focus does not dirty every band/window on the root.
-    const StackingLayer band = m_stackingOrder.layer(surface);
+void RootSurfaceContainer::syncStackingBand(StackingLayer band)
+{
+    // Cross-band order is guaranteed by the global z. Only the dirty band needs
+    // its QtQuick insertion order synced, so switching focus does not dirty
+    // every band/window on the root.
     QList<SurfaceWrapper *> desired;
     for (QObject *obj : m_stackingOrder.orderedInLayer(band)) {
         if (auto *wrapper = qobject_cast<SurfaceWrapper *>(obj)) {
-            if (wrapper->parentItem() == parent)
+            if (wrapper->parentItem() == this)
                 desired.append(wrapper);
         }
     }
+    if (desired.isEmpty())
+        return;
 
     const QSet<SurfaceWrapper *> desiredSet(desired.cbegin(), desired.cend());
     QList<SurfaceWrapper *> current;
-    for (QQuickItem *child : parent->childItems()) {
+    for (QQuickItem *child : childItems()) {
         if (auto *wrapper = qobject_cast<SurfaceWrapper *>(child)) {
             if (desiredSet.contains(wrapper))
                 current.append(wrapper);
@@ -199,6 +265,59 @@ void RootSurfaceContainer::restackSurface(SurfaceWrapper *surface)
     }
     for (SurfaceWrapper *wrapper : std::as_const(desired))
         wrapper->restackAuxiliaryItems();
+}
+
+void RootSurfaceContainer::onFlushStackingUpdates(const QSet<StackingLayer> &dirtyBands,
+                                                  bool fullDirty)
+{
+    if (fullDirty) {
+        static constexpr std::array<StackingLayer, 17> kAllBands = {
+            StackingLayer::Background,
+            StackingLayer::BackgroundDesktop,
+            StackingLayer::Bottom,
+            StackingLayer::NormalAlwaysOnBottom,
+            StackingLayer::Normal,
+            StackingLayer::NormalAlwaysOnTop,
+            StackingLayer::NormalOverlay,
+            StackingLayer::DesktopUi,
+            StackingLayer::LayerTopLaunchpad,
+            StackingLayer::LayerTop,
+            StackingLayer::LayerOverlay,
+            StackingLayer::Popup,
+            StackingLayer::Capture,
+            StackingLayer::LockScreen,
+            StackingLayer::GlobalOverlay,
+            StackingLayer::SnapMask,
+            StackingLayer::PrivilegedOverlay,
+        };
+        for (StackingLayer band : kAllBands)
+            syncStackingBand(band);
+    } else {
+        QList<StackingLayer> bands = dirtyBands.values();
+        std::sort(bands.begin(), bands.end(), [](StackingLayer a, StackingLayer b) {
+            return stackingRank(a) < stackingRank(b);
+        });
+        for (StackingLayer band : std::as_const(bands))
+            syncStackingBand(band);
+    }
+
+    const QList<QObject *> currentOrder = m_stackingOrder.ordered();
+    bool orderChanged = (m_lastFlushedOrder.size() != currentOrder.size());
+    if (!orderChanged) {
+        for (int i = 0; i < currentOrder.size(); ++i) {
+            if (m_lastFlushedOrder.at(i).data() != currentOrder.at(i)) {
+                orderChanged = true;
+                break;
+            }
+        }
+    }
+    if (orderChanged) {
+        m_lastFlushedOrder.clear();
+        m_lastFlushedOrder.reserve(currentOrder.size());
+        for (QObject *obj : currentOrder)
+            m_lastFlushedOrder.append(obj);
+        Q_EMIT stackingOrderChanged();
+    }
 }
 
 void RootSurfaceContainer::addOutput(Output *output)
@@ -268,6 +387,7 @@ void RootSurfaceContainer::onOutputActiveChanged()
 
 void RootSurfaceContainer::removeOutput(Output *output)
 {
+    StackingUpdateBlocker blocker(this);
     m_outputModel->removeObject(output);
 
     // Finish any move/resize that grabbed a surface on this output before layer
@@ -405,6 +525,7 @@ void RootSurfaceContainer::addSurface(SurfaceWrapper *surface)
     if (!surface || m_model->hasSurface(surface))
         return;
 
+    StackingUpdateBlocker blocker(this);
     surface->setParent(this);
 
     m_model->addSurface(surface);
@@ -413,8 +534,10 @@ void RootSurfaceContainer::addSurface(SurfaceWrapper *surface)
     // Each wrapper enters a fixed band; the band is recomputed from type/state
     // and the table keeps it sorted.
     const StackingLayer layer = surface->stackingLayer();
-    if (layer != StackingLayer::Unset)
+    if (layer != StackingLayer::Unset) {
         m_stackingOrder.insert(surface, layer, surface->parentSurface());
+        markBandStackingDirty(layer);
+    }
 
     if (surface->type() != SurfaceWrapper::Type::Layer) {
         setupSurfaceRequestHandlers(surface);
@@ -451,8 +574,14 @@ void RootSurfaceContainer::removeSurface(SurfaceWrapper *surface)
     if (!surface || !m_model->hasSurface(surface))
         return;
 
+    StackingUpdateBlocker blocker(this);
     cancelMoveResize(surface);
+    const StackingLayer oldLayer = m_stackingOrder.contains(surface)
+        ? m_stackingOrder.layer(surface)
+        : StackingLayer::Unset;
     m_stackingOrder.remove(surface);
+    if (oldLayer != StackingLayer::Unset)
+        markBandStackingDirty(oldLayer);
     Q_EMIT surfaceAboutToRemove(surface);
     surface->setInitialized(false);
     m_model->removeSurface(surface);

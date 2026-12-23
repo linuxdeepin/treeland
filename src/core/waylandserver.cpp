@@ -236,6 +236,7 @@ void WaylandServer::syncPaletteTypeWithWindowColorScheme(int32_t colorScheme)
 
 void WaylandServer::setWorkspaceVisible(bool visible)
 {
+    RootSurfaceContainer::StackingUpdateBlocker blocker(m_rootSurfaceContainer);
     // Workspaces are pure logic objects now; visibility is a per-wrapper flag.
     // Lock-screen hiding must not reuse setHideByLockScreen() because that
     // resets MappedOrSplash / focus state and breaks unlocking focus restore.

@@ -45,6 +45,11 @@ private Q_SLOTS:
     void childCountTracksLinks();
     void parentCycleIsRejected();
     void prunePendingParentKeyAfterEntryRemoval();
+    void transactionFlushesImmediatelyWhenUnblocked();
+    void transactionNestedBlockersCoalesceToSingleFlush();
+    void transactionEmptyBlockDoesNotFlush();
+    void transactionReentrantDirtyRunsFollowUpPass();
+    void transactionBatchMatchesImmediateOrder();
 };
 
 namespace {
@@ -835,6 +840,190 @@ void TestStackingOrder::prunePendingParentKeyAfterEntryRemoval()
     delete livePending;
     order.prune();
     QCOMPARE(order.directChildCount(&parent), 0);
+}
+
+void TestStackingOrder::transactionFlushesImmediatelyWhenUnblocked()
+{
+    QList<QSet<StackingLayer>> seenBands;
+    QList<bool> seenFull;
+    StackingUpdateTransaction tx([&](const QSet<StackingLayer> &bands, bool full) {
+        seenBands.append(bands);
+        seenFull.append(full);
+    });
+
+    tx.markBandDirty(StackingLayer::Unset);
+    QCOMPARE(tx.flushCount(), 0u);
+    QVERIFY(!tx.hasPendingWork());
+
+    tx.markBandDirty(StackingLayer::Normal);
+    QCOMPARE(tx.flushCount(), 1u);
+    QCOMPARE(seenBands.size(), 1);
+    QCOMPARE(seenBands.at(0), QSet<StackingLayer>({ StackingLayer::Normal }));
+    QCOMPARE(seenFull.at(0), false);
+
+    tx.markBandDirty(StackingLayer::Popup);
+    QCOMPARE(tx.flushCount(), 2u);
+    QCOMPARE(seenBands.at(1), QSet<StackingLayer>({ StackingLayer::Popup }));
+    QCOMPARE(seenFull.at(1), false);
+
+    tx.markFullDirty();
+    QCOMPARE(tx.flushCount(), 3u);
+    QCOMPARE(seenFull.at(2), true);
+}
+
+void TestStackingOrder::transactionNestedBlockersCoalesceToSingleFlush()
+{
+    QList<QSet<StackingLayer>> seenBands;
+    StackingUpdateTransaction tx([&](const QSet<StackingLayer> &bands, bool) {
+        seenBands.append(bands);
+    });
+
+    tx.begin();
+    QCOMPARE(tx.blockDepth(), 1);
+    tx.markBandDirty(StackingLayer::Normal);
+    tx.begin();
+    QCOMPARE(tx.blockDepth(), 2);
+    tx.markBandDirty(StackingLayer::Popup);
+    tx.markBandDirty(StackingLayer::Normal);
+    tx.begin();
+    QCOMPARE(tx.blockDepth(), 3);
+    tx.markBandDirty(StackingLayer::LayerTop);
+    QCOMPARE(tx.flushCount(), 0u);
+
+    tx.end();
+    QCOMPARE(tx.flushCount(), 0u);
+    tx.end();
+    QCOMPARE(tx.flushCount(), 0u);
+    tx.end();
+    QCOMPARE(tx.blockDepth(), 0);
+    QCOMPARE(tx.flushCount(), 1u);
+    QCOMPARE(seenBands.size(), 1);
+    const QSet<StackingLayer> expected = {
+        StackingLayer::Normal,
+        StackingLayer::Popup,
+        StackingLayer::LayerTop,
+    };
+    QCOMPARE(seenBands.at(0), expected);
+}
+
+void TestStackingOrder::transactionEmptyBlockDoesNotFlush()
+{
+    StackingUpdateTransaction tx([](const QSet<StackingLayer> &, bool) {});
+    tx.begin();
+    tx.begin();
+    tx.end();
+    tx.end();
+    QCOMPARE(tx.flushCount(), 0u);
+    QVERIFY(!tx.hasPendingWork());
+
+    tx.flush();
+    QCOMPARE(tx.flushCount(), 0u);
+}
+
+void TestStackingOrder::transactionReentrantDirtyRunsFollowUpPass()
+{
+    int depth = 0;
+    int maxDepth = 0;
+    QList<QSet<StackingLayer>> seenBands;
+    StackingUpdateTransaction tx;
+    tx.setFlushCallback([&](const QSet<StackingLayer> &bands, bool) {
+        ++depth;
+        maxDepth = qMax(maxDepth, depth);
+        seenBands.append(bands);
+        if (seenBands.size() == 1) {
+            tx.markBandDirty(StackingLayer::Popup);
+            tx.begin();
+            tx.markBandDirty(StackingLayer::LockScreen);
+            tx.end();
+        }
+        --depth;
+    });
+
+    tx.markBandDirty(StackingLayer::Normal);
+    QCOMPARE(maxDepth, 1);
+    QCOMPARE(tx.flushCount(), 2u);
+    QCOMPARE(seenBands.size(), 2);
+    QCOMPARE(seenBands.at(0), QSet<StackingLayer>({ StackingLayer::Normal }));
+    const QSet<StackingLayer> expectedSecond = {
+        StackingLayer::Popup,
+        StackingLayer::LockScreen,
+    };
+    QCOMPARE(seenBands.at(1), expectedSecond);
+    QVERIFY(!tx.hasPendingWork());
+}
+
+void TestStackingOrder::transactionBatchMatchesImmediateOrder()
+{
+    constexpr int ItemCount = 40;
+    constexpr int Ops = 500;
+
+    std::vector<std::unique_ptr<QObject>> storage;
+    storage.reserve(ItemCount);
+    QList<QObject *> items;
+    items.reserve(ItemCount);
+    for (int i = 0; i < ItemCount; ++i) {
+        storage.push_back(std::make_unique<QObject>());
+        items.append(storage.back().get());
+    }
+
+    const QList<StackingLayer> bands = {
+        StackingLayer::Bottom,
+        StackingLayer::Normal,
+        StackingLayer::NormalAlwaysOnTop,
+        StackingLayer::LayerTop,
+        StackingLayer::Popup,
+    };
+
+    auto runOps = [&](StackingOrder &order, StackingUpdateTransaction &tx) {
+        QRandomGenerator rng(20261223);
+        for (int step = 0; step < Ops; ++step) {
+            QObject *item = items.at(rng.bounded(items.size()));
+            QObject *other = items.at(rng.bounded(items.size()));
+            const StackingLayer targetBand = bands.at(rng.bounded(bands.size()));
+            const StackingLayer oldLayer = order.layer(item);
+
+            switch (rng.bounded(5)) {
+            case 0:
+                order.insert(item, targetBand);
+                tx.markBandDirty(oldLayer);
+                tx.markBandDirty(targetBand);
+                break;
+            case 1:
+                order.setLayer(item, targetBand);
+                tx.markBandDirty(oldLayer);
+                tx.markBandDirty(targetBand);
+                break;
+            case 2:
+                order.raise(item);
+                tx.markBandDirty(oldLayer);
+                break;
+            case 3:
+                order.setParent(item, other == item ? nullptr : other);
+                tx.markBandDirty(oldLayer);
+                break;
+            case 4:
+                order.remove(item);
+                tx.markBandDirty(oldLayer);
+                break;
+            }
+        }
+    };
+
+    StackingOrder immediateOrder;
+    StackingUpdateTransaction immediateTx([](const QSet<StackingLayer> &, bool) {});
+    runOps(immediateOrder, immediateTx);
+
+    StackingOrder batchedOrder;
+    StackingUpdateTransaction batchedTx([](const QSet<StackingLayer> &, bool) {});
+    batchedTx.begin();
+    runOps(batchedOrder, batchedTx);
+    QCOMPARE(batchedTx.flushCount(), 0u);
+    batchedTx.end();
+
+    QCOMPARE(batchedTx.flushCount(), 1u);
+    QVERIFY(immediateTx.flushCount() > 100u);
+    QCOMPARE(batchedOrder.ordered(), immediateOrder.ordered());
+    checkInvariants(batchedOrder, "transactionBatchMatchesImmediateOrder");
 }
 
 QTEST_MAIN(TestStackingOrder)
