@@ -1,3 +1,24 @@
+treeland (0.12.6) unstable; urgency=medium
+
+  * fix(waylib): deactivate IME on text-input leave and re-activate on
+    enter
+  * fix: preserve the primary display during power saving
+  * fix(session): skip xsettings/xresource scale update when no outputs
+    exist
+  * fix(surface): restore maximized/tiled state when cancelling drag
+  * fix(seat): preserve Wayland seat bindings across user switches
+  * refactor(waylib): simplify native handle access
+  * fix(waylib): correct background blur on 180-degree rotation
+  * fix(task-switcher): do not show switcher for single same-app window
+  * fix(lockscreen): keep input usable while the menu fades out
+  * fix(output): apply mirror changes in place and drop old path
+  * fix(xwayland): raise prelaunch window after map
+  * fix(shortcut): normalize Shift+backtick to match events
+  * fix(lockscreen): fade power menu with the greeter background
+  * fix(xwayland): handle activation and attention requests
+
+ -- rewine <luhongxu@deepin.org>  Wed, 23 Dec 2026 09:49:19 +0800
+
 treeland (0.12.5) unstable; urgency=medium
 
   * fix(workspace): keep multitask view open on window drop
