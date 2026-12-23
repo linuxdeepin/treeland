@@ -90,8 +90,42 @@ int protocol_test_run(const char *socket_name) {
 		failed = 1;
 	}
 
+	/* Pre-condition: the promoted window is registered in the workspace and its
+	 * activation history, so the post-destroy check below cannot pass
+	 * vacuously. */
+	struct xdg_toplevel_tag_workspace_counts before = { 0 };
+	if (invoke_on_server_thread(xdg_toplevel_tag_read_workspace_counts, &before) == 0) {
+		TEST_ERROR("xdg-toplevel-tag: failed to read workspace counts before destroy\n");
+		failed = 1;
+	} else if (before.workspace_surfaces != 1 || before.model_surfaces < 1
+		   || before.active_history_hits < 1) {
+		TEST_ERROR("xdg-toplevel-tag: promoted window missing before destroy "
+			   "ws=%d models=%d active=%d\n",
+			   before.workspace_surfaces, before.model_surfaces,
+			   before.active_history_hits);
+		failed = 1;
+	}
+
 	xdg_toplevel_tag_manager_v1_destroy(manager);
 	xdg_toplevel_client_destroy(&tc);
+	wl_display_roundtrip(conn.display);
+
+	/* Regression: destroying a PrivilegedOverlay window must detach it from
+	 * every WorkspaceModel and activation history (it must not remain as a
+	 * dangling pointer because showOnAllWorkspace() returned true). */
+	struct xdg_toplevel_tag_workspace_counts counts = { 0 };
+	if (invoke_on_server_thread(xdg_toplevel_tag_read_workspace_counts, &counts) == 0) {
+		TEST_ERROR("xdg-toplevel-tag: failed to read workspace counts after destroy\n");
+		failed = 1;
+	} else if (counts.workspace_surfaces != 0 || counts.model_surfaces != 0
+		   || counts.active_history_hits != 0) {
+		TEST_ERROR("xdg-toplevel-tag: stale workspace entry after destroy "
+			   "ws=%d models=%d active=%d\n",
+			   counts.workspace_surfaces, counts.model_surfaces,
+			   counts.active_history_hits);
+		failed = 1;
+	}
+
 	client_disconnect(&conn);
 	return failed;
 }

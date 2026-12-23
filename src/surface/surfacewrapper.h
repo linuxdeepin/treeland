@@ -114,6 +114,7 @@ class SurfaceWrapper : public QQuickItem
     Q_PROPERTY(bool isActivated READ isActivated NOTIFY isActivatedChanged FINAL)
     Q_PROPERTY(bool isIMCandidatePanel READ isIMCandidatePanel NOTIFY isIMCandidatePanelChanged FINAL)
     Q_PROPERTY(bool isSnapMask READ isSnapMask NOTIFY snapMaskChanged FINAL)
+    Q_PROPERTY(bool isCaptureMask READ isCaptureMask NOTIFY captureMaskChanged FINAL)
     Q_PROPERTY(bool isResizable READ isResizable NOTIFY resizableChanged FINAL)
     Q_PROPERTY(bool isMaximizable READ isMaximizable NOTIFY maximizableChanged FINAL)
     Q_PROPERTY(bool modal READ modal NOTIFY modalChanged FINAL)
@@ -428,6 +429,10 @@ public:
     void setAlwaysOnBottom(bool alwaysOnBottom);
 
     bool showOnAllWorkspace() const;
+    // Stored flag for scene-level windows (layer shell, popups, masks, IM
+    // panel, privileged overlay) that survive workspace switches. Set directly
+    // by whoever promotes the window instead of special-casing in the query.
+    void setShowOnAllWorkspace(bool show);
     bool showOnWorkspace(int workspaceIndex) const;
 
     // Keep this policy on SurfaceWrapper so future window rules can override it
@@ -615,6 +620,7 @@ Q_SIGNALS:
     void isActivatedChanged();
     void isIMCandidatePanelChanged();
     void snapMaskChanged();
+    void captureMaskChanged();
     void resizableChanged();
     void maximizableChanged();
     void modalChanged();
@@ -655,6 +661,7 @@ private:
     void convertToNormalSurface(WToplevelSurface *shellSurface,
                                 Type type); // Transition from pre-launch mode to normal mode
     void updateBoundingRect();
+    bool expectedVisible() const;
     void updateVisible();
     void setRenderingEnabled(bool enabled);
     void syncRenderingState();
@@ -825,7 +832,12 @@ private:
     uint m_noTitleBar : 1;
     uint m_noCornerRadius : 1;
     uint m_alwaysOnBottom : 1;
+    uint m_showOnAllWorkspace : 1;
     uint m_skipSwitcher : 1;
+    // Skip flags forced by the IM candidate panel role before it was applied;
+    // restoring them on un-promotion must not erase a client-set skip flag.
+    uint m_skipSwitcherByIMCandidatePanel : 1;
+    uint m_skipMutiTaskViewByIMCandidatePanel : 1;
     uint m_skipDockPreView : 1;
     uint m_skipMutiTaskView : 1;
     uint m_isDdeShellSurface : 1;
