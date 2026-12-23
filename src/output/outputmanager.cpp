@@ -58,8 +58,7 @@ bool hasSavedOutputState(OutputConfig *config)
 
 bool outputMatchesId(Output *output, const QString &outputId)
 {
-    return output && output->output() && output->output()->isEnabled()
-        && output->getOutputId() == outputId;
+    return output && output->isActive() && output->getOutputId() == outputId;
 }
 
 bool currentPrimaryMatchesId(RootSurfaceContainer *rootContainer, const QString &outputId)
@@ -406,7 +405,6 @@ void OutputManager::connectOutputSignals(WAYLIB_SERVER_NAMESPACE::WOutput *outpu
     connect(output, &WOutput::modeChanged, this, &OutputManager::configurationChanged, Qt::UniqueConnection);
     connect(output, &WOutput::scaleChanged, this, &OutputManager::configurationChanged, Qt::UniqueConnection);
     connect(output, &WOutput::orientationChanged, this, &OutputManager::configurationChanged, Qt::UniqueConnection);
-    connect(output, &WOutput::enabledChanged, this, &OutputManager::configurationChanged, Qt::UniqueConnection);
     connect(output, &WOutput::positionChanged, this, &OutputManager::configurationChanged, Qt::UniqueConnection);
     connect(output, &WOutput::adaptiveSyncEnabledChanged, this, &OutputManager::configurationChanged, Qt::UniqueConnection);
 }
@@ -618,7 +616,7 @@ void OutputManager::processOutputAdded(WOutput *output)
     Output *activeSingle = singleOutputId.isEmpty() ? nullptr : findOutputById(singleOutputId);
     const bool keepDisabledForSingleOutput = !singleOutputId.isEmpty()
         && outputId != singleOutputId
-        && activeSingle && activeSingle->output() && activeSingle->output()->isEnabled();
+        && activeSingle && activeSingle->isActive();
     if (keepDisabledForSingleOutput) {
         createAndRegisterNormalOutput(output, true);
         qCInfo(lcTlOutput) << "Added non-selected output as disabled in single-output mode"
@@ -880,12 +878,11 @@ void OutputManager::finishInitialOutputScanIfReady()
         primaryOutput = findOutputById(singleOutputId);
     } else {
         Output *configured = findOutputById(m_config->primaryOutputId());
-        if (configured && configured->isSource() && configured->output()
-            && configured->output()->isEnabled()) {
+        if (configured && configured->isSource() && configured->isActive()) {
             primaryOutput = configured;
         } else if (configured && !configured->isSource()) {
             Output *proxy = configured->proxyOutput();
-            if (proxy && proxy->isSource() && proxy->output() && proxy->output()->isEnabled()) {
+            if (proxy && proxy->isSource() && proxy->isActive()) {
                 primaryOutput = proxy;
                 m_mirrorDelegatedPrimaryId = configured->getOutputId();
             }
@@ -893,8 +890,7 @@ void OutputManager::finishInitialOutputScanIfReady()
         if (!primaryOutput) {
             for (const auto &sourceUuid : std::as_const(desiredSources)) {
                 Output *candidate = findOutputByUuid(sourceUuid);
-                if (candidate && candidate->isSource() && candidate->output()
-                    && candidate->output()->isEnabled()) {
+                if (candidate && candidate->isSource() && candidate->isActive()) {
                     primaryOutput = candidate;
                     break;
                 }
@@ -1035,11 +1031,9 @@ QList<Output *> OutputManager::activeLayoutOutputs() const
     for (Output *output : m_outputs) {
         if (!output || !output->isSource())
             continue;
+        if (!output->isActive())
+            continue;
         auto *native = output->output();
-        if (!native)
-            continue;
-        if (!native->isEnabled() && !m_powerOffOutputs.contains(native->handle()))
-            continue;
         if (layout && !layout->outputs().contains(native))
             continue;
         if (output->geometry().isEmpty())
@@ -1112,6 +1106,10 @@ const QList<Output *> &OutputManager::outputs() const
 Output *OutputManager::createNormalOutput(WAYLIB_SERVER_NAMESPACE::WOutput *output)
 {
     Output *result = Output::create(output, ::qmlEngine(m_renderWindow), parent());
+    // Session protocols publish isActive() as head.enabled, so desktop membership
+    // is a configuration change. The native enabled flag is not: DPMS flips it
+    // without taking the output out of the desktop.
+    connect(result, &Output::activeChanged, this, &OutputManager::configurationChanged);
     auto *platform = WaylandServer::instance()->graphicsPlatform();
     if (platform && platform->isNvidia()) {
         result->outputItem()->setProperty("forceSoftwareCursor", true);
@@ -1124,7 +1122,9 @@ Output *OutputManager::createNormalOutput(WAYLIB_SERVER_NAMESPACE::WOutput *outp
 Output *OutputManager::createCopyOutput(WAYLIB_SERVER_NAMESPACE::WOutput *output,
                                         Output *proxy)
 {
-    return Output::createCopy(output, proxy, ::qmlEngine(m_renderWindow), parent());
+    Output *result = Output::createCopy(output, proxy, ::qmlEngine(m_renderWindow), parent());
+    connect(result, &Output::activeChanged, this, &OutputManager::configurationChanged);
+    return result;
 }
 
 bool OutputManager::ensureInRootContainer(Output *output)
@@ -1200,9 +1200,7 @@ void OutputManager::removeFromRootContainer(Output *output)
         return;
     }
 
-    const bool layoutExpected = output->isSource()
-        && (output->output()->isEnabled()
-            || m_powerOffOutputs.contains(output->output()->handle()));
+    const bool layoutExpected = output->isSource() && output->isActive();
     if (!inRoot || inLayout != layoutExpected) {
         qCWarning(lcTlCore) << "Output root/layout registration is inconsistent before removal"
                             << output->output()->name()
@@ -1371,7 +1369,7 @@ void OutputManager::restoreOutputConfig(WAYLIB_SERVER_NAMESPACE::WOutput *output
     }
 
     auto finalizeOutput = qScopeGuard([guardedOutput] {
-        if (!guardedOutput || !guardedOutput->output() || !guardedOutput->output()->isEnabled()) {
+        if (!guardedOutput || !guardedOutput->isActive()) {
             return;
         }
         guardedOutput->applyOutputColorConfig();
@@ -1606,7 +1604,7 @@ void OutputManager::enableAllOutputs()
 bool OutputManager::isOutputAvailable(const QString &uuid) const
 {
     Output *output = findOutputByUuid(uuid);
-    return output && output->output() && output->output()->isEnabled();
+    return output && output->isActive();
 }
 
 QList<OutputGroupMemberInfo> OutputManager::outputGroupMembers() const
@@ -1835,12 +1833,12 @@ void OutputManager::applyOutputGroups()
         if (!source || !source->output()) {
             continue;
         }
-        if (!source->output()->isEnabled()) {
+        if (!source->isActive()) {
             source->activate();
         }
         if (auto *layout = m_rootContainer->outputLayout();
             source->isSource()
-            && source->output()->isEnabled()
+            && source->isActive()
             && layout
             && !layout->outputs().contains(source->output())) {
             layout->autoAdd(source->output());
@@ -1925,11 +1923,10 @@ void OutputManager::applyOutputGroups()
         : configuredPrimaryId;
     if (!desiredPrimaryId.isEmpty()) {
         Output *desiredPrimary = findOutputById(desiredPrimaryId);
-        if (desiredPrimary && desiredPrimary->output() && desiredPrimary->output()->isEnabled()) {
+        if (desiredPrimary && desiredPrimary->isActive()) {
             if (!desiredPrimary->isSource()) {
                 Output *groupSource = desiredPrimary->proxyOutput();
-                if (groupSource && groupSource->isSource() && groupSource->output()
-                    && groupSource->output()->isEnabled()) {
+                if (groupSource && groupSource->isSource() && groupSource->isActive()) {
                     if (m_mirrorDelegatedPrimaryId.isEmpty()) {
                         m_mirrorDelegatedPrimaryId = desiredPrimaryId;
                     }
@@ -1987,7 +1984,7 @@ void OutputManager::restoreExtensionModeFromConfig()
         outputObject->activate();
         if (auto *layout = m_rootContainer->outputLayout();
             outputObject->isSource()
-            && outputObject->output()->isEnabled()
+            && outputObject->isActive()
             && layout
             && !layout->outputs().contains(outputObject->output())) {
             layout->autoAdd(outputObject->output());
@@ -2141,8 +2138,9 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
                return !state.enabled || (state.x == 0 && state.y == 0);
            });
     const auto currentlyEnabledOutputCount = std::count_if(
-        states.cbegin(), states.cend(), [](const WOutputState &state) {
-            return state.output->isEnabled();
+        states.cbegin(), states.cend(), [this](const WOutputState &state) {
+            Output *output = outputFor(state.output);
+            return output && output->isActive();
         });
     const bool expandingFromSingleOutput =
         currentlyEnabledOutputCount == 1 && enabledOutputCount > 1;
@@ -2268,9 +2266,9 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
     if (m_initialOutputScanFinished && !m_config->singleOutputId().isEmpty()) {
         const QString singleOutputId = m_config->singleOutputId();
         for (const auto &state : std::as_const(states)) {
-            if (state.enabled && !state.output->isEnabled()) {
+            if (state.enabled) {
                 Output *output = outputFor(state.output);
-                if (output && output->getOutputId() != singleOutputId) {
+                if (output && !output->isActive() && output->getOutputId() != singleOutputId) {
                     clearSingleOutputConfig();
                     enableAllOutputs();
                     break;
@@ -2290,7 +2288,7 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
         if (!outputObject) {
             continue;
         }
-        if (!state.enabled && state.output->isEnabled()) {
+        if (!state.enabled && outputObject->isActive()) {
             onScreenDisabled(outputObject, workspaceSurfaces(outputObject));
         }
     }
@@ -2665,11 +2663,11 @@ bool OutputManager::restoreConfiguredSingleOutput(const QList<SurfaceWrapper *> 
             continue;
         }
         if (output == singleOutput) {
-            if (!output->output()->isEnabled()) {
+            if (!output->isActive()) {
                 output->activate();
             }
             if (auto *layout = m_rootContainer->outputLayout();
-                output->output()->isEnabled()
+                output->isActive()
                 && layout
                 && !layout->outputs().contains(output->output())) {
                 layout->autoAdd(output->output());
@@ -2680,7 +2678,7 @@ bool OutputManager::restoreConfiguredSingleOutput(const QList<SurfaceWrapper *> 
         // from the layout below.
         output->deactivate();
         if (auto *layout = m_rootContainer->outputLayout();
-            !output->output()->isEnabled()
+            !output->isActive()
             && layout
             && layout->outputs().contains(output->output())) {
             layout->remove(output->output());
@@ -2703,7 +2701,7 @@ void OutputManager::storeSingleOutputConfig()
     int enabledOutputCount = 0;
     if (m_rootContainer) {
         for (auto *output : std::as_const(m_rootContainer->outputs())) {
-            if (!output || !output->output() || !output->output()->isEnabled()) {
+            if (!output || !output->isActive()) {
                 continue;
             }
 
@@ -2728,7 +2726,7 @@ Output *OutputManager::findFirstAvailableOutput(Output *excludeOutput) const
 
     const auto &outputs = m_rootContainer->outputs();
     for (auto *output : std::as_const(outputs)) {
-        if (output != excludeOutput && output && output->output() && output->output()->isEnabled()) {
+        if (output != excludeOutput && output && output->isActive()) {
             return output;
         }
     }
@@ -2755,13 +2753,12 @@ void OutputManager::onScreenAdded(Output *output, const QList<SurfaceWrapper *> 
         return;
     }
 
-    if (!output->output() || !output->output()->isEnabled())
+    if (!output->isActive())
         return;
 
     auto *primary = m_rootContainer->primaryOutput();
     if (output->getOutputId() == m_config->primaryOutputId()
-        || (primary && primary->output() && !primary->output()->isEnabled()
-            && !m_powerOffOutputs.contains(primary->output()->handle()))) {
+        || (primary && !primary->isActive())) {
         setPrimaryOutput(output);
     }
 }

@@ -148,8 +148,8 @@ void ShellHandler::watchXWaylandDesktopOutput(Output *output)
             this,
             &ShellHandler::updateXWaylandDesktopProperties,
             Qt::UniqueConnection);
-    connect(output->output(),
-            &WOutput::enabledChanged,
+    connect(output,
+            &Output::activeChanged,
             this,
             &ShellHandler::updateXWaylandDesktopProperties,
             Qt::UniqueConnection);

@@ -98,9 +98,8 @@ qreal SessionOutputManager::effectiveScale() const
     for (auto *output : m_hardware->outputs()) {
         if (!output->isSource())
             continue;
-        auto *native = output->output();
-        if (native && native->isEnabled())
-            scale = qMax(scale, qreal(native->scale()));
+        if (output->isActive())
+            scale = qMax(scale, qreal(output->output()->scale()));
     }
 
     return scale;
@@ -186,9 +185,20 @@ void SessionOutputManager::publishConfiguration()
         seen.insert(physical);
         auto *native = physical->handle();
         const auto position = physical->position();
+        // A head that is only powered off has not left the desktop, so it is
+        // published enabled: it keeps its layout slot, its position and its
+        // workspace, and a client reading the configuration back must not turn
+        // DPMS into "the user disabled this screen".
+        //
+        // An enabled head still has to describe a mode. current_mode is null for
+        // heads driven by a custom mode, which is fine: wlroots fakes the mode
+        // from custom_mode, so the size and refresh below are enough. A head with
+        // neither cannot be described, and reporting it as disabled beats
+        // publishing an enabled head without a mode.
+        const bool hasMode = native->current_mode || native->width > 0;
         states.append(WOutputState {
             .output = physical,
-            .enabled = physical->isEnabled(),
+            .enabled = output->isActive() && hasMode,
             .mode = native->current_mode,
             .x = position.x(),
             .y = position.y(),
