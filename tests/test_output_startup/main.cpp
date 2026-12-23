@@ -408,7 +408,13 @@ private Q_SLOTS:
         QCOMPARE(rowsRemovedSpy.count(), 0);
     }
 
-    void singleOutputSelectionIsReappliedAfterOwnWrite()
+    // OutputManager only ever reads/writes singleOutputId through its own
+    // apply path (an output-management protocol commit that it processes
+    // itself); it does not watch DConfig for external edits. A raw DConfig
+    // write with no corresponding apply is therefore intentionally not
+    // reconciled live (see TASK-390751 design discussion: output state is
+    // self write / self read only).
+    void singleOutputSelectionIsStoredAndClearedThroughOwnApply()
     {
         auto *server = WaylandServer::instance();
         auto *outputManager = server->outputHardware();
@@ -424,13 +430,10 @@ private Q_SLOTS:
         Output *out1 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid1));
         Output *out2 = outputManager->findOutputByUuid(QString::fromLatin1(kUuid2));
         QVERIFY(out1 && out1->output() && out2 && out2->output());
-        out2->enable();
+        out2->activate();
         if (!layout->outputs().contains(out2->output()))
             layout->autoAdd(out2->output());
         QTRY_VERIFY_WITH_TIMEOUT(out2->output()->isEnabled(), 5s);
-
-        server->globalConfig()->setSingleOutputId(out1->getOutputId());
-        QTRY_VERIFY_WITH_TIMEOUT(!out2->output()->isEnabled(), 5s);
 
         const auto session = server->sessionManager()->globalSession();
         QVERIFY(session && session->outputManager());
@@ -438,23 +441,42 @@ private Q_SLOTS:
         auto *protocol = session->outputManager()->protocol();
         QVERIFY(channel && channel->isActive() && protocol);
 
+        // Select out1 as the single output the way a real client does:
+        // disable the other output and finish an apply through the
+        // output-management path, so OutputManager itself (self write)
+        // persists the resulting single-output id.
+        out2->deactivate();
+        if (layout->outputs().contains(out2->output()))
+            layout->remove(out2->output());
+        wlr_output_configuration_v1 *selectConfig = wlr_output_configuration_v1_create();
+        QVERIFY(selectConfig);
+        channel->configure(protocol, selectConfig, false);
+        wlr_output_configuration_v1_destroy(selectConfig);
+        QTRY_VERIFY_WITH_TIMEOUT(server->globalConfig()->singleOutputId() == out1->getOutputId(), 5s);
+        QVERIFY(!out2->output()->isEnabled());
+
         // Simulate output-management leaving single-output mode: enable the
         // other output, then finish an apply through the output-management
         // path so OutputManager itself stores the new single-output state.
-        out2->enable();
+        out2->activate();
         if (!layout->outputs().contains(out2->output()))
             layout->autoAdd(out2->output());
         QTRY_VERIFY_WITH_TIMEOUT(out2->output()->isEnabled(), 5s);
-        wlr_output_configuration_v1 *config = wlr_output_configuration_v1_create();
-        QVERIFY(config);
-        channel->configure(protocol, config, false);
-        wlr_output_configuration_v1_destroy(config);
+        wlr_output_configuration_v1 *clearConfig = wlr_output_configuration_v1_create();
+        QVERIFY(clearConfig);
+        channel->configure(protocol, clearConfig, false);
+        wlr_output_configuration_v1_destroy(clearConfig);
         QTRY_VERIFY_WITH_TIMEOUT(server->globalConfig()->singleOutputId().isEmpty(), 5s);
 
-        // Selecting the same output afterwards is an external change and must
-        // be reconciled instead of being treated as already applied.
+        // By design, a raw external DConfig write (no corresponding apply)
+        // must NOT be reconciled live. A signal spy (rather than only checking
+        // the final state after a fixed wait) also catches a transient
+        // disable-then-re-enable within the window, not just the end state.
+        QSignalSpy out2EnabledSpy(out2->output(), &WOutput::enabledChanged);
         server->globalConfig()->setSingleOutputId(out1->getOutputId());
-        QTRY_VERIFY_WITH_TIMEOUT(!out2->output()->isEnabled(), 5s);
+        QTest::qWait(200);
+        QCOMPARE(out2EnabledSpy.count(), 0);
+        QVERIFY(out2->output()->isEnabled());
     }
 
     void selectingMirrorAsSingleOutputDoesNotAddOtherMirrorsToLayout()
@@ -508,13 +530,18 @@ private Q_SLOTS:
         QVERIFY(selectedMirror && !selectedMirror->isSource() && selectedMirror->output());
         QVERIFY(otherMirror && !otherMirror->isSource() && otherMirror->output());
 
-        const QString selectedId = selectedMirror->getOutputId();
         WOutput *selectedWOutput = selectedMirror->output();
         WOutput *otherWOutput = otherMirror->output();
         QVERIFY(selectedWOutput->isEnabled());
         QVERIFY(otherWOutput->isEnabled());
         QVERIFY(layout->outputs().contains(source->output()));
         QVERIFY(!layout->outputs().contains(otherWOutput));
+
+        const auto session = server->sessionManager()->globalSession();
+        QVERIFY(session && session->outputManager());
+        auto *channel = session->findChild<SessionOutputChannel *>();
+        auto *protocol = session->outputManager()->protocol();
+        QVERIFY(channel && channel->isActive() && protocol);
 
         QList<WOutput *> addedToLayout;
         const auto layoutAdded = QObject::connect(
@@ -525,11 +552,34 @@ private Q_SLOTS:
         const auto disconnectLayoutAdded =
             qScopeGuard([layoutAdded] { QObject::disconnect(layoutAdded); });
 
-        server->globalConfig()->setSingleOutputId(selectedId);
+        // Select the mirror the way a real client does: disable the other
+        // mirror AND the group's source, then finish an apply through the
+        // output-management path. OutputManager only promotes a mirror into
+        // a normal, laid-out output once no available source is left for its
+        // group (storeSingleOutputConfig/applyOutputGroups self write) --
+        // leaving the source enabled would keep the selected head a mirror
+        // outside the layout. A raw external DConfig write with no
+        // corresponding apply is intentionally not reconciled live
+        // (TASK-390751). isOutputAvailable()/storeSingleOutputConfig() key off
+        // isActive(), not the raw wlr enabled flag, so disabling through
+        // deactivate() (not a bare wlr_output_commit_state) is what actually
+        // drops availability for the group.
+        otherMirror->deactivate();
+        source->deactivate();
+        if (layout->outputs().contains(otherWOutput))
+            layout->remove(otherWOutput);
+        if (layout->outputs().contains(source->output()))
+            layout->remove(source->output());
+        wlr_output_configuration_v1 *selectConfig = wlr_output_configuration_v1_create();
+        QVERIFY(selectConfig);
+        channel->configure(protocol, selectConfig, false);
+        wlr_output_configuration_v1_destroy(selectConfig);
 
         QTRY_VERIFY_WITH_TIMEOUT(layout->outputs().contains(selectedWOutput), 5s);
         QTRY_VERIFY_WITH_TIMEOUT(!otherWOutput->isEnabled(), 5s);
         QVERIFY(!layout->outputs().contains(otherWOutput));
+        QVERIFY(!source->output()->isEnabled());
+        QVERIFY(!layout->outputs().contains(source->output()));
         QVERIFY2(!addedToLayout.contains(otherWOutput),
                  "non-selected mirror was transiently added to the output layout");
     }
