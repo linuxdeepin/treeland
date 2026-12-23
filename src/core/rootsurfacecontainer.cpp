@@ -7,6 +7,7 @@
 #include "common/treelandlogging.h"
 #include "output/output.h"
 #include "output/outputmanager.h"
+#include "core/surfacepolicycoordinator.h"
 #include "core/waylandserver.h"
 #include "placement/placement.h"
 #include "seat/seatmanager.h"
@@ -539,13 +540,8 @@ void RootSurfaceContainer::addSurface(SurfaceWrapper *surface)
         updateSurfaceOutputs(surface, SurfaceWrapper::OutputsUpdateReason::SurfaceAdded);
     }
 
-    if (auto *server = WaylandServer::instance();
-        server && server->currentMode() == WaylandServer::CurrentMode::LockScreen
-        && surface->type() != SurfaceWrapper::Type::Layer
-        && surface->type() != SurfaceWrapper::Type::LockScreen) {
-        // Every non-exempt surface entering the scene while locked starts hidden.
-        surface->setHiddenByLockScreen(true);
-    }
+    if (auto *server = WaylandServer::instance(); server && server->policyCoordinator())
+        server->policyCoordinator()->refreshSurface(surface);
 
     surface->updateStackingLayer();
 }

@@ -265,6 +265,7 @@ static int run(void) {
 
 	/* 3. Lock the session. */
 	stage = 3;
+	invoke_on_server_thread(session_lock_begin_policy_snapshot, NULL);
 	lock = ext_session_lock_manager_v1_lock(lock_manager);
 	if (!lock) {
 		TEST_ERROR("ext-session-lock failure at stage %u: lock() returned NULL\n", stage);
@@ -403,6 +404,63 @@ static int run(void) {
 			"ext-session-lock failure at stage %u: lock surface wrapper at (%d,%d), "
 			"expected the output origin (%d,%d)\n",
 			stage, srv.wrapper_x, srv.wrapper_y, srv.output_x, srv.output_y);
+		return 1;
+	}
+
+	/* 6. Verify P3 runtime policy invariants against real wrappers. */
+	stage = 6;
+	struct session_lock_policy_check policy = { 0 };
+	invoke_on_server_thread(session_lock_verify_policy_runtime, &policy);
+	if (!policy.atomic_mode_invariant_ok
+	    || policy.lock_refresh_delta != 1
+	    || !policy.lock_surface_enabled_ok
+	    || !policy.panel_disabled_before_refresh
+	    || !policy.panel_disabled_after_scene_refresh
+	    || !policy.opaque_false_add_refreshes_policy
+	    || !policy.can_activate_lock_ok
+	    || !policy.can_activate_panel_blocked
+	    || !policy.request_focus_panel_blocked) {
+		fprintf(stderr,
+			"ext-session-lock policy failure at stage %u: "
+			"atomic=%d refresh_delta=%d lock_enabled=%d panel_before=%d "
+			"panel_after_scene_refresh=%d opaque_false_add=%d "
+			"can_activate_lock=%d can_activate_panel_blocked=%d "
+			"request_focus_blocked=%d\n",
+			stage, policy.atomic_mode_invariant_ok, policy.lock_refresh_delta,
+			policy.lock_surface_enabled_ok, policy.panel_disabled_before_refresh,
+			policy.panel_disabled_after_scene_refresh,
+			policy.opaque_false_add_refreshes_policy,
+			policy.can_activate_lock_ok, policy.can_activate_panel_blocked,
+			policy.request_focus_panel_blocked);
+		return 1;
+	}
+
+	/* 7. Unlock and verify single coalesced refresh plus real mapped window
+	 *    visibility restoration when revoking showOnAllWorkspace on a hidden workspace. */
+	stage = 7;
+	invoke_on_server_thread(session_lock_begin_policy_snapshot, NULL);
+	ext_session_lock_surface_v1_destroy(lock_surface_v1);
+	lock_surface_v1 = NULL;
+	ext_session_lock_v1_unlock_and_destroy(lock);
+	lock = NULL;
+	if (wl_display_roundtrip(conn.display) < 0) {
+		fprintf(stderr, "ext-session-lock failure at stage %u: unlock roundtrip failed\n", stage);
+		return 1;
+	}
+	struct session_lock_unlock_policy_check unlock_check = { 0 };
+	invoke_on_server_thread(session_lock_verify_unlock_policy, &unlock_check);
+	if (!unlock_check.atomic_mode_invariant_ok
+	    || unlock_check.unlock_refresh_delta != 1
+	    || !unlock_check.window_visible_after_unlock
+	    || !unlock_check.hidden_ws_show_on_all_restored) {
+		fprintf(stderr,
+			"ext-session-lock unlock policy failure at stage %u: "
+			"atomic=%d unlock_refresh_delta=%d window_visible=%d "
+			"hidden_ws_show_on_all_restored=%d\n",
+			stage, unlock_check.atomic_mode_invariant_ok,
+			unlock_check.unlock_refresh_delta,
+			unlock_check.window_visible_after_unlock,
+			unlock_check.hidden_ws_show_on_all_restored);
 		return 1;
 	}
 

@@ -10,6 +10,8 @@
 #include "common/treelandlogging.h"
 #include "core/qmlengine.h"
 #include "core/rootsurfacecontainer.h"
+#include "core/surfacepolicy.h"
+#include "core/surfacepolicycoordinator.h"
 #include "output/output.h"
 #include "placement/placement.h"
 #include "core/waylandserver.h"
@@ -737,6 +739,8 @@ void SurfaceWrapper::convertToNormalSurface(WToplevelSurface *shellSurface, Type
 
     // Call setup() to initialize surfaceItem related features
     setup();
+    if (auto *server = WaylandServer::instance(); server && server->policyCoordinator())
+        server->policyCoordinator()->refreshSurface(this);
 }
 
 void SurfaceWrapper::setParent(QQuickItem *item)
@@ -1852,7 +1856,7 @@ bool SurfaceWrapper::renderingEnabled() const { return m_renderingEnabled; }
 
 void SurfaceWrapper::syncRenderingState()
 {
-    setEnabled(m_renderingEnabled);
+    updateEffectiveEnabled();
     if (!m_surfaceItem)
         return;
     auto flags = m_surfaceItem->flags();
@@ -1902,12 +1906,25 @@ void SurfaceWrapper::suspendAnimations()
         deleteLater();
 }
 
+void SurfaceWrapper::setInputAllowed(bool allowed)
+{
+    if (m_inputAllowed == allowed)
+        return;
+    m_inputAllowed = allowed;
+    updateEffectiveEnabled();
+}
+
+void SurfaceWrapper::updateEffectiveEnabled()
+{
+    QQuickItem::setEnabled(computeSurfaceEffectiveEnabled(m_renderingEnabled, m_inputAllowed));
+}
+
 void SurfaceWrapper::setRenderingEnabled(bool enabled)
 {
     QScopedValueRollback<bool> visibilityChanging(m_sessionVisibilityChanging, true);
     const bool changed = m_renderingEnabled != enabled;
     m_renderingEnabled = enabled;
-    setEnabled(enabled);
+    updateEffectiveEnabled();
     if (!enabled)
         setVisible(false);
     syncRenderingState();
@@ -1920,18 +1937,24 @@ void SurfaceWrapper::setRenderingEnabled(bool enabled)
 
 bool SurfaceWrapper::expectedVisible() const
 {
-    if (m_wrapperAboutToRemove)
-        return false;
-    const bool mapped = surface() && surface()->mapped();
     // A pure splash must not depend on its child's effective visibility:
     // hiding this wrapper also hides that child, preventing later restoration.
     const bool splash = m_prelaunchSplash
         && (m_type == Type::SplashScreen || m_prelaunchSplash->isVisible());
-    const bool hasInputPopupParent = (m_type != Type::InputPopup || m_parentSurface != nullptr);
-    return m_renderingEnabled && !(m_hideByWorkspace && !showOnAllWorkspace())
-        && !isMinimized() && (mapped || splash)
-        && m_socketEnabled && m_hideByshowDesk && !m_confirmHideByLockScreen
-        && !m_hiddenByLockScreen && hasInputPopupParent;
+    SurfaceVisibilityInputs in;
+    in.aboutToRemove = m_wrapperAboutToRemove;
+    in.renderingEnabled = m_renderingEnabled;
+    in.mapped = surface() && surface()->mapped();
+    in.splashVisible = splash;
+    in.minimized = isMinimized();
+    in.hiddenByWorkspace = m_hideByWorkspace;
+    in.showOnAllWorkspace = showOnAllWorkspace();
+    in.hideByShowDesk = m_hideByshowDesk;
+    in.socketEnabled = m_socketEnabled;
+    in.confirmHideByLockScreen = m_confirmHideByLockScreen;
+    in.hiddenByLockScreen = m_hiddenByLockScreen;
+    in.hasInputPopupParent = (m_type != Type::InputPopup || m_parentSurface != nullptr);
+    return computeSurfaceVisible(in);
 }
 
 void SurfaceWrapper::updateVisible()
@@ -4386,8 +4409,8 @@ void SurfaceWrapper::setSurfaceRole(SurfaceRole role)
     // Privileged overlay is exempt from workspace hiding (scene-level window).
     setShowOnAllWorkspace(role == SurfaceRole::PrivilegedOverlay);
     updateStackingLayer();
-    if (auto *server = WaylandServer::instance())
-        setHiddenByLockScreen(server->currentMode() == WaylandServer::CurrentMode::LockScreen);
+    if (auto *server = WaylandServer::instance(); server && server->policyCoordinator())
+        server->policyCoordinator()->refreshSurface(this);
 
     if (wasAlwaysOnTop != alwaysOnTop())
         Q_EMIT alwaysOnTopChanged(alwaysOnTop());

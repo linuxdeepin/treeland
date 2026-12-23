@@ -102,16 +102,7 @@ void LockScreen::setVisible(bool visible)
         return;
     m_rootItem->setVisible(visible);
     m_rootItem->setEnabled(visible);
-    // Lock surface wrappers are root-level siblings now; hide them explicitly
-    // whenever the lock-screen UI hides so a stale surface cannot stay visible
-    // during lock/unlock transitions.
-    if (m_root) {
-        const auto surfaces = m_root->surfaces();
-        for (SurfaceWrapper *surface : surfaces) {
-            if (surface && surface->type() == SurfaceWrapper::Type::LockScreen)
-                surface->setHiddenByLockScreen(!visible);
-        }
-    }
+    Q_EMIT visibleChanged(visible);
 }
 
 void LockScreen::lock()
@@ -424,7 +415,6 @@ void LockScreen::onLockSurfaceAdded(WSessionLockSurface *surface)
     wrapper->setPosition(outputItem->position());
 
     m_root->addSurface(wrapper);
-    wrapper->setHiddenByLockScreen(!isVisible());
     wrapper->setInitialized(true);
 
     // Lock surfaces have no Activate capability, so ask for focus directly
@@ -507,14 +497,13 @@ void LockScreen::onExternalUnlock() {
         qCCritical(lcTlShell) << "Session lock identified as unlocked but screen is not externally locked?";
         return;
     }
-    setVisible(false);
     for (auto &[_, surface] : m_lockSurfaces) {
         surface.reset();
     }
     m_fallbackItems.clear();
     m_sessionLock = nullptr;
-    Q_EMIT unlock();
-    // After finishLockScreenTransition() so the snapshot wins over its generic restore.
+    Q_EMIT unlockAndHide();
+    // After finishUnlock() so the snapshot wins over its generic restore.
     restoreLockedSessionFocus();
 }
 

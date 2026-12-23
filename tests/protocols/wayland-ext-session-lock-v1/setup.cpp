@@ -5,9 +5,13 @@
 #include "core/waylandserver.h"
 #include "core/rootsurfacecontainer.h"
 #include "core/shellhandler.h"
+#include "core/surfacepolicycoordinator.h"
 #include "output/output.h"
 #include "surface/surfacelistmodel.h"
 #include "surface/surfacewrapper.h"
+#include "surface/seatsurfacemanager.h"
+#include "workspace/workspace.h"
+#include "workspace/workspacemodel.h"
 #include "lockscreen/lockscreen.h"
 #include "lockscreen/lockscreenmanager.h"
 #include "greeter/greeterproxy.h"
@@ -27,6 +31,8 @@ WSessionLockManager *g_manager = nullptr;
 WSessionLock *g_lock = nullptr;
 // The client's exclusive-zone panel (top layer surface).
 SurfaceWrapper *g_panelWrapper = nullptr;
+bool g_atomicModeInvariantOk = true;
+uint64_t g_refreshCountBeforeLock = 0;
 
 // Session lock surfaces are created by LockScreen, not by ShellHandler, so the
 // wrapper is looked up in the flat root registry by type.
@@ -63,6 +69,23 @@ void protocol_test_setup(WaylandServer *server)
                              g_lock = lock;
                          });
     }
+
+    QObject::connect(server,
+                     &WaylandServer::currentModeChanged,
+                     server,
+                     [server] {
+                         if (server->currentMode() == WaylandServer::CurrentMode::LockScreen
+                             && server->isWorkspaceVisible()) {
+                             g_atomicModeInvariantOk = false;
+                         }
+                         if (server->currentMode() == WaylandServer::CurrentMode::Normal
+                             && !server->isWorkspaceVisible()) {
+                             g_atomicModeInvariantOk = false;
+                         }
+                     });
+
+    if (auto *policy = server->policyCoordinator())
+        g_refreshCountBeforeLock = policy->refreshAllCount();
 
     // Same capture pattern as the wlr-layer-shell test: keep the wrapper the
     // production path created for the client's panel layer surface.
@@ -170,4 +193,124 @@ void session_lock_read_window_state(void *data)
         state->window_hidden = !surface->isVisible();
         break;
     }
+}
+
+void session_lock_begin_policy_snapshot(void *data)
+{
+    Q_UNUSED(data)
+    g_atomicModeInvariantOk = true;
+    if (auto *server = WaylandServer::instance(); server && server->policyCoordinator())
+        g_refreshCountBeforeLock = server->policyCoordinator()->refreshAllCount();
+}
+
+void session_lock_verify_policy_runtime(void *data)
+{
+    auto *res = static_cast<session_lock_policy_check *>(data);
+    *res = session_lock_policy_check {};
+
+    auto *server = WaylandServer::instance();
+    auto *root = server ? server->rootSurfaceContainer() : nullptr;
+    auto *policy = server ? server->policyCoordinator() : nullptr;
+    auto *lock = lockWrapper();
+    if (!server || !root || !policy || !g_panelWrapper || !lock)
+        return;
+
+    res->atomic_mode_invariant_ok = g_atomicModeInvariantOk ? 1 : 0;
+    res->lock_refresh_delta = static_cast<int>(policy->refreshAllCount() - g_refreshCountBeforeLock);
+    res->lock_surface_enabled_ok = lock->isEnabled() ? 1 : 0;
+
+    // 1. Regression guard for SurfaceWrapper::syncRenderingState(): triggering
+    //    SessionScene::refresh() via typeChanged must not re-enable a surface
+    //    whose inputAllowed is false while locked.
+    res->panel_disabled_before_refresh = !g_panelWrapper->isEnabled() ? 1 : 0;
+    Q_EMIT g_panelWrapper->typeChanged();
+    res->panel_disabled_after_scene_refresh = !g_panelWrapper->isEnabled() ? 1 : 0;
+
+    // 2. Regression guard for WorkspaceModel::addSurface() when !m_opaque:
+    //    adding a surface to a non-opaque model must apply both opacity and
+    //    the full SurfacePolicyCoordinator refresh.
+    if (auto *ws = server->workspace(); ws && ws->current()) {
+        WorkspaceModel *model = ws->current();
+        const bool wasOpaque = model->opaque();
+        model->setOpaque(false);
+        auto *splash = new SurfaceWrapper(server->qmlEngine(),
+                                          root,
+                                          QSize(100, 100),
+                                          QStringLiteral("policy-test"),
+                                          nullptr,
+                                          Qt::white);
+        model->addSurface(splash);
+        res->opaque_false_add_refreshes_policy =
+            (qFuzzyCompare(splash->opacity(), 0.0)
+             && splash->isHiddenByLockScreen()
+             && !splash->isEnabled())
+                ? 1
+                : 0;
+        model->removeSurface(splash);
+        model->setOpaque(wasOpaque);
+        splash->destroy();
+    }
+
+    // 3. Admission check coverage on canActivateSurface() and requestKeyboardFocus().
+    res->can_activate_lock_ok = policy->canActivateSurface(lock) ? 1 : 0;
+    res->can_activate_panel_blocked = policy->canActivateSurface(g_panelWrapper) ? 0 : 1;
+    server->requestKeyboardFocus(g_panelWrapper);
+    auto *seatContainer = root->getSeatContainerOrDefault(server->seat());
+    res->request_focus_panel_blocked =
+        (!seatContainer || seatContainer->keyboardFocusSurface() != g_panelWrapper) ? 1 : 0;
+}
+
+void session_lock_verify_unlock_policy(void *data)
+{
+    auto *res = static_cast<session_lock_unlock_policy_check *>(data);
+    *res = session_lock_unlock_policy_check {};
+
+    auto *server = WaylandServer::instance();
+    auto *root = server ? server->rootSurfaceContainer() : nullptr;
+    auto *policy = server ? server->policyCoordinator() : nullptr;
+    if (!server || !root || !policy)
+        return;
+
+    res->atomic_mode_invariant_ok = g_atomicModeInvariantOk ? 1 : 0;
+    res->unlock_refresh_delta =
+        static_cast<int>(policy->refreshAllCount() - g_refreshCountBeforeLock);
+
+    SurfaceWrapper *toplevel = nullptr;
+    for (SurfaceWrapper *surface : root->surfaces()) {
+        if (surface && surface->type() == SurfaceWrapper::Type::XdgToplevel
+            && surface->surface() && surface->surface()->mapped()) {
+            toplevel = surface;
+            break;
+        }
+    }
+    if (!toplevel)
+        return;
+
+    res->window_visible_after_unlock = (toplevel->isVisible() && toplevel->isEnabled()) ? 1 : 0;
+
+    auto *ws = server->workspace();
+    auto *model = (ws && toplevel->workspaceId() != -1) ? ws->modelFromId(toplevel->workspaceId()) : nullptr;
+    if (!model)
+        return;
+
+    const bool wasVisible = model->visible();
+    const bool wasOnAll = toplevel->showOnAllWorkspace();
+    model->setVisible(false);
+    const bool hiddenOnInactiveWs = !toplevel->isVisible();
+    toplevel->setShowOnAllWorkspace(true);
+    const bool visibleWithShowOnAll = toplevel->isVisible();
+    policy->refreshSurface(toplevel);
+    const bool stillVisibleAfterRefresh = toplevel->isVisible();
+    toplevel->setShowOnAllWorkspace(false);
+    const bool rehiddenAfterRevoke = !toplevel->isVisible();
+
+    toplevel->setShowOnAllWorkspace(wasOnAll);
+    model->setVisible(wasVisible);
+    const bool restored = toplevel->isVisible() == wasVisible;
+
+    res->hidden_ws_show_on_all_restored =
+        (hiddenOnInactiveWs && visibleWithShowOnAll && stillVisibleAfterRefresh
+         && rehiddenAfterRevoke && restored)
+            ? 1
+            : 0;
 }

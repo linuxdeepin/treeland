@@ -7,6 +7,7 @@
 #include "lockscreen/lockscreenmanager.h"
 #include "showdesktop/showdesktop.h"
 #include "surfaceprotocolcontroller.h"
+#include "surfacepolicycoordinator.h"
 #include "focuscontroller.h"
 #include "input/compositorinputfilter.h"
 #include "input/gesturemanager.h"
@@ -130,6 +131,7 @@ WaylandServer::WaylandServer(QObject *parent)
     m_dragController = new DragController(m_seatManager, this);
 
     m_lockScreenManager = new LockScreenManager(this);
+    m_policyCoordinator = new SurfacePolicyCoordinator(this);
     m_surfaceProtocols = new SurfaceProtocolController(this);
 
     TreelandRemoteSource::initialize(m_globalConfig, this);
@@ -146,6 +148,8 @@ WaylandServer::WaylandServer(QObject *parent)
 WaylandServer::~WaylandServer()
 {
     Q_ASSERT(m_instance == this);
+    if (m_policyCoordinator)
+        m_policyCoordinator->shutdown();
     teardown();
 
     m_captureManager->teardown();
@@ -231,26 +235,6 @@ void WaylandServer::syncPaletteTypeWithWindowColorScheme(int32_t colorScheme)
                                   << ", fallback to light.";
         guiHelper->setPaletteType(Dtk::Gui::DGuiApplicationHelper::LightType);
         break;
-    }
-}
-
-void WaylandServer::setWorkspaceVisible(bool visible)
-{
-    RootSurfaceContainer::StackingUpdateBlocker blocker(m_rootSurfaceContainer);
-    // Workspaces are pure logic objects now; visibility is a per-wrapper flag.
-    // Lock-screen hiding must not reuse setHideByLockScreen() because that
-    // resets MappedOrSplash / focus state and breaks unlocking focus restore.
-    const bool hide = !visible || m_currentMode == CurrentMode::LockScreen;
-    for (auto *surface : std::as_const(m_rootSurfaceContainer->surfaces())) {
-        if (surface->type() == SurfaceWrapper::Type::Layer) {
-            surface->setHideByLockScreen(hide);
-        } else if (surface->type() == SurfaceWrapper::Type::LockScreen) {
-            // Session-lock surfaces are owned by LockScreen::setVisible(); do
-            // not race it from here.
-            continue;
-        } else {
-            surface->setHiddenByLockScreen(hide);
-        }
     }
 }
 
@@ -854,9 +838,13 @@ void WaylandServer::prepareLockScreenTransition(bool isShutdownView)
     if (isShutdownView) {
         return;
     }
-    setCurrentMode(CurrentMode::LockScreen);
+    const bool wasVisible = m_workspaceVisible;
+    m_workspaceVisible = false;
+    if (m_currentMode != CurrentMode::LockScreen)
+        setCurrentMode(CurrentMode::LockScreen);
+    else if (wasVisible && m_policyCoordinator)
+        m_policyCoordinator->refreshAll();
     cancelShowDesktop();
-    setWorkspaceVisible(false);
 }
 
 WSeat *WaylandServer::seat() const
@@ -1108,19 +1096,33 @@ void WaylandServer::showSwitchUser()
     m_lockScreenManager->showSwitchUser();
 }
 
-void WaylandServer::finishLockScreenTransition()
+void WaylandServer::endLockScreenMode()
 {
-    setCurrentMode(CurrentMode::Normal);
-    setWorkspaceVisible(true);
+    const bool wasVisible = m_workspaceVisible;
+    m_workspaceVisible = true;
+    if (m_currentMode != CurrentMode::Normal)
+        setCurrentMode(CurrentMode::Normal);
+    else if (!wasVisible && m_policyCoordinator)
+        m_policyCoordinator->refreshAll();
 #ifdef EXT_SESSION_LOCK_V1
     setNoAnimation(false);
 #endif
+}
+
+void WaylandServer::restorePostLockFocus()
+{
     if (auto *surface = activatedSurface()) {
         if (surface->hasFocusCapability())
             requestKeyboardFocus(surface, Qt::NoFocusReason);
     } else {
         activateSurface(workspace()->current()->latestActiveSurface(), Qt::NoFocusReason);
     }
+}
+
+void WaylandServer::finishLockScreenTransition()
+{
+    endLockScreenMode();
+    restorePostLockFocus();
 }
 
 WXdgOutputManager *WaylandServer::installDesktopProtocols(QmlEngine *engine)

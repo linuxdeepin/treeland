@@ -56,6 +56,8 @@ public:
 
 Q_SIGNALS:
     void unlock();
+    void unlockAndHide();
+    void visibleChanged(bool visible);
 
 public Q_SLOTS:
     void onAnimationPlayed();

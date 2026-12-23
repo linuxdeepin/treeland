@@ -52,6 +52,7 @@ class SurfaceWrapper : public QQuickItem
     friend class ShellHandler;
     friend class SessionPrelaunch;
     friend class SessionScene;
+    friend class SurfacePolicyCoordinator;
     friend class LockScreen;
     friend class SurfaceWindowTransition;
     friend class RootSurfaceContainer;
@@ -663,7 +664,9 @@ private:
     void updateBoundingRect();
     bool expectedVisible() const;
     void updateVisible();
+    void updateEffectiveEnabled();
     void setRenderingEnabled(bool enabled);
+    void setInputAllowed(bool allowed);
     void syncRenderingState();
     void suspendAnimations();
     void retireAnimation(QPointer<QQuickItem> &animation);
@@ -871,6 +874,7 @@ private:
 
     bool m_socketEnabled{ false };
     bool m_renderingEnabled{ false };
+    bool m_inputAllowed{ true };
     bool m_sessionVisibilityChanging{ false };
     bool m_liveSuppressed{ false };
     bool m_windowAnimationEnabled{ true };
