@@ -15,9 +15,6 @@ Item {
     // How long the closing window's picture takes to disappear. Every slot and
     // layer around it keeps using aniDuration; only the picture goes early.
     property int closeContentDuration: 100
-    // How long the pointer may sit outside the dock and the popover before the
-    // popover closes on its own.
-    property int leaveCloseDelay: 100
     // Gap between two slots; the highlight frame is drawn in it.
     property int spacing: PopoverStyle.previewSpacing
 
@@ -58,27 +55,6 @@ Item {
     onTooltipSurfaceChanged: tooltipPresent.applySurface(root.tooltipSurface)
 
     property bool isShowing: false
-
-    function containsPoint(rect, point) {
-        return point.x >= rect.x && point.x < rect.x + rect.width
-            && point.y >= rect.y && point.y < rect.y + rect.height
-    }
-
-    readonly property bool pointerOverDockOrPreview: {
-        if (!root.isShowing || !root.target || !root.parent)
-            return false
-
-        const position = WaylandServer.rootSurfaceContainer.cursor.position
-        const point = root.parent.mapFromGlobal(position.x, position.y)
-        return root.containsPoint(root.target, point)
-            || root.containsPoint(surface, point)
-    }
-
-    Timer {
-        running: root.isShowing && !root.pointerOverDockOrPreview
-        interval: root.leaveCloseDelay
-        onTriggered: root.close()
-    }
 
     // The three are peers: the frame holds whichever one was asked for, and a
     // switch between any two is a hand-over, not a mode change.
