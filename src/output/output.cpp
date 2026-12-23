@@ -632,6 +632,11 @@ void Output::activate()
     // needs this signal to render next frame. Because the frame signal
     // may be emitted before WOutputRenderWindow::attach, if no commit here,
     // WOutputRenderWindow will ignore this output on render.
+    // _Enabled records that treeland has driven this WOutput at least once: it
+    // lives on the WOutput, not on this wrapper, so it survives a mirror/extension
+    // rebuild. It is deliberately not isActive(): a replacement wrapper starts out
+    // active when the WOutput is already lit, yet its fresh viewport still needs
+    // this commit to get attached.
     const bool cachedEnabled = native->property("_Enabled").toBool();
     const bool outputEnabled = wlrOutput->enabled;
     if (!cachedEnabled || !outputEnabled) {
@@ -688,6 +693,27 @@ void Output::deactivate()
     }
 
     setActive(false);
+}
+
+bool Output::setPoweredOn(bool on)
+{
+    auto *native = output();
+    if (!native)
+        return false;
+
+    if (native->isEnabled() == on)
+        return true;
+
+    WOutputStateGuard state;
+    wlr_output_state_set_enabled(state.get(), on);
+    if (!wlr_output_commit_state(native->handle(), state.get())) {
+        qCWarning(lcTlOutput) << "Failed to power" << (on ? "on" : "off")
+                              << "output" << native->name();
+        return false;
+    }
+
+    qCInfo(lcTlOutput) << "Powered" << (on ? "on" : "off") << "output" << native->name();
+    return true;
 }
 
 void Output::updateOutputHardwareLayers()

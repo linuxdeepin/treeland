@@ -946,22 +946,21 @@ void OutputManager::backendStarted()
 void OutputManager::wakePoweredOffOutputs()
 {
     for (auto *output : std::as_const(m_outputs)) {
-        auto *native = output ? output->output() : nullptr;
-        if (!native)
+        // Sleeping means exactly "still part of the desktop, panel off". An output
+        // that left the desktop is not asleep and must not be woken here; one that
+        // is already lit has nothing to do.
+        if (!output || !output->isActive() || output->isEnabled())
             continue;
-        auto *wlrOutput = native->handle();
-        if (wlrOutput->enabled || !wlrOutput->current_mode
-            || !m_powerOffOutputs.contains(wlrOutput)) {
+        // A wake commit only carries enabled=true, so the mode has to be there
+        // already. current_mode survives a DPMS off and is null only until the
+        // output has been driven once; wlroots rejects an enable commit without a
+        // mode, and this runs on every input event.
+        if (!output->output()->handle()->current_mode)
             continue;
-        }
 
-        WOutputStateGuard state;
-        wlr_output_state_set_enabled(state.get(), true);
-        if (!wlr_output_commit_state(wlrOutput, state.get())) {
-            qCWarning(lcTlCore) << "Failed to wake output" << wlrOutput->name;
-            continue;
-        }
-        m_powerOffOutputs.remove(wlrOutput);
+        // Power only: the output stays active, so no activeChanged is emitted and
+        // the layout, the surfaces and the published protocol state are untouched.
+        output->setPoweredOn(true);
     }
 }
 
@@ -1011,8 +1010,6 @@ void OutputManager::outputRemoved(WOutput *output)
     notifyOutputGroupsChanged();
 
     WaylandServer::instance()->wallpaperManager()->removeOutputWallpaper(output->handle());
-
-    m_powerOffOutputs.remove(output->handle());
 
     // The windows that still point at this output are detached by ~Output(), which
     // every deletion path runs. It matters here: workspaceSurfaces() only covers the
@@ -1414,6 +1411,11 @@ void OutputManager::restoreOutputConfig(WAYLIB_SERVER_NAMESPACE::WOutput *output
         return;
     }
 
+    // Commit synchronously instead of staging for the next frame when the output is
+    // dark (no frame loop is running yet) or when treeland has never driven this
+    // WOutput (the mode has to land before anything renders). Not isActive(): the
+    // never-driven case can have the hardware already lit, and that one still has to
+    // commit here rather than a frame later.
     const bool needsInitialEnable = !output->isEnabled() || !output->property("_Enabled").toBool();
     const QPoint targetPos(static_cast<int>(config->x()), static_cast<int>(config->y()));
     if (auto *layout = m_rootContainer->outputLayout()) {
@@ -1434,6 +1436,11 @@ void OutputManager::restoreOutputConfig(WAYLIB_SERVER_NAMESPACE::WOutput *output
             outputObject->activate();
             return;
         }
+        // The saved mode and the enable flag were committed together above, which
+        // bypasses activate(); record the desktop membership it would have recorded.
+        // The commit also set the _Enabled cache, so activate() sees the output as
+        // already driven and does not commit a second time.
+        outputObject->activate();
     } else {
         if (!applySavedOutputState(outputObject,
                                    width,
@@ -1584,10 +1591,11 @@ void OutputManager::enableAllOutputs()
             continue;
         }
 
-        WOutputStateGuard state;
-        wlr_output_state_set_enabled(state.get(), true);
-        const bool ok = wlr_output_commit_state(output->output()->handle(), state.get());
-        if (!ok) {
+        // Every output rejoins the desktop, so this goes through activate(): a bare
+        // enable commit would light the panel while leaving isActive() false, and
+        // every reader would keep treating the output as gone.
+        output->activate();
+        if (!output->isActive()) {
             qCWarning(lcTlOutput) << "Failed to enable output" << output->output()->name();
             continue;
         }
@@ -2095,34 +2103,25 @@ void OutputManager::setGamma(wlr_gamma_control_manager_v1_set_gamma_event *event
 
 void OutputManager::setPowerMode(wlr_output_power_v1_set_mode_event *event)
 {
-    auto *output = event->output;
-    WOutputStateGuard state;
+    auto *woutput = WOutput::fromHandle(event->output);
+    Output *output = woutput ? outputFor(woutput) : nullptr;
+    if (!output)
+        return;
 
+    // DPMS is a power operation, not a topology one: the output keeps its place in
+    // the desktop, so nothing here may go through activate()/deactivate() and the
+    // output groups and published configuration stay exactly as they are.
     switch (event->mode) {
     case ZWLR_OUTPUT_POWER_V1_MODE_OFF:
-        if (m_powerOffOutputs.contains(output) || !output->enabled) {
-            return;
-        }
-        wlr_output_state_set_enabled(state.get(), false);
-        if (!wlr_output_commit_state(output, state.get())) {
-            qCCritical(lcTlCore, "commit failed on output %s", output->name);
-            return;
-        }
-        m_powerOffOutputs.insert(output);
+        output->setPoweredOn(false);
         break;
     case ZWLR_OUTPUT_POWER_V1_MODE_ON:
-        if (!m_powerOffOutputs.remove(output)) {
-            return;
-        }
-        wlr_output_state_set_enabled(state.get(), true);
-        if (!wlr_output_commit_state(output, state.get())) {
-            qCCritical(lcTlCore, "commit failed on output %s", output->name);
-            m_powerOffOutputs.insert(output);
-        }
+        // Powering an output treeland keeps out of the desktop would light a screen
+        // nothing renders to, so only a member of the desktop may be woken.
+        if (output->isActive())
+            output->setPoweredOn(true);
         break;
     }
-
-    notifyOutputGroupsChanged();
 }
 
 void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
