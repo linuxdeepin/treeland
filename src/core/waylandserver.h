@@ -38,6 +38,7 @@
 
 class QJsonObject;
 class SeatUserDConfig;
+class SurfacePolicyCoordinator;
 
 Q_MOC_INCLUDE(<QDBusObjectPath>)
 Q_MOC_INCLUDE(<woutput.h>)
@@ -305,6 +306,8 @@ public:
     // standalone shutdown menu does not hide layer surfaces (desktop icons,
     // dock, panels) via setHideByLockScreen().
     void prepareLockScreenTransition(bool isShutdownView = false);
+    void endLockScreenMode();
+    void restorePostLockFocus();
     void finishLockScreenTransition();
     void setNoAnimation(bool noAnimation);
 
@@ -331,6 +334,8 @@ public:
     // Idle state and inhibit sources, as reported by the treeland-debug
     // ``idle`` command. Never null after initialization.
     IdleManager *idleManager() const { return m_idleManager; }
+    SurfacePolicyCoordinator *policyCoordinator() const { return m_policyCoordinator; }
+    bool isWorkspaceVisible() const { return m_workspaceVisible; }
     void restoreFromShowDesktop(SurfaceWrapper *activeSurface = nullptr);
     void restoreShowDesktopFocus();
 
@@ -418,7 +423,6 @@ private:
     void setActivatedSurface(SurfaceWrapper *newActivateSurface,
                              WSeat *seat = nullptr,
                              bool raise = true);
-    void setWorkspaceVisible(bool visible);
     void updateSurfaceSeatInteraction(SurfaceWrapper *surface, WSeat *seat);
     void switchWorkspaceForSeat(WSeat *seat, int index);
 
@@ -512,6 +516,8 @@ private:
     SurfaceProtocolController *m_surfaceProtocols = nullptr;
     ShowDesktop *m_showDesktop = nullptr;
     LockScreenManager *m_lockScreenManager = nullptr;
+    SurfacePolicyCoordinator *m_policyCoordinator = nullptr;
+    bool m_workspaceVisible = true;
     FocusController *m_focusController = nullptr;
     // Startup filter and relative-pointer transport; user seats use their input channel.
     CompositorInputFilter *m_bootstrapInputFilter = nullptr;

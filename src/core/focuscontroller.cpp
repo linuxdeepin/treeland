@@ -5,6 +5,7 @@
 #include "session/sessionmanager.h"
 #include "session/session.h"
 #include "session/sessionprotocols.h"
+#include "surfacepolicycoordinator.h"
 #include "waylandserver.h"
 #include "showdesktop/showdesktop.h"
 #include "modules/activation-token/activationtokenmanagerinterfacev1.h"
@@ -83,6 +84,11 @@ void FocusController::activateSurface(SurfaceWrapper *wrapper,
         return;
     }
 
+    if (wrapper && m_server->policyCoordinator()
+        && !m_server->policyCoordinator()->canActivateSurface(wrapper)) {
+        return;
+    }
+
     if (!wrapper || wrapper->hasActiveCapability()) {
         setActivatedSurface(wrapper, seat, raise);
     } else {
@@ -105,6 +111,10 @@ void FocusController::forceActivateSurface(SurfaceWrapper *wrapper, Qt::FocusRea
         return;
     if (!wrapper->shellSurface()) {
         qCWarning(lcTlShell) << "Try to force activate a destroyed surface!";
+        return;
+    }
+    if (m_server->policyCoordinator()
+        && !m_server->policyCoordinator()->canActivateSurface(wrapper)) {
         return;
     }
 
@@ -252,6 +262,10 @@ void FocusController::requestKeyboardFocus(SurfaceWrapper *wrapper, Qt::FocusRea
 {
     if (wrapper && !m_server->sessionManager()->isActiveWindow(wrapper))
         return;
+    if (wrapper && m_server->policyCoordinator()
+        && !m_server->policyCoordinator()->canActivateSurface(wrapper)) {
+        return;
+    }
     if (wrapper) {
         // Pop up through parent hierarchy until we find a non-popup surface or grabbed popup
         while (wrapper) {
@@ -265,6 +279,10 @@ void FocusController::requestKeyboardFocus(SurfaceWrapper *wrapper, Qt::FocusRea
         if (!wrapper || !wrapper->hasFocusCapability()) {
             qCDebug(lcTlShell) << "Request keyboard focus for surface without focus capability!"
                                  << "surface =" << wrapper;
+            return;
+        }
+        if (m_server->policyCoordinator()
+            && !m_server->policyCoordinator()->canActivateSurface(wrapper)) {
             return;
         }
     }

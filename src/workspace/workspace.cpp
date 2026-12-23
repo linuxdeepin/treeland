@@ -8,6 +8,7 @@
 #include "common/treelandlogging.h"
 #include "core/rootsurfacecontainer.h"
 #include "output/output.h"
+#include "core/surfacepolicycoordinator.h"
 #include "core/waylandserver.h"
 #include "surface/surfacewrapper.h"
 #include "treelanduserconfig.hpp"
@@ -589,27 +590,42 @@ void Workspace::startPreviewing(SurfaceWrapper *previewingItem)
 {
     if (!isActive() || !ownsSurface(previewingItem))
         return;
+    auto *policy = WaylandServer::instance() ? WaylandServer::instance()->policyCoordinator() : nullptr;
     if (m_previewingItem && m_previewingItem->shellSurface()) {
         // Check shellSurface() since SurfaceWrapper::aboutToBeInvalidated can't make QPointer null
         // in time
-        auto model = modelFromId(m_previewingItem->workspaceId());
-        m_previewingItem->setOpacity(model->opaque() ? 1.0 : 0.0);
-        m_previewingItem->setHideByWorkspace(!model->visible());
+        auto *previous = m_previewingItem.data();
+        auto model = modelFromId(previous->workspaceId());
+        previous->setOpacity(model->opaque() ? 1.0 : 0.0);
+        m_previewingItem = previewingItem;
+        if (policy)
+            policy->refreshSurface(previous);
+        else
+            previous->setHideByWorkspace(!model->visible());
+    } else {
+        m_previewingItem = previewingItem;
     }
-    m_previewingItem = previewingItem;
     current()->setOpaque(false);
     previewingItem->setOpacity(1);
-    previewingItem->setHideByWorkspace(false);
+    if (policy)
+        policy->refreshSurface(previewingItem);
+    else
+        previewingItem->setHideByWorkspace(false);
 }
 
 void Workspace::stopPreviewing()
 {
+    auto *policy = WaylandServer::instance() ? WaylandServer::instance()->policyCoordinator() : nullptr;
     current()->setOpaque(true);
     if (m_previewingItem && m_previewingItem->shellSurface()) {
-        auto model = modelFromId(m_previewingItem->workspaceId());
-        m_previewingItem->setOpacity(model->opaque() ? 1.0 : 0.0);
-        m_previewingItem->setHideByWorkspace(!model->visible());
+        auto *previous = m_previewingItem.data();
+        auto model = modelFromId(previous->workspaceId());
+        previous->setOpacity(model->opaque() ? 1.0 : 0.0);
         m_previewingItem = nullptr;
+        if (policy)
+            policy->refreshSurface(previous);
+        else
+            previous->setHideByWorkspace(!model->visible());
     }
 }
 

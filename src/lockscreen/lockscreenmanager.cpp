@@ -4,6 +4,7 @@
 #include "lockscreenmanager.h"
 #include "core/waylandserver.h"
 #include "core/rootsurfacecontainer.h"
+#include "core/surfacepolicycoordinator.h"
 #include "lockscreen.h"
 #include "greeter/greeterproxy.h"
 #include "session/sessionmanager.h"
@@ -123,8 +124,11 @@ void LockScreenManager::onSessionLock(Session *session)
         return;
 
     const bool wasLocked = m_greeterProxy->isLocked();
-    m_server->prepareLockScreenTransition();
-    Q_EMIT sessionLockStateRequested(true);
+    {
+        SurfacePolicyCoordinator::RefreshBlocker blocker(m_server->policyCoordinator());
+        m_server->prepareLockScreenTransition();
+        Q_EMIT sessionLockStateRequested(true);
+    }
     if (!wasLocked)
         requestSwitchToGreeter();
 #else
@@ -166,6 +170,7 @@ void LockScreenManager::onExtSessionLock(WSessionLock *lock)
         return;
     }
 
+    SurfacePolicyCoordinator::RefreshBlocker blocker(m_server->policyCoordinator());
     m_lockScreen->onExternalLock(lock);
 
     m_server->prepareLockScreenTransition();
@@ -194,15 +199,19 @@ void LockScreenManager::setLockScreenImpl(ILockScreen *impl)
 #if !defined(DISABLE_DDM) || defined(EXT_SESSION_LOCK_V1)
     if (!impl) {
         if (m_lockScreen) {
-            delete m_lockScreen;
-            m_lockScreen = nullptr;
+            delete std::exchange(m_lockScreen, nullptr);
             Q_EMIT lockScreenAvailableChanged();
         }
         return;
     }
 
+    if (m_lockScreen)
+        delete std::exchange(m_lockScreen, nullptr);
+
     m_lockScreen = new LockScreen(impl, m_server->rootContainer(), m_greeterProxy);
     m_lockScreen->setObjectName(QStringLiteral("LockScreenContainer"));
+    connect(m_lockScreen, &LockScreen::visibleChanged,
+            this, &LockScreenManager::lockScreenUiVisibleChanged);
     m_lockScreen->setVisible(false);
 
     m_greeterProxy->setLockScreen(m_lockScreen);
@@ -217,7 +226,9 @@ void LockScreenManager::setLockScreenImpl(ILockScreen *impl)
     }
 
     connect(m_lockScreen, &LockScreen::unlock,
-            m_server, &WaylandServer::finishLockScreenTransition);
+            this, &LockScreenManager::onLockScreenUnlock);
+    connect(m_lockScreen, &LockScreen::unlockAndHide,
+            this, &LockScreenManager::onLockScreenUnlockAndHide);
     Q_EMIT lockScreenAvailableChanged();
     if (CmdLine::ref().useLockScreen()) {
         // Start in the undecided state: make the lock screen surface (wallpaper)
@@ -242,6 +253,7 @@ void LockScreenManager::showLockScreen(bool switchToGreeter)
         return;
     }
 
+    SurfacePolicyCoordinator::RefreshBlocker blocker(m_server->policyCoordinator());
     m_server->prepareLockScreenTransition();
     m_lockScreen->lock();
 
@@ -254,9 +266,43 @@ bool LockScreenManager::isLockScreenAvailable() const
     return m_lockScreen && m_lockScreen->available();
 }
 
+bool LockScreenManager::isLockScreenUiVisible() const
+{
+#if !defined(DISABLE_DDM) || defined(EXT_SESSION_LOCK_V1)
+    return m_lockScreen && m_lockScreen->isVisible();
+#else
+    return false;
+#endif
+}
+
 void LockScreenManager::onLockScreenShutdown()
 {
     showShutdownMenu();
+}
+
+void LockScreenManager::onLockScreenUnlock()
+{
+    finishUnlock(false);
+}
+
+void LockScreenManager::onLockScreenUnlockAndHide()
+{
+    finishUnlock(true);
+}
+
+void LockScreenManager::finishUnlock(bool hideLockScreen)
+{
+    {
+        SurfacePolicyCoordinator::RefreshBlocker blocker(m_server->policyCoordinator());
+#if !defined(DISABLE_DDM) || defined(EXT_SESSION_LOCK_V1)
+        if (hideLockScreen && m_lockScreen)
+            m_lockScreen->setVisible(false);
+#else
+        Q_UNUSED(hideLockScreen)
+#endif
+        m_server->endLockScreenMode();
+    }
+    m_server->restorePostLockFocus();
 }
 
 void LockScreenManager::showShutdownMenu(WaylandServer::ShutdownMenuFocus focus)
@@ -275,6 +321,7 @@ void LockScreenManager::showSwitchUser()
         return;
     }
 
+    SurfacePolicyCoordinator::RefreshBlocker blocker(m_server->policyCoordinator());
     m_server->prepareLockScreenTransition();
     m_lockScreen->switchUser();
 }

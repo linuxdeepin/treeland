@@ -39,6 +39,7 @@ public:
     void setLockScreenImpl(ILockScreen *impl);
     void showLockScreen(bool switchToGreeter = true);
     bool isLockScreenAvailable() const;
+    bool isLockScreenUiVisible() const;
     LockScreen *lockScreen() const { return m_lockScreen; }
     void showShutdownMenu(WaylandServer::ShutdownMenuFocus focus =
                               WaylandServer::ShutdownMenuFocus::None);
@@ -50,14 +51,18 @@ public:
 Q_SIGNALS:
     // Emitted when the LockScreen implementation becomes available or unavailable.
     void lockScreenAvailableChanged();
+    void lockScreenUiVisibleChanged(bool visible);
     void sessionLockStateRequested(bool locked);
     void sessionRelockRequested(const QString &id);
 
 private Q_SLOTS:
     // The lock screen interface asks for the menu without a focus preference.
     void onLockScreenShutdown();
+    void onLockScreenUnlock();
+    void onLockScreenUnlockAndHide();
 
 private:
+    void finishUnlock(bool hideLockScreen);
     void onSessionLock(Session *session);
     void onSessionUnlock(Session *session);
     void requestSwitchToGreeter();

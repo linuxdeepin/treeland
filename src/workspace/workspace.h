@@ -98,6 +98,7 @@ public:
 
     Q_INVOKABLE void startPreviewing(SurfaceWrapper *previewingItem);
     Q_INVOKABLE void stopPreviewing();
+    SurfaceWrapper *previewingSurface() const { return m_previewingItem.data(); }
 
     void pushActivedSurface(SurfaceWrapper *surface);
     void removeActivedSurface(SurfaceWrapper *surface);

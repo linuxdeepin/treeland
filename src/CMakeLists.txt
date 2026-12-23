@@ -165,6 +165,9 @@ qt_add_qml_module(libtreeland
         core/shellhandler.h
         core/stackingorder.cpp
         core/stackingorder.h
+        core/surfacepolicy.h
+        core/surfacepolicycoordinator.cpp
+        core/surfacepolicycoordinator.h
         core/treelandinit.cpp
         core/waylandserver.cpp
         core/waylandserver.h
