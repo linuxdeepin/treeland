@@ -222,6 +222,7 @@ void ShellHandler::onRootSurfaceAboutToRemove(SurfaceWrapper *surface)
 
 void ShellHandler::updateWrapperParent(SurfaceWrapper *wrapper, WSurface *parentSurface)
 {
+    RootSurfaceContainer::StackingUpdateBlocker blocker(m_rootSurfaceContainer);
     if (wrapper->parentSurface())
         wrapper->parentSurface()->removeSubSurface(wrapper);
 

@@ -116,9 +116,30 @@ public:
     // Global stacking order. Every top-level surface registers here when it is
     // added, and every raise/lower/insert request goes through this table so
     // ordering never depends on childItems() indices.
+    class StackingUpdateBlocker
+    {
+    public:
+        explicit StackingUpdateBlocker(RootSurfaceContainer *root);
+        ~StackingUpdateBlocker();
+        StackingUpdateBlocker(const StackingUpdateBlocker &) = delete;
+        StackingUpdateBlocker &operator=(const StackingUpdateBlocker &) = delete;
+        StackingUpdateBlocker(StackingUpdateBlocker &&) = delete;
+        StackingUpdateBlocker &operator=(StackingUpdateBlocker &&) = delete;
+
+    private:
+        QPointer<RootSurfaceContainer> m_root;
+    };
+
     StackingOrder &stackingOrder() { return m_stackingOrder; }
     const StackingOrder &stackingOrder() const { return m_stackingOrder; }
     void restackSurface(SurfaceWrapper *surface);
+    void beginStackingUpdate();
+    void endStackingUpdate();
+    bool isStackingUpdateBlocked() const;
+    void markSurfaceStackingDirty(SurfaceWrapper *surface,
+                                  StackingDirtyReason reason = StackingDirtyReason::OrderChanged);
+    void markBandStackingDirty(StackingLayer layer);
+    void flushStackingUpdates();
 
 public Q_SLOTS:
     void startMove(SurfaceWrapper *surface);
@@ -132,6 +153,7 @@ Q_SIGNALS:
     void primaryOutputChanged();
     void cursorOutputChanged(Output *output);
     void moveResizeFinised(SurfaceWrapper *surface);
+    void stackingOrderChanged();
 
 public:
     void addSurface(SurfaceWrapper *surface);
@@ -165,6 +187,8 @@ private:
 
     void setupSurfaceRequestHandlers(SurfaceWrapper *surface);
     WSeat *determineSeatForRequest(SurfaceWrapper *surface);
+    void onFlushStackingUpdates(const QSet<StackingLayer> &dirtyBands, bool fullDirty);
+    void syncStackingBand(StackingLayer band);
 
     SurfaceListModel *m_model = nullptr;
     WOutputLayout *m_outputLayout = nullptr;
@@ -177,6 +201,8 @@ private:
     WSurfaceItem *m_dragSurfaceItem = nullptr;
     QPointer<QQuickItem> m_edgeTilePreview;
     StackingOrder m_stackingOrder;
+    StackingUpdateTransaction m_stackingTransaction;
+    QList<QPointer<QObject>> m_lastFlushedOrder;
 
     // Per-seat state management
     QMap<WSeat*, SeatSurfaceManager*> m_seatContainers;

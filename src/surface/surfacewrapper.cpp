@@ -3291,6 +3291,7 @@ void SurfaceWrapper::stackToLast()
     if (!root)
         return;
 
+    RootSurfaceContainer::StackingUpdateBlocker blocker(root);
     if (m_parentSurface) {
         m_parentSurface->stackToLast();
         root->stackingOrder().raiseChild(this);
@@ -3309,6 +3310,7 @@ void SurfaceWrapper::stackToFirst()
     if (!root)
         return;
 
+    RootSurfaceContainer::StackingUpdateBlocker blocker(root);
     if (m_parentSurface) {
         m_parentSurface->stackToFirst();
         root->stackingOrder().lowerChild(this);
@@ -3357,6 +3359,7 @@ void SurfaceWrapper::restackAuxiliaryItemBelow(QQuickItem *item)
 void SurfaceWrapper::addSubSurface(SurfaceWrapper *surface)
 {
     Q_ASSERT(!surface->m_parentSurface);
+    RootSurfaceContainer::StackingUpdateBlocker blocker(rootContainer());
     surface->m_parentSurface = this;
     m_subSurfaces.append(surface);
     surface->updateStackingLayer();
@@ -3371,9 +3374,12 @@ void SurfaceWrapper::addSubSurface(SurfaceWrapper *surface)
 void SurfaceWrapper::removeSubSurface(SurfaceWrapper *surface)
 {
     Q_ASSERT(surface->m_parentSurface == this);
+    RootSurfaceContainer::StackingUpdateBlocker blocker(rootContainer());
     surface->m_parentSurface = nullptr;
-    if (auto *root = rootContainer())
+    if (auto *root = rootContainer()) {
         root->stackingOrder().setParent(surface, nullptr);
+        root->markSurfaceStackingDirty(surface, StackingDirtyReason::ParentChanged);
+    }
     m_subSurfaces.removeOne(surface);
     surface->updateStackingLayer();
     if (surface->m_type == Type::InputPopup)
@@ -4044,8 +4050,11 @@ void SurfaceWrapper::applyStackingLayer()
     m_appliedStackingLayer = layer;
     QQuickItem::setZ(zValue);
     if (root) {
+        RootSurfaceContainer::StackingUpdateBlocker blocker(root);
         if (root->surfaces().contains(this))
             root->restackSurface(this);
+        propagateStackingLayerToSubSurfaces();
+        return;
     }
     propagateStackingLayerToSubSurfaces();
 }
