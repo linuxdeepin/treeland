@@ -70,13 +70,17 @@ PictureControlV2Private::PictureControlV2Private(PictureControlV2 *_q, wl_resour
     , owner(owner)
     , uuid(_uuid)
 {
-    // The uuid must identify a live enabled output at creation time. Otherwise
-    // the object is still created, but v2 requires an immediate result
-    // (invalid_output) instead of the initial values, and the object is inert
-    // from the start: no output model tracking, no recovery.
+    // The uuid must identify an output that is part of the desktop at creation
+    // time. Otherwise the object is still created, but v2 requires an immediate
+    // result (invalid_output) instead of the initial values, and the object is
+    // inert from the start: no output model tracking, no recovery.
+    //
+    // "Part of the desktop" is Output::isActive(), not Output::isEnabled(): DPMS
+    // switches the panel off without taking the output out of the desktop, and
+    // invalid_output is terminal, so treating a sleeping output as invalid would
+    // kill picture control for the rest of the idle cycle and beyond.
     auto *output = WaylandServer::instance()->getOutputByUuid(uuid);
-    auto *native = output ? output->output() : nullptr;
-    if (!native || !native->isEnabled()) {
+    if (!output || !output->isActive()) {
         send_result(commit_result_invalid_output);
         becomeInert();
         return;
@@ -220,13 +224,14 @@ void PictureControlV2Private::commit(Resource *resource)
     // v2: range validation happens on the set_* requests with a fatal protocol
     // error, so a commit only fails for output-related reasons
     // (invalid_output, unsupported, failed).
-    auto *native = controlOutput ? controlOutput->output() : nullptr;
-    if (!native || !native->isEnabled()) {
+    if (!controlOutput || !controlOutput->isActive()) {
         pendingColorTemperature.reset();
         pendingBrightness.reset();
         // invalid_output is the last event this object ever sends: it becomes
-        // permanently inert right after, whether the output was missing from
-        // the start or was unplugged/disabled between two commits.
+        // permanently inert right after, whether the output was missing from the
+        // start or left the desktop (unplugged or disabled) between two commits.
+        // A transient hardware failure is reported as failed instead, so a
+        // sleeping or half-broken output never invalidates the object.
         send_result(commit_result_invalid_output);
         becomeInert();
         return;
@@ -318,9 +323,12 @@ void OutputManagerV2Private::set_primary_output(Resource *resource, const QStrin
 {
     auto *o = WaylandServer::instance()->getOutputByUuid(uuid);
     auto *native = o ? o->output() : nullptr;
-    // v2: an empty or unknown uuid, and a disabled output, are rejected via
-    // primary_output_failed instead of a protocol error.
-    if (!q->isActive() || !native || !native->isEnabled()) {
+    // v2: an empty or unknown uuid, and an output that is not part of the
+    // desktop, are rejected via primary_output_failed instead of a protocol
+    // error. A DPMS-off output still is the primary output, so isActive() rather
+    // than isEnabled() keeps "the screen is primary" and "you may set it as
+    // primary" from contradicting each other.
+    if (!q->isActive() || !o || !o->isActive()) {
         send_primary_output_failed(resource->handle, primary_output_failed_reason_invalid_output);
         return;
     }
@@ -340,9 +348,9 @@ void OutputManagerV2Private::get_picture_control(Resource *resource,
                                                   const QString &uuid)
 {
     // The object is always created, even for an empty or unknown uuid. When the
-    // uuid does not identify a live enabled output, PictureControlV2 reports
-    // result(invalid_output) immediately and becomes permanently inert; the
-    // client must destroy it and call this request again.
+    // uuid does not identify an output that is part of the desktop,
+    // PictureControlV2 reports result(invalid_output) immediately and becomes
+    // permanently inert; the client must destroy it and call this request again.
     auto *picture_control_res = wl_resource_create(resource->client(),
                                                    &treeland_output_picture_control_v2_interface,
                                                    OutputManagerV2::PictureControlInterfaceVersion,

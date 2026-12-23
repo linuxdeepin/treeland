@@ -322,10 +322,8 @@ private Q_SLOTS:
         for (Output *output : std::as_const(outputManager->outputs())) {
             if (!output || output == out1 || !output->output())
                 continue;
-            if (output->output()->isEnabled()) {
-                WOutputStateGuard state;
-                wlr_output_state_set_enabled(state.get(), false);
-                QVERIFY(wlr_output_commit_state(output->output()->handle(), state.get()));
+            if (output->isActive()) {
+                output->deactivate();
             }
             if (layout->outputs().contains(output->output())) {
                 layout->remove(output->output());
@@ -731,11 +729,7 @@ private Q_SLOTS:
         // source out3 (never unrelated out2), keeping config on out1Id.
         out4 = outputManager->findOutputByUuid(out4Uuid);
         QVERIFY(out4 && out4->output());
-        {
-            WOutputStateGuard state;
-            wlr_output_state_set_enabled(state.get(), false);
-            QVERIFY(wlr_output_commit_state(out4->output()->handle(), state.get()));
-        }
+        out4->deactivate();
         groupManager->notifyOutputAvailabilityChanged();
         QTRY_VERIFY_WITH_TIMEOUT(
             [&]() {

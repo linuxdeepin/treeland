@@ -38,7 +38,7 @@ extern "C" bool protocol_test_ready(WaylandServer *server)
 
     for (Output *output : outputs) {
         if (!output || !output->output() || output->uuid().isEmpty()
-            || !output->output()->isEnabled())
+            || !output->isActive())
             return false;
     }
     return true;
@@ -58,11 +58,9 @@ extern "C" void protocol_test_disable_output()
     if (!target || !target->output())
         return;
 
-    struct wlr_output_state state;
-    wlr_output_state_init(&state);
-    wlr_output_state_set_enabled(&state, false);
-    wlr_output_commit_state(target->output()->handle(), &state);
-    wlr_output_state_finish(&state);
+    // Leaving the desktop, not DPMS: the client-facing "disabled" state is
+    // Output::isActive(), so the helper must not poke wlr_output->enabled alone.
+    target->deactivate();
 }
 
 extern "C" void protocol_test_enter_copy_mode(void *data)

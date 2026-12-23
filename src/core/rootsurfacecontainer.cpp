@@ -567,8 +567,7 @@ bool RootSurfaceContainer::isActiveLayoutOutput(const Output *output) const
     if (!output || !output->isSource() || !m_outputLayout)
         return false;
     auto *native = output->output();
-    return native && native->isEnabled()
-        && m_outputLayout->outputs().contains(native);
+    return output->isActive() && m_outputLayout->outputs().contains(native);
 }
 
 void RootSurfaceContainer::updateSurfaceOutputs(SurfaceWrapper *surface,
@@ -578,9 +577,12 @@ void RootSurfaceContainer::updateSurfaceOutputs(SurfaceWrapper *surface,
 
     const auto &allOutputs = m_outputModel->objects();
     int enabledOutputs = 0;
+    QSet<WOutput *> activeOutputs;
     for (auto *output : allOutputs) {
-        if (auto *native = output->output(); native && native->isEnabled())
-            ++enabledOutputs;
+        if (!output->isActive())
+            continue;
+        ++enabledOutputs;
+        activeOutputs.insert(output->output());
     }
 
     if (surface->type() != SurfaceWrapper::Type::Layer) {
@@ -596,8 +598,8 @@ void RootSurfaceContainer::updateSurfaceOutputs(SurfaceWrapper *surface,
         if (outputs.size() != 1) {
             const QRectF geometry = surface->geometry();
             outputs = m_outputLayout->getIntersectedOutputs(geometry.toRect());
-            outputs.removeIf([](WOutput *output) {
-                return !output->isEnabled();
+            outputs.removeIf([&activeOutputs](WOutput *output) {
+                return !activeOutputs.contains(output);
             });
         }
     } else {
