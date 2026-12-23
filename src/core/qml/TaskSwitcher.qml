@@ -235,7 +235,8 @@ Item {
                 readonly property real thumbnailheight: fullheight - titleheight
                 readonly property real titleHMargin: 7
                 readonly property real borderMargin: 4
-                readonly property real vSpacing: 8
+                readonly property real thumbnailSpacing: 14
+                readonly property real vSpacing: thumbnailSpacing / 2
                 readonly property size iconSize: Qt.size(24, 24)
                 readonly property real borderWidth: borderMargin
                 readonly property real delegateMinWidth: 128

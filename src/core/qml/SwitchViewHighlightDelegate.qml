@@ -45,10 +45,10 @@ Item {
     Rectangle {
         anchors {
             fill: parent
-            leftMargin: root.sourceView ? root.sourceView.borderMargin : 0
-            rightMargin: root.sourceView ? 2 * root.sourceView.vSpacing - 3 * root.sourceView.borderMargin : 0
-            topMargin: root.sourceView ? root.sourceView.vMargin / 2 - 2 * root.sourceView.borderMargin : 0
-            bottomMargin: root.sourceView ? root.sourceView.vMargin / 2 - 2 * root.sourceView.borderMargin : 0
+            leftMargin: root.sourceView ? root.sourceView.thumbnailSpacing / 2 - root.sourceView.borderWidth : 0
+            rightMargin: root.sourceView ? root.sourceView.thumbnailSpacing / 2 - root.sourceView.borderWidth : 0
+            topMargin: root.sourceView ? root.sourceView.vMargin / 2 - root.sourceView.borderWidth : 0
+            bottomMargin: root.sourceView ? root.sourceView.vMargin / 2 - root.sourceView.borderWidth : 0
         }
         color: "transparent"
         radius: root.sourceView ? root.sourceView.radius : 0
