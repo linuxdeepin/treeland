@@ -195,7 +195,6 @@ bool WOutputHelper::commit()
     if (Q_UNLIKELY(d->extraState)) {
         // State-only commit: Use only extraState (no buffer/damage from internal state)
         // Finish the internal state as we're not using it
-        wlr_output_state_finish(&state);
         wlr_output_state_copy(&state, d->extraState.get());
     }
 
