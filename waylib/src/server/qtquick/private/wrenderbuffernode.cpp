@@ -1285,6 +1285,8 @@ WRenderBufferNode *WRenderBufferNode::createSoftwareNode(QQuickItem *item)
 
 QRectF WRenderBufferNode::rect() const
 {
+    if (!m_item)
+        return QRectF();
     return QRectF(0, 0, m_item->width(), m_item->height());
 }
 
