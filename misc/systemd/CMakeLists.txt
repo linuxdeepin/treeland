@@ -33,6 +33,7 @@ configure_file("treeland.service.in" "treeland.service" IMMEDIATE @ONLY)
 
 install(FILES ${SERVICES} DESTINATION ${SYSTEMD_USER_UNIT_DIR})
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/treeland.service DESTINATION ${SYSTEMD_SYSTEM_UNIT_DIR})
+install(FILES user@.service.d/treeland.conf DESTINATION ${SYSTEMD_SYSTEM_UNIT_DIR}/user@.service.d)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/treeland-session-helper.service DESTINATION ${SYSTEMD_USER_UNIT_DIR})
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/treeland-screensaver.service DESTINATION ${SYSTEMD_USER_UNIT_DIR})
 

@@ -6,6 +6,7 @@
 #include "QDBusContext"
 #include "core/waylandserver.h"
 #include <QDBusObjectPath>
+#include <QList>
 #include <QObject>
 #include <memory>
 #include <QQmlEngine>
@@ -311,6 +312,10 @@ private Q_SLOTS:
 
     /** @brief Listener for org.freedesktop.login1.Manager.PrepareForSleep */
     void onPrepareForSleep(bool preparing);
+
+    /** @brief Defer session removal while logind reports shutdown in progress */
+    void onPrepareForShutdown(bool preparing);
+    void onPreparingForShutdownQueried(QDBusPendingCallWatcher *watcher);
 Q_SIGNALS:
     void informationMessage(const QString &message);
 
@@ -415,6 +420,11 @@ private:
     // Property values //
     /////////////////////
 
+    struct DeferredSessionRemoval {
+        QString id;
+        QDBusObjectPath path;
+    };
+
     QLocalSocket *m_socket{ nullptr };
     LockScreen *m_lockScreen{ nullptr };
 
@@ -434,6 +444,9 @@ private:
     QString m_authenticationUser;
     bool m_showShutdownView { false };
     bool m_preparingForSleep { false };
+    bool m_preparingForShutdown { false };
+    bool m_preparingForShutdownFromSignal { false };
+    QList<DeferredSessionRemoval> m_deferredSessionRemovals;
     WaylandServer::ShutdownMenuFocus m_shutdownMenuFocus { WaylandServer::ShutdownMenuFocus::None };
     bool m_showAnimation    { true  };
     bool m_hasActiveSession { false };
