@@ -222,13 +222,12 @@ void Output::updatePositionFromLayout()
         return;
     }
 
-    auto *layoutOutput = wlr_output_layout_get(layout->handle(), native->handle());
-    if (!layoutOutput) {
+    const auto pos = layout->position(native);
+    if (!pos) {
         return;
     }
 
-    QPointF pos(layoutOutput->x, layoutOutput->y);
-    m_item->setPosition(pos);
+    m_item->setPosition(*pos);
 }
 
 QQuickItem *Output::debugMenuBar() const

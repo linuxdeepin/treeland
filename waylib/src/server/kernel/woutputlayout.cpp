@@ -101,6 +101,18 @@ void WOutputLayout::autoAdd(WOutput *output)
     d->doAdd(output);
 }
 
+std::optional<QPoint> WOutputLayout::position(WOutput *output) const
+{
+    if (!output || !output->handle()) {
+        return std::nullopt;
+    }
+    auto *layoutOutput = wlr_output_layout_get(handle(), output->handle());
+    if (!layoutOutput) {
+        return std::nullopt;
+    }
+    return QPoint(layoutOutput->x, layoutOutput->y);
+}
+
 void WOutputLayout::move(WOutput *output, const QPoint &pos)
 {
     W_D(WOutputLayout);

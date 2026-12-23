@@ -798,6 +798,158 @@ private Q_SLOTS:
         QCOMPARE(server->globalConfig()->primaryOutputId(), out1Id);
     }
 
+    void singleOutputTopologyNormalizedAndRestored()
+    {
+        auto *server = WaylandServer::instance();
+        auto *outputManager = server->outputHardware();
+        auto *root = server->rootSurfaceContainer();
+        auto *layout = root ? root->outputLayout() : nullptr;
+        auto *configManager = DConfigManager::instance();
+        auto *groupManager = find_server_interface<OutputGroupManagerInterfaceV1>(server);
+        QVERIFY(server && outputManager && root && layout && configManager && groupManager);
+
+        for (const auto &group : groupManager->effectiveGroups())
+            groupManager->dissolveGroup(group.name);
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+        server->globalConfig()->setSingleOutputId(QString());
+        server->globalConfig()->setPrimaryOutputId(QString());
+        flushConfig(server->globalConfig());
+
+        // Disable and remove the baseline outputs so the layout contains only
+        // the two saved outputs under test.
+        for (Output *base : std::as_const(outputManager->outputs())) {
+            if (!base || !base->output())
+                continue;
+            if (base->output()->isEnabled()) {
+                WOutputStateGuard state;
+                wlr_output_state_set_enabled(state.get(), false);
+                QVERIFY(wlr_output_commit_state(base->output()->handle(), state.get()));
+            }
+            if (layout->outputs().contains(base->output()))
+                layout->remove(base->output());
+        }
+        QCOMPARE(layout->outputs().size(), 0);
+
+        const QString topId = QStringLiteral("StartupNormSN-TOP");
+        const QString botId = QStringLiteral("StartupNormSN-BOT");
+        const QString topUuid = QStringLiteral("00000000-0000-0000-0000-000000000201");
+        const QString botUuid = QStringLiteral("00000000-0000-0000-0000-000000000202");
+
+        auto *cfgTop = configManager->outputConfig(topId);
+        auto *cfgBot = configManager->outputConfig(botId);
+        QVERIFY(waitForConfigReady(cfgTop) && waitForConfigReady(cfgBot));
+
+        cfgTop->setUuid(topUuid);
+        cfgTop->setWidth(1920);
+        cfgTop->setHeight(1080);
+        cfgTop->setRefresh(60000);
+        cfgTop->setScale(1.0);
+        cfgTop->setTransform(WL_OUTPUT_TRANSFORM_NORMAL);
+        cfgTop->setX(0);
+        cfgTop->setY(0);
+
+        cfgBot->setUuid(botUuid);
+        cfgBot->setWidth(1920);
+        cfgBot->setHeight(1080);
+        cfgBot->setRefresh(60000);
+        cfgBot->setScale(1.0);
+        cfgBot->setTransform(WL_OUTPUT_TRANSFORM_NORMAL);
+        cfgBot->setX(0);
+        cfgBot->setY(1080);
+        flushConfig(cfgTop);
+        flushConfig(cfgBot);
+
+        WOutput *wtop = addHeadlessOutputWithIdentity("StartupNorm", "SN-TOP", 1920, 1080);
+        WOutput *wbot = addHeadlessOutputWithIdentity("StartupNorm", "SN-BOT", 1920, 1080);
+        QVERIFY(wtop && wbot);
+
+        Output *top = outputManager->outputFor(wtop);
+        Output *bot = outputManager->outputFor(wbot);
+        QVERIFY(top && bot);
+        QCOMPARE(layout->outputs().size(), 2);
+        QCOMPARE(top->geometry().topLeft(), QPointF(0, 0));
+        QCOMPARE(bot->geometry().topLeft(), QPointF(0, 1080));
+
+        // 1. Unplug top: sole remaining bot must sit at (0, 0) while keeping its
+        // persisted multi-screen (0, 1080) coordinate intact.
+        m_extraWOutputs.removeOne(wtop);
+        wlr_output_destroy(wtop->handle());
+        wtop = nullptr;
+        QTRY_COMPARE_WITH_TIMEOUT(layout->outputs().size(), 1, 5s);
+        QCOMPARE(bot->geometry().topLeft(), QPointF(0, 0));
+        QCOMPARE(cfgBot->x(), 0LL);
+        QCOMPARE(cfgBot->y(), 1080LL);
+
+        // 2. Plugging and unplugging an unsaved temporary output must not drift
+        // bot away from (0, 0) or overwrite its saved position.
+        WOutput *wtmp = addHeadlessOutputWithIdentity("StartupNorm", "SN-TMP", 1920, 1080);
+        QVERIFY(wtmp);
+        QTRY_COMPARE_WITH_TIMEOUT(layout->outputs().size(), 2, 5s);
+        QCOMPARE(bot->geometry().topLeft(), QPointF(0, 0));
+        m_extraWOutputs.removeOne(wtmp);
+        wlr_output_destroy(wtmp->handle());
+        wtmp = nullptr;
+        QTRY_COMPARE_WITH_TIMEOUT(layout->outputs().size(), 1, 5s);
+        QCOMPARE(bot->geometry().topLeft(), QPointF(0, 0));
+        QCOMPARE(cfgBot->x(), 0LL);
+        QCOMPARE(cfgBot->y(), 1080LL);
+
+        // 3. Re-plug top: multi-screen (0, 0) / (0, 1080) layout is restored.
+        wtop = addHeadlessOutputWithIdentity("StartupNorm", "SN-TOP", 1920, 1080);
+        QVERIFY(wtop);
+        top = outputManager->outputFor(wtop);
+        QVERIFY(top);
+        QCOMPARE(layout->outputs().size(), 2);
+        QCOMPARE(top->geometry().topLeft(), QPointF(0, 0));
+        QCOMPARE(bot->geometry().topLeft(), QPointF(0, 1080));
+
+        // 4. Copy mode with bot as source and top as mirror normalizes bot to
+        // (0, 0); dissolving restores (0, 0) and (0, 1080).
+        const QString groupName = groupManager->createGroup(botUuid, { topUuid });
+        QVERIFY(!groupName.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Copy, 5s);
+        bot = outputManager->findOutputByUuid(botUuid);
+        QVERIFY(bot && bot->isSource());
+        QCOMPARE(layout->outputs().size(), 1);
+        QCOMPARE(bot->geometry().topLeft(), QPointF(0, 0));
+        QCOMPARE(cfgBot->y(), 1080LL);
+
+        QVERIFY(groupManager->dissolveGroup(groupName));
+        QTRY_COMPARE_WITH_TIMEOUT(outputManager->mode(), OutputManager::Mode::Extension, 5s);
+        QTRY_COMPARE_WITH_TIMEOUT(layout->outputs().size(), 2, 5s);
+        top = outputManager->findOutputByUuid(topUuid);
+        bot = outputManager->findOutputByUuid(botUuid);
+        QVERIFY(top && top->isSource() && bot && bot->isSource());
+        QCOMPARE(top->geometry().topLeft(), QPointF(0, 0));
+        QCOMPARE(bot->geometry().topLeft(), QPointF(0, 1080));
+
+        // 5. Configured single-output mode targeting bot: unplugging and
+        // re-plugging bot disables top and normalizes bot to (0, 0) while
+        // preserving cfgBot->y() == 1080.
+        server->globalConfig()->setSingleOutputId(botId);
+        flushConfig(server->globalConfig());
+        m_extraWOutputs.removeOne(wbot);
+        wlr_output_destroy(wbot->handle());
+        wbot = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(!outputManager->findOutputByUuid(botUuid), 5s);
+
+        wbot = addHeadlessOutputWithIdentity("StartupNorm", "SN-BOT", 1920, 1080);
+        QVERIFY(wbot);
+        bot = outputManager->outputFor(wbot);
+        top = outputManager->findOutputByUuid(topUuid);
+        QVERIFY(bot && bot->output() && top && top->output());
+        QTRY_COMPARE_WITH_TIMEOUT(layout->outputs().size(), 1, 5s);
+        QVERIFY(bot->output()->isEnabled());
+        QVERIFY(!top->output()->isEnabled());
+        QVERIFY(!layout->outputs().contains(top->output()));
+        QCOMPARE(bot->geometry().topLeft(), QPointF(0, 0));
+        QCOMPARE(cfgBot->x(), 0LL);
+        QCOMPARE(cfgBot->y(), 1080LL);
+
+        server->globalConfig()->setSingleOutputId(QString());
+        flushConfig(server->globalConfig());
+    }
+
 private:
     WOutput *addHeadlessOutputWithIdentity(const QByteArray &model,
                                            const QByteArray &serial,

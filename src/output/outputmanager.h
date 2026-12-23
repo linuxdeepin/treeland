@@ -7,6 +7,7 @@
 #include <QPointer>
 #include <QPoint>
 #include <QList>
+#include <QHash>
 #include <QMap>
 #include <QSet>
 #include <QString>
@@ -183,6 +184,9 @@ private:
     void restoreOutputConfig(WAYLIB_SERVER_NAMESPACE::WOutput *output,
                              Output *outputObject);
     void restoreExtensionOutput(Output *outputObject);
+    void applyNormalizedLayout(
+        const QHash<WAYLIB_SERVER_NAMESPACE::WOutput *, QPoint> &knownOrigins =
+            {});
     void handleOutputCommit(bool success,
                             WAYLIB_SERVER_NAMESPACE::WOutputHelper::ExtraState committedState,
                             wlr_output_configuration_v1 *pendingConfig,
@@ -233,6 +237,7 @@ private:
     QHash<QString, OutputGroupMemberInfo> m_groupMembership;
     QString m_mirrorDelegatedPrimaryId;
     QList<Output *> m_outputs;
+    QPoint m_layoutOrigin;
     QList<WAYLIB_SERVER_NAMESPACE::WOutput *> m_initialOutputs;
     QMap<WAYLIB_SERVER_NAMESPACE::WOutput *, OutputConfig *> m_pendingOutputs;
     QSet<wlr_output *> m_powerOffOutputs;
@@ -269,6 +274,8 @@ private:
         // rewritten (new mode/scale/transform/adaptive-sync) but the position
         // stays untouched because a mirror is not in the layout.
         QSet<WAYLIB_SERVER_NAMESPACE::WOutput *> statelessMirrors;
+        QHash<WAYLIB_SERVER_NAMESPACE::WOutput *, QPoint> originPositions;
+        QPoint layoutOrigin;
         int pendingCommits = 0;
         bool allSuccess = true;
         std::optional<PlacementInhibitor> placementInhibitor;
