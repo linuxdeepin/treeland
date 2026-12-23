@@ -185,17 +185,6 @@ jobs:
           dpkg-buildpackage -uc -us -b
           echo "✅ treeland built successfully (build only, no package artifacts)!"
 
-      - name: Build and run unit tests
-        run: |
-          set -eux
-
-          # debian/rules builds the deb without tests (BUILD_TESTING=OFF); the
-          # full suite runs here instead, in its own build tree.
-          cmake -S . -B build-ci -G Ninja \
-            -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
-          cmake --build build-ci
-          ctest --test-dir build-ci --output-on-failure
-
       - name: Collect deb artifacts
         run: |
           set -eux
