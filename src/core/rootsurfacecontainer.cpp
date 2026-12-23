@@ -271,26 +271,7 @@ void RootSurfaceContainer::onFlushStackingUpdates(const QSet<StackingLayer> &dir
                                                   bool fullDirty)
 {
     if (fullDirty) {
-        static constexpr std::array<StackingLayer, 17> kAllBands = {
-            StackingLayer::Background,
-            StackingLayer::BackgroundDesktop,
-            StackingLayer::Bottom,
-            StackingLayer::NormalAlwaysOnBottom,
-            StackingLayer::Normal,
-            StackingLayer::NormalAlwaysOnTop,
-            StackingLayer::NormalOverlay,
-            StackingLayer::DesktopUi,
-            StackingLayer::LayerTopLaunchpad,
-            StackingLayer::LayerTop,
-            StackingLayer::LayerOverlay,
-            StackingLayer::Popup,
-            StackingLayer::Capture,
-            StackingLayer::LockScreen,
-            StackingLayer::GlobalOverlay,
-            StackingLayer::SnapMask,
-            StackingLayer::PrivilegedOverlay,
-        };
-        for (StackingLayer band : kAllBands)
+        for (StackingLayer band : kAllStackingLayers)
             syncStackingBand(band);
     } else {
         QList<StackingLayer> bands = dirtyBands.values();

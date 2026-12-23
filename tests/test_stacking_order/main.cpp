@@ -5,6 +5,7 @@
 #include <QElapsedTimer>
 #include <QObject>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QSet>
 #include <QTest>
 
@@ -50,6 +51,12 @@ private Q_SLOTS:
     void transactionEmptyBlockDoesNotFlush();
     void transactionReentrantDirtyRunsFollowUpPass();
     void transactionBatchMatchesImmediateOrder();
+    void derivedOrderDifferentialWithReferenceModel();
+    void pendingConstraintAppliesOnInsertAndPrunesOnDestroy();
+    void crossBandChildLowerThanParentKeepsBandMonotonicity();
+    void directSiblingsInsertAboveAndBelow();
+    void baseOrderAndConstraintsStandaloneApi();
+    void stackingLayerIndexMatchesTable();
 };
 
 namespace {
@@ -1024,6 +1031,389 @@ void TestStackingOrder::transactionBatchMatchesImmediateOrder()
     QVERIFY(immediateTx.flushCount() > 100u);
     QCOMPARE(batchedOrder.ordered(), immediateOrder.ordered());
     checkInvariants(batchedOrder, "transactionBatchMatchesImmediateOrder");
+}
+
+void TestStackingOrder::derivedOrderDifferentialWithReferenceModel()
+{
+    // Minimal independent reference model checking membership, band, parent
+    // links, child counts, group roots, and structural invariants alongside
+    // the production StackingOrder over 800 randomized operations.
+    struct RefState
+    {
+        QHash<QObject *, StackingLayer> layers;
+        QHash<QObject *, QPointer<QObject>> parents;
+        QHash<QObject *, QPointer<QObject>> guards;
+
+        void prune()
+        {
+            QList<QObject *> dead;
+            for (auto it = guards.cbegin(); it != guards.cend(); ++it) {
+                if (!it.value())
+                    dead.append(it.key());
+            }
+            for (QObject *d : std::as_const(dead)) {
+                layers.remove(d);
+                parents.remove(d);
+                guards.remove(d);
+            }
+            for (auto it = parents.begin(); it != parents.end();) {
+                if (!guards.value(it.key()) || !it.value())
+                    it = parents.erase(it);
+                else
+                    ++it;
+            }
+        }
+
+        bool isDescendant(QObject *item, QObject *ancestor) const
+        {
+            const int limit = static_cast<int>(parents.size());
+            QObject *cur = parents.value(item).data();
+            for (int step = 0; cur && step <= limit; ++step) {
+                if (cur == ancestor)
+                    return true;
+                cur = parents.value(cur).data();
+            }
+            return false;
+        }
+
+        void setParent(QObject *child, QObject *parent)
+        {
+            if (!child)
+                return;
+            if (!parent || parent == child) {
+                parents.remove(child);
+                return;
+            }
+            if (isDescendant(parent, child))
+                return;
+            guards.insert(child, child);
+            guards.insert(parent, parent);
+            parents.insert(child, parent);
+        }
+
+        QObject *groupRoot(QObject *item) const
+        {
+            QObject *root = item;
+            while (root) {
+                QObject *p = parents.value(root).data();
+                if (!p || !layers.contains(p) || layers.value(p) != layers.value(root))
+                    break;
+                root = p;
+            }
+            return root;
+        }
+    };
+
+    constexpr int SeedCount = 60;
+    constexpr int Steps = 800;
+
+    StackingOrder order;
+    RefState ref;
+    std::vector<std::unique_ptr<QObject>> storage;
+    storage.reserve(SeedCount);
+    QList<QObject *> live;
+    live.reserve(SeedCount);
+
+    const QList<StackingLayer> bands = {
+        StackingLayer::Background,
+        StackingLayer::Bottom,
+        StackingLayer::Normal,
+        StackingLayer::NormalAlwaysOnTop,
+        StackingLayer::LayerTop,
+        StackingLayer::Popup,
+        StackingLayer::PrivilegedOverlay,
+    };
+
+    QRandomGenerator rng(20261224);
+    for (int i = 0; i < SeedCount; ++i) {
+        storage.push_back(std::make_unique<QObject>());
+        QObject *item = storage.back().get();
+        live.append(item);
+        const StackingLayer layer = bands.at(rng.bounded(bands.size()));
+        QObject *parent = (i > 4 && rng.bounded(100) < 40)
+            ? live.at(rng.bounded(i))
+            : nullptr;
+        order.insert(item, layer, parent);
+        ref.guards.insert(item, item);
+        ref.layers.insert(item, layer);
+        if (parent)
+            ref.setParent(item, parent);
+    }
+
+    for (int step = 0; step < Steps; ++step) {
+        QObject *item = live.at(rng.bounded(live.size()));
+        QObject *other = live.at(rng.bounded(live.size()));
+        const StackingLayer targetBand = bands.at(rng.bounded(bands.size()));
+        switch (rng.bounded(11)) {
+        case 0:
+            order.raise(item);
+            break;
+        case 1:
+            order.lower(item);
+            break;
+        case 2:
+            order.raiseChild(item);
+            break;
+        case 3:
+            order.lowerChild(item);
+            break;
+        case 4:
+            order.insertAbove(item, other);
+            break;
+        case 5:
+            order.insertBelow(item, other);
+            break;
+        case 6:
+            order.setLayer(item, targetBand);
+            if (ref.layers.contains(item))
+                ref.layers.insert(item, targetBand);
+            break;
+        case 7:
+            order.setParent(item, other == item ? nullptr : other);
+            ref.setParent(item, other == item ? nullptr : other);
+            break;
+        case 8: {
+            QObject *p = (other == item) ? nullptr : other;
+            order.insert(item, targetBand, p);
+            ref.guards.insert(item, item);
+            ref.layers.insert(item, targetBand);
+            if (p)
+                ref.setParent(item, p);
+            break;
+        }
+        case 9:
+            order.remove(item);
+            if (ref.layers.contains(item)) {
+                ref.layers.remove(item);
+                ref.parents.remove(item);
+                for (auto it = ref.parents.begin(); it != ref.parents.end();) {
+                    if (it.value().data() == item)
+                        it = ref.parents.erase(it);
+                    else
+                        ++it;
+                }
+            }
+            break;
+        case 10:
+            if (storage.size() > SeedCount / 2) {
+                const int victimIdx = rng.bounded(live.size());
+                QObject *victim = live.at(victimIdx);
+                auto it = std::find_if(storage.begin(), storage.end(),
+                                       [victim](const auto &ptr) { return ptr.get() == victim; });
+                if (it != storage.end()) {
+                    storage.erase(it);
+                    live.removeAt(victimIdx);
+                }
+            }
+            break;
+        }
+
+        order.prune();
+        ref.prune();
+
+        const auto orderedItems = order.ordered();
+        QCOMPARE(orderedItems.size(), ref.layers.size());
+        QHash<QObject *, int> refChildCounts;
+        for (auto it = ref.layers.cbegin(); it != ref.layers.cend(); ++it) {
+            QObject *obj = it.key();
+            QVERIFY(order.contains(obj));
+            QCOMPARE(order.layer(obj), it.value());
+            QObject *expectedParent = ref.parents.value(obj).data();
+            QCOMPARE(order.parentOf(obj), expectedParent);
+            QCOMPARE(order.sameLayerGroupRoot(obj), ref.groupRoot(obj));
+            if (expectedParent)
+                ++refChildCounts[expectedParent];
+        }
+        for (QObject *obj : orderedItems)
+            QCOMPARE(order.directChildCount(obj), refChildCounts.value(obj, 0));
+
+        checkInvariants(order, "derivedOrderDifferentialWithReferenceModel");
+    }
+
+    // Deterministic multi-tree ordering check: roots preserve base order and
+    // raise()/lower() move the whole same-band subtree together.
+    StackingOrder det;
+    QObject r1, r1a, r1b, r2, r2a;
+    det.insert(&r1, StackingLayer::Normal);
+    det.insert(&r2, StackingLayer::Normal);
+    det.insert(&r1a, StackingLayer::Normal, &r1);
+    det.insert(&r1b, StackingLayer::Normal, &r1);
+    det.insert(&r2a, StackingLayer::Normal, &r2);
+    QCOMPARE(det.ordered(), QList<QObject *>({ &r1, &r1a, &r1b, &r2, &r2a }));
+
+    det.raise(&r1);
+    QCOMPARE(det.ordered(), QList<QObject *>({ &r2, &r2a, &r1, &r1a, &r1b }));
+    det.lower(&r1);
+    QCOMPARE(det.ordered(), QList<QObject *>({ &r1, &r1a, &r1b, &r2, &r2a }));
+}
+
+void TestStackingOrder::pendingConstraintAppliesOnInsertAndPrunesOnDestroy()
+{
+    // Case 1: child linked before child is inserted.
+    {
+        StackingOrder order;
+        QObject parent, sibling, child;
+        order.insert(&parent, StackingLayer::Normal);
+        order.insert(&sibling, StackingLayer::Normal);
+
+        order.setParent(&child, &parent);
+        QCOMPARE(order.parentOf(&child), &parent);
+        QCOMPARE(order.directChildCount(&parent), 0);
+
+        order.insert(&child, StackingLayer::Normal);
+        QCOMPARE(order.ordered(), QList<QObject *>({ &parent, &child, &sibling }));
+        QCOMPARE(order.directChildCount(&parent), 1);
+    }
+
+    // Case 2: child linked before parent is inserted.
+    {
+        StackingOrder order;
+        QObject parent, sibling, child;
+        order.insert(&child, StackingLayer::Normal);
+        order.insert(&sibling, StackingLayer::Normal);
+
+        order.setParent(&child, &parent);
+        QCOMPARE(order.parentOf(&child), &parent);
+        QCOMPARE(order.ordered(), QList<QObject *>({ &child, &sibling }));
+
+        order.insert(&parent, StackingLayer::Normal);
+        QCOMPARE(order.ordered(), QList<QObject *>({ &sibling, &parent, &child }));
+        QCOMPARE(order.directChildCount(&parent), 1);
+    }
+
+    // Case 3: destroyed pending parent or child is pruned safely.
+    {
+        StackingOrder order;
+        QObject liveChild, liveParent;
+        order.insert(&liveChild, StackingLayer::Normal);
+        order.insert(&liveParent, StackingLayer::Normal);
+
+        auto *deadParent = new QObject;
+        auto *deadChild = new QObject;
+        order.setParent(&liveChild, deadParent);
+        order.setParent(deadChild, &liveParent);
+        QCOMPARE(order.parentOf(&liveChild), deadParent);
+        QCOMPARE(order.parentOf(deadChild), &liveParent);
+
+        delete deadParent;
+        delete deadChild;
+        order.prune();
+
+        QCOMPARE(order.parentOf(&liveChild), nullptr);
+        QCOMPARE(order.directChildCount(&liveParent), 0);
+        QCOMPARE(order.ordered().size(), 2);
+    }
+}
+
+void TestStackingOrder::crossBandChildLowerThanParentKeepsBandMonotonicity()
+{
+    StackingOrder order;
+    QObject parent, normalSibling, child;
+    order.insert(&parent, StackingLayer::LayerTop);
+    order.insert(&normalSibling, StackingLayer::Normal);
+    order.insert(&child, StackingLayer::Normal, &parent);
+
+    QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("lower band")));
+    const auto derived = order.ordered();
+    QCOMPARE(order.layer(&child), StackingLayer::Normal);
+    QCOMPARE(order.layer(&parent), StackingLayer::LayerTop);
+    QCOMPARE(order.parentOf(&child), &parent);
+    QVERIFY(derived.indexOf(&child) < derived.indexOf(&parent));
+    QCOMPARE(derived, QList<QObject *>({ &normalSibling, &child, &parent }));
+
+    // Re-querying the cached derivation must not emit a duplicate warning.
+    QCOMPARE(order.ordered(), derived);
+
+    // Moving the child up to the parent's band restores same-band grouping.
+    order.setLayer(&child, StackingLayer::LayerTop);
+    QCOMPARE(order.ordered(), QList<QObject *>({ &normalSibling, &parent, &child }));
+}
+
+void TestStackingOrder::directSiblingsInsertAboveAndBelow()
+{
+    StackingOrder order;
+    QObject parent, c1, c2, c3, outsider;
+    order.insert(&parent, StackingLayer::Normal);
+    order.insert(&c1, StackingLayer::Normal, &parent);
+    order.insert(&c2, StackingLayer::Normal, &parent);
+    order.insert(&c3, StackingLayer::Normal, &parent);
+    order.insert(&outsider, StackingLayer::Normal);
+
+    QVERIFY(order.insertAbove(&c1, &c2));
+    QCOMPARE(order.ordered(), QList<QObject *>({ &parent, &c2, &c1, &c3, &outsider }));
+
+    QVERIFY(order.insertBelow(&c3, &c2));
+    QCOMPARE(order.ordered(), QList<QObject *>({ &parent, &c3, &c2, &c1, &outsider }));
+
+    // Outsider inserted above/below any group member still wraps the full group.
+    QVERIFY(order.insertBelow(&outsider, &c2));
+    QCOMPARE(order.ordered(), QList<QObject *>({ &outsider, &parent, &c3, &c2, &c1 }));
+    QVERIFY(order.insertAbove(&outsider, &c3));
+    QCOMPARE(order.ordered(), QList<QObject *>({ &parent, &c3, &c2, &c1, &outsider }));
+}
+
+void TestStackingOrder::baseOrderAndConstraintsStandaloneApi()
+{
+    StackingBaseOrder base;
+    StackingConstraints constraints;
+    QObject r1, r2, c1, g1, orphan;
+
+    base.insert(&r1, StackingLayer::Normal);
+    base.insert(&r2, StackingLayer::Normal);
+    base.insert(&c1, StackingLayer::Normal);
+    base.insert(&g1, StackingLayer::Normal);
+    base.insert(&orphan, StackingLayer::Popup);
+
+    QVERIFY(constraints.setParent(&c1, &r1));
+    QVERIFY(constraints.setParent(&g1, &c1));
+    QVERIFY(!constraints.setParent(&r1, &g1)); // cycle rejected
+    QVERIFY(!constraints.setParent(&r1, &r1)); // self-cycle rejected
+
+    const auto derived = computeDerivedStackingOrder(base, constraints);
+    QList<QObject *> items;
+    for (const StackingEntry &entry : derived)
+        items.append(entry.item.data());
+    QCOMPARE(items, QList<QObject *>({ &r1, &c1, &g1, &r2, &orphan }));
+
+    QVERIFY(constraints.clearChildrenOf(&c1));
+    QCOMPARE(constraints.parentOf(&g1), nullptr);
+    QCOMPARE(constraints.directChildCount(&r1, base), 1);
+    QCOMPARE(constraints.directChildCount(&c1, base), 0);
+
+    auto *ephemeral = new QObject;
+    base.insert(ephemeral, StackingLayer::Normal);
+    QVERIFY(constraints.setParent(ephemeral, &r2));
+    delete ephemeral;
+    QVERIFY(base.prune());
+    QVERIFY(constraints.prune());
+    QCOMPARE(constraints.directChildCount(&r2, base), 0);
+
+    // Missing targets must fail without removing the item from its bucket.
+    QObject missing;
+    const auto itemsBefore = computeDerivedStackingOrder(base, constraints);
+    QVERIFY(!base.moveAfter(&r1, &missing));
+    QVERIFY(!base.moveBefore(&r1, &missing));
+    const auto itemsAfter = computeDerivedStackingOrder(base, constraints);
+    QCOMPARE(itemsAfter.size(), itemsBefore.size());
+    for (int i = 0; i < itemsBefore.size(); ++i)
+        QCOMPARE(itemsAfter.at(i).item.data(), itemsBefore.at(i).item.data());
+}
+
+void TestStackingOrder::stackingLayerIndexMatchesTable()
+{
+    QCOMPARE(static_cast<int>(kAllStackingLayers.size()),
+             static_cast<int>(StackingLayer::PrivilegedOverlay) / 100 + 1);
+    QCOMPARE(stackingLayerIndex(StackingLayer::Unset), -1);
+
+    QSet<StackingLayer> seen;
+    for (int i = 0; i < static_cast<int>(kAllStackingLayers.size()); ++i) {
+        const StackingLayer layer = kAllStackingLayers.at(i);
+        QVERIFY(!seen.contains(layer));
+        seen.insert(layer);
+        QCOMPARE(stackingLayerIndex(layer), i);
+        QCOMPARE(stackingRank(layer), i * 100);
+    }
+    QCOMPARE(seen.size(), static_cast<int>(kAllStackingLayers.size()));
 }
 
 QTEST_MAIN(TestStackingOrder)
