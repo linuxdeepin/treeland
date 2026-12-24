@@ -65,7 +65,7 @@ Wayland 线上请求与事件；本文档规定发出请求后，测试必须观
 | [wlr-gamma-control-unstable-v1](wlr-gamma-control-unstable-v1/README.md) | P / I（DRM 条件） | headless failed 边界及可选 hardware LUT 路径 |
 | [wlr-layer-shell-unstable-v1](wlr-layer-shell-unstable-v1/README.md) | P / E | layer surface 的状态、container、焦点、独占区扩大对拖拽窗口及 v5 `exclusive_edge` 的影响；`get_popup` 嵌套子菜单的 `xdg_positioner` 约束翻转与 `reposition`；output 移除时的迁移/closed、主屏清空、所有权清理与重新接入 |
 | [wlr-output-management-unstable-v1](wlr-output-management-unstable-v1/README.md) | P / E | 真实 output configuration、位置、transform、scale |
-| [wlr-output-power-management-unstable-v1](wlr-output-power-management-unstable-v1/README.md) | P / E | output enable/disable 的生产状态与 desktop 成员关系回读 |
+| [wlr-output-power-management-unstable-v1](wlr-output-power-management-unstable-v1/README.md) | P / E | output enable/disable 的生产状态与 desktop 成员关系回读，以及黑屏输入唤醒/消费与首帧后恢复 |
 | [wlr-virtual-pointer-unstable-v1](wlr-virtual-pointer-unstable-v1/README.md) | 接入完成；client 待补 | native virtual pointer 的生产 seat 接入 |
 
 ### 标准 wayland-protocols（1.49）由 Treeland 提供的协议

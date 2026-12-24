@@ -4,6 +4,7 @@
 #include "session/sessionmanager.h"
 #include "core/treeland.h"
 #include "core/rootsurfacecontainer.h"
+#include "output/output.h"
 #include "output/outputmanager.h"
 #include "server-bridge-api.h"
 #include "test-dconfig-service.h"
@@ -190,6 +191,11 @@ private:
             if (!output || !rootOutputs.contains(output))
                 return false;
             if (woutput->isEnabled() && !layout->outputs().contains(woutput))
+                return false;
+            // Input is only delivered once a lit output exists (see
+            // Output::isLit()), so wait for the first rendered frame of every
+            // enabled output before letting the client start injecting events.
+            if (output->isEnabled() && !output->isLit())
                 return false;
         }
 

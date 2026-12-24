@@ -5,7 +5,9 @@
 
 #include <wseat.h>
 
+#include <QHash>
 #include <QKeyEvent>
+#include <QSet>
 
 class SeatManager;
 class InputContext;
@@ -59,6 +61,7 @@ private:
     bool doGesture(QInputEvent *event);
     void handleLeftButtonStateChanged(const QInputEvent *event);
     void handleWhellValueChanged(const QInputEvent *event);
+    void onSeatDestroyed(QObject *object);
 
 private:
     bool m_enabled = true;
@@ -71,5 +74,15 @@ private:
     OutputManager *m_outputManager = nullptr;
     ShortcutManagerV3 *m_shortcutManager = nullptr;
     KeyboardShortcutsInhibitManagerV1 *m_keyboardShortcutsInhibitManagerV1 = nullptr;
+    // Presses consumed because their target screen was dark, per seat. Their
+    // auto-repeats and releases stay swallowed even if the screen lights up in
+    // between, so clients never see an unmatched event.
+    struct SuppressedInput
+    {
+        QSet<uint32_t> keys;
+        QSet<int> buttons;
+        bool touchSequence = false;
+    };
+    QHash<WSeat *, SuppressedInput> m_suppressedInputs;
     WSeat *m_currentEventSeat = nullptr;
 };

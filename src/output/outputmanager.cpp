@@ -943,25 +943,29 @@ void OutputManager::backendStarted()
     finishInitialOutputScanIfReady();
 }
 
-void OutputManager::wakePoweredOffOutputs()
+bool OutputManager::wakePoweredOffOutputs()
 {
+    bool woke = false;
     for (auto *output : std::as_const(m_outputs)) {
         // Sleeping means exactly "still part of the desktop, panel off". An output
         // that left the desktop is not asleep and must not be woken here; one that
         // is already lit has nothing to do.
         if (!output || !output->isActive() || output->isEnabled())
             continue;
-        // A wake commit only carries enabled=true, so the mode has to be there
-        // already. current_mode survives a DPMS off and is null only until the
-        // output has been driven once; wlroots rejects an enable commit without a
-        // mode, and this runs on every input event.
-        if (!output->output()->handle()->current_mode)
-            continue;
-
         // Power only: the output stays active, so no activeChanged is emitted and
         // the layout, the surfaces and the published protocol state are untouched.
-        output->setPoweredOn(true);
+        woke |= output->setPoweredOn(true);
     }
+    return woke;
+}
+
+bool OutputManager::hasLitOutput() const
+{
+    for (auto *output : m_outputs) {
+        if (output && output->isLit())
+            return true;
+    }
+    return false;
 }
 
 void OutputManager::outputRemoved(WOutput *output)
