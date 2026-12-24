@@ -25,6 +25,7 @@ Item {
 
                 OutputViewport {
                     id: outputViewport
+                    objectName: "outputViewport"
                     output: waylandOutput
                     devicePixelRatio: parent.devicePixelRatio
                     anchors.centerIn: parent
