@@ -193,7 +193,8 @@ Multitaskview {
                         multitaskview: root
                         output: outputPlacementItem.output
                         draggedParent: root
-                        workspaceListPadding: (root.desktop.config.workspaceThumbHeight + 2 * root.desktop.config.workspaceThumbMargin) / output.outputItem.devicePixelRatio
+                        workspaceListPadding: workspaceSelectionList.workspaceDelegateHeight
+                        highlightBorderWidth: workspaceSelectionList.highlightBorderWidth
                         dragManager: multitaskviewDragManager
                     }
                 }

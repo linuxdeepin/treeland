@@ -15,7 +15,8 @@ Item {
     readonly property bool enableAnimation: multitaskview.enableAnimation
     required property QtObject output
     required property WorkspaceModel workspace
-    required property int workspaceListPadding
+    required property real workspaceListPadding
+    required property real highlightBorderWidth
     required property Item draggedParent
     required property QtObject dragManager
     required property Multitaskview multitaskview
@@ -287,9 +288,9 @@ Item {
                         frameRadius: surfaceProxy.effectiveRadius
                         padded: surfaceItemDelegate.needPadding
                         paddingRadius: paddingRect.radius
-                        border.width: root.multitaskview.desktop.config.highlightBorderWidth
+                        border.width: root.highlightBorderWidth
                         visible: highlighted
-                        anchors.margins: -root.multitaskview.desktop.config.highlightBorderWidth
+                        anchors.margins: -root.highlightBorderWidth
                         anchors.fill: parent
                     }
 
