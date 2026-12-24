@@ -12,8 +12,8 @@ usr/share/polkit-1/actions/org.deepin.dde.treeland-debug.policy
 usr/lib/udev/treeland-backlight-helper
 usr/lib/udev/rules.d/90-treeland-backlight.rules
 usr/share/bash-completion/completions/treeland-debug
-usr/share/zsh/site-functions/_treeland-debug
+usr/share/zsh/vendor-completions/_treeland-debug
 usr/share/fish/vendor_completions.d/treeland-debug.fish
 usr/share/bash-completion/completions/treeland-debug-categories.txt
-usr/share/zsh/site-functions/treeland-debug-categories.txt
+usr/share/zsh/vendor-completions/treeland-debug-categories.txt
 usr/share/fish/vendor_completions.d/treeland-debug-categories.txt
