@@ -2226,8 +2226,11 @@ int runVisualTests(int argc, char *argv[])
     helper->initProtocols(window, &engine);
     window->setDamageVisual(WOutputRenderWindow::DamageVisual::Off);
     if (!helper->renderer()) {
+        // Nothing below this point can run without a wlroots renderer, so the
+        // suite is skipped rather than silently passing. CTest turns 77 into
+        // "Skipped" (see SKIP_RETURN_CODE in CMakeLists.txt).
         fprintf(stderr, "SKIP test_wsgdamage_visual: no wlroots renderer (no DRM device)\n");
-        return 0;
+        return 77;
     }
     window->setVisible(true);
 
