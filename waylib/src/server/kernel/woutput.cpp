@@ -400,7 +400,7 @@ bool WOutput::configureCursorSwapchain(const QSize &size, uint32_t drmFormat, wl
 
         wlr_swapchain_destroy(sc);
         sc = wlr_swapchain_create(allocator(), size.width(), size.height(), format.get());
-                if (!sc) {
+        if (!sc) {
             qCDebug(lcWlOutputBuffer) << "Failed to create cursor swapchain with selected format";
             return false;
         }
