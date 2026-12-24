@@ -5,6 +5,8 @@
 #include "server-bridge.h"
 #include "core/waylandserver.h"
 #include "output/output.h"
+#include "output/outputmanager.h"
+#include "showdesktop/showdesktop.h"
 #include "desktop/desktopenvironment.h"
 #include "session/sessionoutputmanager.h"
 #include "session/layershellarrangecoordinator.h"
@@ -298,4 +300,28 @@ extern "C" void layer_shell_test_move_surfaces_coalesce(void *data) {
     }
 
     *static_cast<layer_shell_migration_state *>(data) = state;
+}
+extern "C" void layer_shell_test_show_desktop(void *data) {
+    layer_shell_show_desktop_state state {};
+    auto *server = WaylandServer::instance();
+    auto *outMgr = server ? server->outputHardware() : nullptr;
+    if (!server || !outMgr || !g_wrapper || !g_window) {
+        *static_cast<layer_shell_show_desktop_state *>(data) = state;
+        return;
+    }
+
+    state.ready = 1;
+    state.layer_in_workspace_surfaces = outMgr->workspaceSurfaces().contains(g_wrapper);
+    state.layer_visible_before = g_wrapper->isVisible();
+    state.window_visible_before = g_window->isVisible();
+
+    server->setShowDesktopState(ShowDesktop::State::Show);
+    state.layer_visible_during = g_wrapper->isVisible();
+    state.window_visible_during = g_window->isVisible();
+
+    server->setShowDesktopState(ShowDesktop::State::Normal);
+    state.layer_visible_after = g_wrapper->isVisible();
+    state.window_visible_after = g_window->isVisible();
+
+    *static_cast<layer_shell_show_desktop_state *>(data) = state;
 }

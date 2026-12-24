@@ -1303,6 +1303,18 @@ QList<SurfaceWrapper *> OutputManager::workspaceSurfaces(Output *filterOutput) c
         // well: another session's workspace 0 must not join this query.
         if (surfaceWrapper->desktop() != activeDesktop)
             continue;
+        // Scene-level surfaces (layer-shell, popups, lock screen) set
+        // showOnAllWorkspace() so they survive workspace switches, so membership
+        // in workspace->surfacesModel() is what distinguishes real workspace
+        // windows (matching the pre-flatten walk over Workspace's children).
+        if (!workspace->surfacesModel()->hasSurface(surfaceWrapper))
+            continue;
+        if (surfaceWrapper->isIMCandidatePanel()
+            || surfaceWrapper->isSnapMask()
+            || surfaceWrapper->isCaptureMask()
+            || surfaceWrapper->surfaceRole() == SurfaceWrapper::SurfaceRole::PrivilegedOverlay) {
+            continue;
+        }
         if (!surfaceWrapper->showOnWorkspace(workspace->current()->id()))
             continue;
         if (filterOutput && surfaceWrapper->ownsOutput() != filterOutput)
