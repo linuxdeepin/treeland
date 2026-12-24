@@ -5,6 +5,8 @@
 
 #include "session.h"
 
+#include <optional>
+
 class SessionManager : public QObject {
     Q_OBJECT
 public:
@@ -50,6 +52,16 @@ public:
     // Create a background user session without changing the active desktop.
     std::shared_ptr<Session> ensureSession(const QString &id, QString username);
 
+    // Test-only hook: the bootstrap desktop is created for the fixed "dde"
+    // system account (see globalSession()), which protocol tests cannot rely
+    // on existing in their build container. This overrides the uid used to
+    // create that one session so it resolves without a real "dde" NSS entry,
+    // while the session's username stays the literal "dde" that greeter,
+    // ddm and scene code everywhere else match against. Production code
+    // never calls this, so "dde" is always looked up via NSS as before.
+    // Pass std::nullopt to clear the override.
+    static void setBootstrapUidOverrideForTesting(std::optional<uid_t> uid);
+
 Q_SIGNALS:
     void socketFileChanged();
     void sessionChanged();
@@ -58,6 +70,7 @@ Q_SIGNALS:
     void xwaylandAuthChanged();
 
 private:
+    static inline std::optional<uid_t> s_bootstrapUidOverride = std::nullopt;
     std::weak_ptr<Session> m_activeSession;
     QList<std::shared_ptr<Session>> m_sessions;
     WallpaperLauncher *m_wallpaperLauncher { nullptr };
