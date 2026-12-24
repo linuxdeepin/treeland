@@ -232,6 +232,7 @@ void ShellHandler::updateWrapperParent(SurfaceWrapper *wrapper, WSurface *parent
         if (parent && parent->session() != wrapper->session())
             return;
     }
+    wrapper->updateXWaylandPopupLike();
 #ifndef DISABLE_XWAYLAND
     if (auto *x11Surface = qobject_cast<WXWaylandSurface *>(wrapper->shellSurface());
         x11Surface && x11Surface->isPopupLike()) {
@@ -240,6 +241,15 @@ void ShellHandler::updateWrapperParent(SurfaceWrapper *wrapper, WSurface *parent
         if (parentWrapper) {
             parentWrapper->addSubSurface(wrapper);
             wrapper->setOwnsOutput(parentWrapper->ownsOutput());
+            if (parentWrapper->workspaceId() != -1) {
+                auto *ws = workspaceForSurface(wrapper);
+                if (wrapper->workspaceId() == -1)
+                    ws->addSurface(wrapper, parentWrapper->workspaceId());
+                else if (wrapper->workspaceId() != parentWrapper->workspaceId())
+                    ws->moveSurfaceTo(wrapper, parentWrapper->workspaceId());
+            }
+        } else if (wrapper->workspaceId() == -1) {
+            workspaceForSurface(wrapper)->addSurface(wrapper);
         }
         wrapper->setInitialized(true);
         wrapper->updateStackingLayer();
@@ -1056,7 +1066,9 @@ void ShellHandler::setupSurfaceActiveWatcher(SurfaceWrapper *wrapper)
 
 void ShellHandler::onLayerSurfaceAdded(WLayerSurface *surface)
 {
-    if (!surface->output() && !m_rootSurfaceContainer->primaryOutput()) {
+    auto *output = surface->output() ? WaylandServer::instance()->getOutput(surface->output())
+        : m_rootSurfaceContainer->primaryOutput();
+    if (!output) {
         qCWarning(lcTlShell) << "No output, will close layer surface!";
         surface->closed();
         return;
@@ -1066,11 +1078,14 @@ void ShellHandler::onLayerSurfaceAdded(WLayerSurface *surface)
 
     wrapper->setSkipSwitcher(true);
     wrapper->setSkipMutiTaskView(true);
-    updateLayerSurfaceBand(wrapper);
+    if (!updateLayerSurfaceBand(wrapper))
+        return;
 
-    connect(surface, &WLayerSurface::layerChanged, this, [this, wrapper] {
-        updateLayerSurfaceBand(wrapper);
-    });
+    connect(surface, &WLayerSurface::layerChanged, this,
+            [this, wrapper = QPointer<SurfaceWrapper>(wrapper)] {
+                if (wrapper)
+                    updateLayerSurfaceBand(wrapper);
+            });
 
     setupSurfaceActiveWatcher(wrapper);
     Q_ASSERT(wrapper->parentItem());
@@ -1088,7 +1103,7 @@ void ShellHandler::onLayerSurfaceRemoved(WLayerSurface *surface)
     m_rootSurfaceContainer->destroyForSurface(wrapper);
 }
 
-void ShellHandler::updateLayerSurfaceBand(SurfaceWrapper *surface)
+bool ShellHandler::updateLayerSurfaceBand(SurfaceWrapper *surface)
 {
     auto *server = WaylandServer::instance();
     LayerShellArrangeCoordinator::ArrangeBlocker blocker(
@@ -1106,12 +1121,13 @@ void ShellHandler::updateLayerSurfaceBand(SurfaceWrapper *surface)
     if (!output) {
         qCWarning(lcTlShell) << "No output, will close layer surface!";
         layer->closed();
-        return;
+        return false;
     }
     surface->setOutputs({output->output()});
     surface->setOwnsOutput(output);
     surface->setInitialized(true);
     surface->updateStackingLayer();
+    return true;
 }
 
 void ShellHandler::updateInputPopupParent(SurfaceWrapper *wrapper, WInputPopupSurface *surface)

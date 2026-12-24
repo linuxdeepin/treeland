@@ -147,6 +147,8 @@ Q_SIGNALS:
     void surfaceAboutToRemove(SurfaceWrapper *surface);
     void surfaceRemoved(SurfaceWrapper *surface);
     void primaryOutputChanged();
+    void outputAdded(Output *output);
+    void outputAboutToRemove(Output *output);
     void cursorOutputChanged(Output *output);
     void moveResizeFinised(SurfaceWrapper *surface);
     void stackingOrderChanged();
@@ -187,6 +189,7 @@ private:
     WSeat *determineSeatForRequest(SurfaceWrapper *surface);
     void beginStackingUpdate();
     void endStackingUpdate();
+    void flushDeferredStackingUpdates();
     void onFlushStackingUpdates(const QSet<StackingLayer> &dirtyBands, bool fullDirty);
     void syncStackingBand(StackingLayer band);
 

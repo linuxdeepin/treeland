@@ -174,7 +174,8 @@ void LockScreen::switchUser()
 
 void LockScreen::addOutput(Output *output)
 {
-    qCDebug(lcTlShell) << "Adding output to lock screen:" << output;
+    if (!output || !output->outputItem())
+        return;
 
     // Mirror outputs render a copy of their source screen and must not build
     // a greeter: a mirror is not in the layout, so it would land at (0,0).
@@ -183,12 +184,23 @@ void LockScreen::addOutput(Output *output)
     }
 
     auto outputItem = output->outputItem();
+#if EXT_SESSION_LOCK_V1
+    if (m_lockSurfaces.find(outputItem) != m_lockSurfaces.end())
+        return;
+#else
+    if (m_components.find(output) != m_components.end())
+        return;
+#endif
+
+    qCDebug(lcTlShell) << "Adding output to lock screen:" << output;
+
     connect(outputItem, &WOutputItem::geometryChanged, this, &LockScreen::repositionLoginView);
 
 #if EXT_SESSION_LOCK_V1
     connect(outputItem, &WOutputItem::geometryChanged, this, &LockScreen::onOutputGeometryChanged);
-    const auto &[_, ok] = m_lockSurfaces.emplace(outputItem, nullptr);
-    Q_ASSERT(ok);
+    m_lockSurfaces.emplace(outputItem, nullptr);
+    if (m_sessionLock && isVisible())
+        createFallbackItem(outputItem);
 #endif
 
     if (!m_impl) {
@@ -220,19 +232,26 @@ bool LockScreen::isLocked() const
 
 void LockScreen::removeOutput(Output *output)
 {
+    if (!output)
+        return;
+
     qCDebug(lcTlShell) << "Removing output from lock screen:" << output;
 
     auto outputItem = output->outputItem();
-    disconnect(outputItem, &WOutputItem::geometryChanged, this, &LockScreen::repositionLoginView);
+    if (outputItem) {
+        disconnect(outputItem, &WOutputItem::geometryChanged, this, &LockScreen::repositionLoginView);
 
 #if EXT_SESSION_LOCK_V1
-    disconnect(outputItem,
-               &WOutputItem::geometryChanged,
-               this,
-               &LockScreen::onOutputGeometryChanged);
-    m_lockSurfaces.erase(outputItem);
-    m_fallbackItems.erase(outputItem);
+        disconnect(outputItem,
+                   &WOutputItem::geometryChanged,
+                   this,
+                   &LockScreen::onOutputGeometryChanged);
+        m_lockSurfaces.erase(outputItem);
+        m_fallbackItems.erase(outputItem);
+#endif
+    }
 
+#if EXT_SESSION_LOCK_V1
     if (!m_impl) {
         return;
     }

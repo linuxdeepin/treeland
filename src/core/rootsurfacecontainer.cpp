@@ -62,10 +62,16 @@ RootSurfaceContainer::RootSurfaceContainer(QQuickItem *parent)
         [this](const QSet<StackingLayer> &dirtyBands, bool fullDirty) {
             onFlushStackingUpdates(dirtyBands, fullDirty);
         });
+    m_stackingTransaction.setOverflowCallback([this] {
+        QMetaObject::invokeMethod(this,
+                                  &RootSurfaceContainer::flushDeferredStackingUpdates,
+                                  Qt::QueuedConnection);
+    });
 }
 
 RootSurfaceContainer::~RootSurfaceContainer()
 {
+    m_stackingTransaction.setOverflowCallback({});
     m_stackingTransaction.setFlushCallback({});
     if (!m_model->surfaces().isEmpty()) {
         qCCritical(lcTlSurface)
@@ -172,6 +178,11 @@ void RootSurfaceContainer::beginStackingUpdate()
 void RootSurfaceContainer::endStackingUpdate()
 {
     m_stackingTransaction.end();
+}
+
+void RootSurfaceContainer::flushDeferredStackingUpdates()
+{
+    m_stackingTransaction.flush();
 }
 
 void RootSurfaceContainer::markSurfaceStackingDirty(SurfaceWrapper *surface)
@@ -300,6 +311,7 @@ void RootSurfaceContainer::addOutput(Output *output)
 void RootSurfaceContainer::addOutput(Output *output, bool addToLayout)
 {
     m_outputModel->addObject(output);
+    Q_EMIT outputAdded(output);
     if (addToLayout) {
         if (auto *native = output->output())
             m_outputLayout->autoAdd(native);
@@ -364,6 +376,7 @@ void RootSurfaceContainer::removeOutput(Output *output)
         server ? server->layerShellArrangeCoordinator() : nullptr);
     StackingUpdateBlocker blocker(this);
     m_outputModel->removeObject(output);
+    Q_EMIT outputAboutToRemove(output);
 
     // Finish any move/resize that grabbed a surface on this output before layer
     // surfaces are re-homed, so the seats still see them. Primary reassignment
@@ -508,16 +521,16 @@ void RootSurfaceContainer::addSurface(SurfaceWrapper *surface)
     StackingUpdateBlocker blocker(this);
     surface->setParent(this);
 
-    m_model->addSurface(surface);
-    Q_EMIT surfaceAdded(surface);
-
-    // Each wrapper enters a fixed band; the band is recomputed from type/state
-    // and the table keeps it sorted.
+    // Insert into the stacking table before notifying model/signal observers so
+    // orderIndex is already valid when rowsInserted/surfaceAdded listeners run.
     const StackingLayer layer = surface->stackingLayer();
     if (layer != StackingLayer::Unset) {
         m_stackingOrder.insert(surface, layer, surface->parentSurface());
         markBandStackingDirty(layer);
     }
+
+    m_model->addSurface(surface);
+    Q_EMIT surfaceAdded(surface);
 
     if (surface->type() != SurfaceWrapper::Type::Layer) {
         setupSurfaceRequestHandlers(surface);

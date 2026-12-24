@@ -44,10 +44,10 @@ Workspace::Workspace(TreelandUserConfig *config, QObject *parent)
 
 Workspace::~Workspace()
 {
-    if (m_switcher) {
-        m_switcher->setParentItem(nullptr);
-        delete m_switcher.data();
-        m_switcher = nullptr;
+    if (auto switcher = std::exchange(m_switcher, nullptr)) {
+        switcher->disconnect(this);
+        switcher->setParentItem(nullptr);
+        delete switcher.data();
     }
 }
 
@@ -64,10 +64,10 @@ void Workspace::resetView()
     m_swipeOffset = 0;
     m_animationController->cancel();
     m_switcherEnabled = true;
-    if (m_switcher) {
-        m_switcher->setVisible(false);
-        m_switcher->deleteLater();
-        m_switcher = nullptr;
+    if (auto switcher = std::exchange(m_switcher, nullptr)) {
+        switcher->disconnect(this);
+        switcher->setVisible(false);
+        switcher->deleteLater();
     }
 }
 
@@ -538,11 +538,13 @@ void Workspace::createSwitcher()
     if (!m_switcher)
         return;
     root->registerRootUiItem(RootUiRole::WorkspaceSwitcher, m_switcher, objectName());
-    connect(m_switcher, &QQuickItem::visibleChanged, m_switcher, [this] {
-        if (!m_switcher->isVisible()) {
-            m_switcher->deleteLater();
+    QPointer<QQuickItem> switcher = m_switcher;
+    connect(m_switcher, &QQuickItem::visibleChanged, this, [this, switcher] {
+        if (!switcher || switcher->isVisible())
+            return;
+        if (m_switcher == switcher)
             m_switcher = nullptr;
-        }
+        switcher->deleteLater();
     });
 }
 

@@ -8,6 +8,7 @@
 #include "core/rootsurfacecontainer.h"
 #include "core/stackingorder.h"
 #include "session/session.h"
+#include "session/sessionmanager.h"
 #include "core/shellhandler.h"
 #include "idle/idlemanager.h"
 #include "modules/shortcut/shortcutcontroller.h"
@@ -777,10 +778,20 @@ QList<RootUiItemInfo> TreelandRemoteSource::getRootUiItems()
 {
     noteActivity();
     QList<RootUiItemInfo> result;
-    if (auto *root = WaylandServer::instance()->rootSurfaceContainer()) {
+    auto *server = WaylandServer::instance();
+    if (auto *root = server ? server->rootSurfaceContainer() : nullptr) {
+        QString activeSessionId;
+        if (auto *sm = server->sessionManager()) {
+            if (auto active = sm->activeSession().lock())
+                activeSessionId = active->id();
+        }
         const auto snapshots = root->rootUiRegistry().snapshot();
         result.reserve(snapshots.size());
         for (const auto &snap : snapshots) {
+            if (!activeSessionId.isEmpty() && !snap.tag.isEmpty()
+                && snap.tag != activeSessionId) {
+                continue;
+            }
             result.append(RootUiItemInfo(snap.role,
                                          snap.layerName,
                                          snap.layer,
@@ -912,6 +923,12 @@ void TreelandRemoteSource::collectSurfaceInfos(QList<WindowInfo> &infos,
     }
 }
 
+static bool belongsToActiveSession(const SurfaceWrapper *surface,
+                                   const DesktopEnvironment *activeDesktop)
+{
+    return !activeDesktop || !surface->desktop() || surface->desktop() == activeDesktop;
+}
+
 LayerInfo TreelandRemoteSource::buildLayerInfo(StackingLayer band) const
 {
     LayerInfo layerInfo;
@@ -920,12 +937,13 @@ LayerInfo TreelandRemoteSource::buildLayerInfo(StackingLayer band) const
     layerInfo.setName(layerName);
     layerInfo.setLayer(layerZ);
 
-    auto *root = WaylandServer::instance()->rootSurfaceContainer();
     auto *server = WaylandServer::instance();
+    auto *root = server->rootSurfaceContainer();
+    auto *activeDesktop = server->desktop();
     QList<SurfaceWrapper *> bandSurfaces;
     for (QObject *obj : root->stackingOrder().orderedInLayer(band)) {
         auto *surface = qobject_cast<SurfaceWrapper *>(obj);
-        if (!surface)
+        if (!surface || !belongsToActiveSession(surface, activeDesktop))
             continue;
         bandSurfaces.append(surface);
     }
@@ -936,7 +954,6 @@ LayerInfo TreelandRemoteSource::buildLayerInfo(StackingLayer band) const
     QSet<SurfaceWrapper *> grouped;
     if (band == StackingLayer::Normal && server->workspace()) {
         auto *workspace = server->workspace();
-        auto *activeDesktop = server->desktop();
         QList<WorkspaceInfo> workspaces;
         for (auto *workspaceModel : workspace->models()->objects()) {
             WorkspaceInfo workspaceInfo;
@@ -972,13 +989,16 @@ LayerInfo TreelandRemoteSource::buildLayerInfo(StackingLayer band) const
 
 void TreelandRemoteSource::collectAllToplevelSurfaces(QList<SurfaceWrapper *> &out) const
 {
-    auto *root = WaylandServer::instance()->rootSurfaceContainer();
+    auto *server = WaylandServer::instance();
+    auto *root = server ? server->rootSurfaceContainer() : nullptr;
     if (!root)
         return;
 
+    auto *activeDesktop = server->desktop();
     QSet<SurfaceWrapper *> seen;
-    const auto appendTop = [&out, &seen](SurfaceWrapper *surface) {
-        if (surface && !surface->parentSurface() && !seen.contains(surface)) {
+    const auto appendTop = [&out, &seen, activeDesktop](SurfaceWrapper *surface) {
+        if (surface && !surface->parentSurface() && !seen.contains(surface)
+            && belongsToActiveSession(surface, activeDesktop)) {
             seen.insert(surface);
             out.append(surface);
         }

@@ -225,6 +225,11 @@ void LockScreenManager::setLockScreenImpl(ILockScreen *impl)
         m_lockScreen->addOutput(output);
     }
 
+    connect(m_server->rootContainer(), &RootSurfaceContainer::outputAdded,
+            this, &LockScreenManager::onOutputAdded, Qt::UniqueConnection);
+    connect(m_server->rootContainer(), &RootSurfaceContainer::outputAboutToRemove,
+            this, &LockScreenManager::onOutputRemoved, Qt::UniqueConnection);
+
     connect(m_lockScreen, &LockScreen::unlock,
             this, &LockScreenManager::onLockScreenUnlock);
     connect(m_lockScreen, &LockScreen::unlockAndHide,
@@ -311,8 +316,23 @@ void LockScreenManager::showShutdownMenu(WaylandServer::ShutdownMenuFocus focus)
         return;
     }
 
+    SurfacePolicyCoordinator::RefreshBlocker blocker(m_server->policyCoordinator());
     m_server->prepareLockScreenTransition(true);
     m_lockScreen->shutdown(focus);
+}
+
+void LockScreenManager::onOutputAdded(Output *output)
+{
+    if (!m_lockScreen || !output || !output->isSource())
+        return;
+    m_lockScreen->addOutput(output);
+}
+
+void LockScreenManager::onOutputRemoved(Output *output)
+{
+    if (!m_lockScreen || !output)
+        return;
+    m_lockScreen->removeOutput(output);
 }
 
 void LockScreenManager::showSwitchUser()

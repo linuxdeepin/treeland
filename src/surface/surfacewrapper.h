@@ -430,11 +430,9 @@ public:
     void setAlwaysOnBottom(bool alwaysOnBottom);
 
     bool showOnAllWorkspace() const;
-    // Stored flag for scene-level windows (layer shell, popups, masks, IM
-    // panel, privileged overlay) that survive workspace switches. Set directly
-    // by whoever promotes the window instead of special-casing in the query.
-    void setShowOnAllWorkspace(bool show);
     bool showOnWorkspace(int workspaceIndex) const;
+    bool isXWaylandPopupLike() const;
+    void updateXWaylandPopupLike();
 
     // Keep this policy on SurfaceWrapper so future window rules can override it
     // without pushing policy into waylib or QML.
@@ -736,6 +734,8 @@ private:
     bool geometryAnimationEnabled(State state) const;
     void doRestoreMinimized(bool onAnimation, bool requestActivation);
     void setActiveCapabilitySilently(ActiveControlState state, bool value);
+    bool computeShowOnAllWorkspace() const;
+    void updateShowOnAllWorkspace();
     void updateHasActiveCapability(ActiveControlState state, bool value);
     void updateFocusControlState(FocusControlState state, bool value);
     void updateActivateCapability();
@@ -836,6 +836,7 @@ private:
     uint m_noCornerRadius : 1;
     uint m_alwaysOnBottom : 1;
     uint m_showOnAllWorkspace : 1;
+    uint m_isXWaylandPopupLike : 1;
     uint m_skipSwitcher : 1;
     // Skip flags forced by the IM candidate panel role before it was applied;
     // restoring them on un-promotion must not erase a client-set skip flag.

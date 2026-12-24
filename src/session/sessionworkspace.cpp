@@ -22,6 +22,7 @@ SessionWorkspace::SessionWorkspace(Session *session, WaylandServer *runtime)
     , m_workspace(new Workspace(session->config(), session))
     , m_protocolIdPrefix(QUuid::createUuid().toByteArray(QUuid::WithoutBraces))
 {
+    m_workspace->setObjectName(session->id());
     deactivate();
     initializeActiveState();
 }
