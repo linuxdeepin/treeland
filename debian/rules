@@ -16,15 +16,18 @@ export DEB_LDFLAGS_MAINT_APPEND = -Wl,--as-needed
 %:
 	dh $@ --buildsystem=cmake+ninja
 
-# Unit tests run in CI only (see .github/workflows). BUILD_TESTING=OFF leaves no
-# `test` target, but the cmake+ninja build system runs `ninja test` without
-# checking targets first, so the test step is stubbed out here.
+# The examples package ships usr/bin/test*, which upstream's default
+# BUILD_TREELAND_EXAMPLES=OFF would not build. Everything else stays on the
+# upstream defaults: BUILD_TESTING is ON by default, debhelper turns it off
+# for DEB_BUILD_OPTIONS=nocheck, and dh_auto_test runs `ninja test` (serial
+# ctest with CTEST_OUTPUT_ON_FAILURE=1) in debhelper's own out-of-source build
+# directory. Serial matches the CI preset: the protocol suite boots a full
+# compositor per test, and running many of them at once makes
+# test_treeland_output_group_manager_v1 flaky under load. Deepin zsh only loads
+# completions from vendor-completions, so that path is overridden too.
 override_dh_auto_configure:
-	dh_auto_configure -- -DBUILD_TREELAND_EXAMPLES=ON -DTREELAND_INSTALL_DEV=OFF -DBUILD_TESTING=OFF \
+	dh_auto_configure -- -DBUILD_TREELAND_EXAMPLES=ON \
 		-DTREELAND_ZSH_COMPLETION_DIR=share/zsh/vendor-completions
-
-override_dh_auto_test:
-	@echo "treeland: unit tests are run in CI only, deb build skips them"
 
 override_dh_installsystemd:
 	dh_installsystemd --no-start --no-stop-on-upgrade
