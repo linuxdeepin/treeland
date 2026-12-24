@@ -218,8 +218,7 @@ int main(int argc, char *argv[])
     qputenv("TREELAND_DISABLE_WALLPAPER", "1");
     TestEnvironment::quietLogging();
     if (protocol_test_preflight && !protocol_test_preflight()) {
-        std::fflush(nullptr);
-        std::_Exit(77);
+        TestEnvironment::exitProcess(77);
     }
     TestDConfigService dconfigService;
     auto *application = TestEnvironment::startServices(argc, argv, dconfigService);
@@ -236,16 +235,14 @@ int main(int argc, char *argv[])
     WaylandServer *server = TestEnvironment::waitForWaylandServer();
     if (!server) {
         dconfigService.stop();
-        std::fflush(nullptr);
-        std::_Exit(1);
+        TestEnvironment::exitProcess(1);
     }
 
     const auto session = server->sessionManager()->globalSession();
     if (!session || !session->socket() || !session->socket()->isValid()) {
         TestEnvironment::reportSetupFailure("the global session has no valid Wayland socket");
         dconfigService.stop();
-        std::fflush(nullptr);
-        std::_Exit(1);
+        TestEnvironment::exitProcess(1);
     }
 
     const QByteArray socketName = session->socket()->fullServerName().toUtf8();
@@ -264,8 +261,7 @@ int main(int argc, char *argv[])
     // The protocol client has already completed and been joined, so terminate
     // without running the unrelated compositor shutdown sequence.
     dconfigService.stop();
-    std::fflush(nullptr);
-    std::_Exit(result);
+    TestEnvironment::exitProcess(result);
 }
 
 #include "protocol-test-entry.moc"
