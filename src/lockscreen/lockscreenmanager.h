@@ -15,6 +15,7 @@ class LockScreen;
 class LockScreenInterface;
 class ILockScreen;
 class GreeterProxy;
+class Output;
 class QTimer;
 class Session;
 
@@ -67,6 +68,8 @@ private:
     void onSessionUnlock(Session *session);
     void requestSwitchToGreeter();
     void onExtSessionLock(WSessionLock *lock);
+    void onOutputAdded(Output *output);
+    void onOutputRemoved(Output *output);
 
 private:
     WaylandServer *m_server = nullptr;

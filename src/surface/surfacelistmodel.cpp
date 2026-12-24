@@ -9,6 +9,43 @@
 SurfaceListModel::SurfaceListModel(QObject *parent)
     : ObjectListModel("surface", parent)
 {
+    bindStackingOrderNotifier();
+}
+
+SurfaceListModel::~SurfaceListModel() = default;
+
+void SurfaceListModel::addSurface(SurfaceWrapper *surface)
+{
+    if (!m_boundRoot)
+        bindStackingOrderNotifier();
+    if (addObject(surface))
+        Q_EMIT surfaceAdded(surface);
+}
+
+void SurfaceListModel::bindStackingOrderNotifier()
+{
+    auto *root = qobject_cast<RootSurfaceContainer *>(parent());
+    if (!root) {
+        if (auto *server = WaylandServer::instance())
+            root = server->rootSurfaceContainer();
+    }
+    if (!root || root == m_boundRoot)
+        return;
+
+    if (m_boundRoot) {
+        disconnect(m_boundRoot, &RootSurfaceContainer::stackingOrderChanged,
+                   this, &SurfaceListModel::notifyOrderIndexChanged);
+    }
+    m_boundRoot = root;
+    connect(root, &RootSurfaceContainer::stackingOrderChanged,
+            this, &SurfaceListModel::notifyOrderIndexChanged);
+}
+
+void SurfaceListModel::notifyOrderIndexChanged()
+{
+    if (m_objects.isEmpty())
+        return;
+    Q_EMIT dataChanged(index(0), index(m_objects.size() - 1), { Qt::InitialSortOrderRole });
 }
 
 QHash<int, QByteArray> SurfaceListModel::roleNames() const

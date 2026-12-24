@@ -436,7 +436,7 @@ private:
 
     QPointer<QQuickItem> m_internalContentItem{};
     QPointer<ItemSelector> m_itemSelector{};
-    CaptureSource *m_selectedSource{ nullptr };
+    QPointer<CaptureSource> m_selectedSource{};
     QPointer<CaptureManagerV1> m_captureManager{ nullptr };
     QRectF m_selectionRegion{};
     QPointF m_selectionAnchor{};

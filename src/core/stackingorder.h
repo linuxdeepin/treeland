@@ -375,10 +375,12 @@ class StackingUpdateTransaction
 {
 public:
     using FlushCallback = std::function<void(const QSet<StackingLayer> &dirtyBands, bool fullDirty)>;
+    using OverflowCallback = std::function<void()>;
 
     explicit StackingUpdateTransaction(FlushCallback callback = {});
 
     void setFlushCallback(FlushCallback callback);
+    void setOverflowCallback(OverflowCallback callback);
 
     void begin();
     void end();
@@ -387,6 +389,7 @@ public:
     bool isFlushing() const { return m_flushing; }
     int blockDepth() const { return m_blockCount; }
     bool hasPendingWork() const { return m_fullDirty || !m_dirtyBands.isEmpty(); }
+    bool exceededMaxPasses() const { return m_exceededMaxPasses; }
     uint64_t flushCount() const { return m_flushCount; }
 
     void markBandDirty(StackingLayer layer);
@@ -395,9 +398,11 @@ public:
 
 private:
     FlushCallback m_flushCallback;
+    OverflowCallback m_overflowCallback;
     QSet<StackingLayer> m_dirtyBands;
     int m_blockCount = 0;
     bool m_fullDirty = false;
     bool m_flushing = false;
+    bool m_exceededMaxPasses = false;
     uint64_t m_flushCount = 0;
 };

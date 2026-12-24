@@ -294,19 +294,20 @@ void session_lock_verify_unlock_policy(void *data)
         return;
 
     const bool wasVisible = model->visible();
+    const auto prevRole = toplevel->surfaceRole();
     const bool wasOnAll = toplevel->showOnAllWorkspace();
     model->setVisible(false);
     const bool hiddenOnInactiveWs = !toplevel->isVisible();
-    toplevel->setShowOnAllWorkspace(true);
+    toplevel->setSurfaceRole(SurfaceWrapper::SurfaceRole::PrivilegedOverlay);
     const bool visibleWithShowOnAll = toplevel->isVisible();
     policy->refreshSurface(toplevel);
     const bool stillVisibleAfterRefresh = toplevel->isVisible();
-    toplevel->setShowOnAllWorkspace(false);
+    toplevel->setSurfaceRole(prevRole);
     const bool rehiddenAfterRevoke = !toplevel->isVisible();
 
-    toplevel->setShowOnAllWorkspace(wasOnAll);
     model->setVisible(wasVisible);
-    const bool restored = toplevel->isVisible() == wasVisible;
+    const bool restored =
+        toplevel->isVisible() == wasVisible && toplevel->showOnAllWorkspace() == wasOnAll;
 
     res->hidden_ws_show_on_all_restored =
         (hiddenOnInactiveWs && visibleWithShowOnAll && stillVisibleAfterRefresh

@@ -6,11 +6,14 @@
 #include "core/stackingorder.h"
 
 #include <QAbstractListModel>
+#include <QPointer>
 #include <QProperty>
 #include <QPropertyNotifier>
 #include <QQuickItem>
 
 #include <functional>
+
+class RootSurfaceContainer;
 
 
 template<typename T>
@@ -106,12 +109,9 @@ class SurfaceListModel : public ObjectListModel<SurfaceWrapper>
 
 public:
     explicit SurfaceListModel(QObject *parent = nullptr);
+    ~SurfaceListModel() override;
 
-    virtual void addSurface(SurfaceWrapper *surface)
-    {
-        if (addObject(surface))
-            Q_EMIT surfaceAdded(surface);
-    }
+    virtual void addSurface(SurfaceWrapper *surface);
 
     virtual void removeSurface(SurfaceWrapper *surface)
     {
@@ -138,9 +138,14 @@ Q_SIGNALS:
     void surfaceRemoved(SurfaceWrapper *surface);
 
 private:
+    void bindStackingOrderNotifier();
+    void notifyOrderIndexChanged();
+
     using ObjectListModel<SurfaceWrapper>::addObject;
     using ObjectListModel<SurfaceWrapper>::removeObject;
     using ObjectListModel<SurfaceWrapper>::objects;
+
+    QPointer<RootSurfaceContainer> m_boundRoot;
 };
 
 class SurfaceFilterModel : public SurfaceListModel

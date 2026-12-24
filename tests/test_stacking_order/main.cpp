@@ -57,6 +57,8 @@ private Q_SLOTS:
     void directSiblingsInsertAboveAndBelow();
     void baseOrderAndConstraintsStandaloneApi();
     void stackingLayerIndexMatchesTable();
+    void insertAboveAndBelowRejectNoOpAndCrossGroup();
+    void transactionOverflowPreservesDirtyStateAndCallsOverflowCallback();
 };
 
 namespace {
@@ -1437,6 +1439,63 @@ void TestStackingOrder::stackingLayerIndexMatchesTable()
         QCOMPARE(stackingRank(layer), i * 100);
     }
     QCOMPARE(seen.size(), static_cast<int>(kAllStackingLayers.size()));
+}
+
+void TestStackingOrder::insertAboveAndBelowRejectNoOpAndCrossGroup()
+{
+    StackingOrder order;
+    QObject parentA, childA, parentB, childB, outsider;
+    order.insert(&parentA, StackingLayer::Normal);
+    order.insert(&childA, StackingLayer::Normal, &parentA);
+    order.insert(&parentB, StackingLayer::Normal);
+    order.insert(&childB, StackingLayer::Normal, &parentB);
+    order.insert(&outsider, StackingLayer::Normal);
+
+    const auto before = order.ordered();
+    // Moving a parent relative to its own same-band descendant is a no-op (anchor == item).
+    QVERIFY(!order.insertAbove(&parentA, &childA));
+    QVERIFY(!order.insertBelow(&parentA, &childA));
+    // Moving a child relative to its own same-band parent is also rejected.
+    QVERIFY(!order.insertAbove(&childA, &parentA));
+    QVERIFY(!order.insertBelow(&childA, &parentA));
+    // Moving a child across different same-band parent groups is rejected.
+    QVERIFY(!order.insertAbove(&childA, &childB));
+    QVERIFY(!order.insertBelow(&childA, &parentB));
+    QVERIFY(!order.insertAbove(&childA, &outsider));
+    QCOMPARE(order.ordered(), before);
+}
+
+void TestStackingOrder::transactionOverflowPreservesDirtyStateAndCallsOverflowCallback()
+{
+    int overflowCalls = 0;
+    bool reenter = true;
+    QList<QSet<StackingLayer>> seenBands;
+    StackingUpdateTransaction tx;
+    tx.setFlushCallback([&](const QSet<StackingLayer> &bands, bool) {
+        seenBands.append(bands);
+        if (reenter)
+            tx.markBandDirty(StackingLayer::Popup);
+    });
+    tx.setOverflowCallback([&] {
+        ++overflowCalls;
+        QVERIFY(!tx.isFlushing());
+        QVERIFY(tx.hasPendingWork());
+    });
+
+    QTest::ignoreMessage(QtWarningMsg,
+                         QRegularExpression(QStringLiteral("exceeded maximum re-entrant flush passes")));
+    tx.markBandDirty(StackingLayer::Normal);
+    QCOMPARE(seenBands.size(), 8);
+    QCOMPARE(overflowCalls, 1);
+    QVERIFY(tx.exceededMaxPasses());
+    QVERIFY(tx.hasPendingWork());
+
+    reenter = false;
+    tx.flush();
+    QCOMPARE(seenBands.size(), 9);
+    QCOMPARE(seenBands.last(), QSet<StackingLayer>({ StackingLayer::Popup }));
+    QVERIFY(!tx.exceededMaxPasses());
+    QVERIFY(!tx.hasPendingWork());
 }
 
 QTEST_MAIN(TestStackingOrder)

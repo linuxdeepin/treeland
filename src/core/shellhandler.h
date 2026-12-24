@@ -140,7 +140,7 @@ private:
     void onSurfaceInactivationRequested(SurfaceWrapper *wrapper);
     void updateSurfaceAcceptKeyboardFocus(SurfaceWrapper *wrapper, bool accept);
     void setupSurfaceWindowMenu(SurfaceWrapper *wrapper);
-    void updateLayerSurfaceBand(SurfaceWrapper *surface);
+    bool updateLayerSurfaceBand(SurfaceWrapper *surface);
     void updateInputPopupParent(SurfaceWrapper *wrapper,
                                 WAYLIB_SERVER_NAMESPACE::WInputPopupSurface *surface);
     void registerSurfaceToForeignToplevel(SurfaceWrapper *wrapper);

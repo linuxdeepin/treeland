@@ -67,6 +67,7 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_noCornerRadius(false)
     , m_alwaysOnBottom(false)
     , m_showOnAllWorkspace(false)
+    , m_isXWaylandPopupLike(false)
     , m_skipSwitcher(false)
     , m_skipSwitcherByIMCandidatePanel(false)
     , m_skipMutiTaskViewByIMCandidatePanel(false)
@@ -114,6 +115,7 @@ SurfaceWrapper::SurfaceWrapper(SurfaceWrapper *original, QQuickItem *parent)
     , m_noCornerRadius(false)
     , m_alwaysOnBottom(false)
     , m_showOnAllWorkspace(false)
+    , m_isXWaylandPopupLike(false)
     , m_skipSwitcher(false)
     , m_skipSwitcherByIMCandidatePanel(false)
     , m_skipMutiTaskViewByIMCandidatePanel(false)
@@ -203,6 +205,7 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_noCornerRadius(false)
     , m_alwaysOnBottom(false)
     , m_showOnAllWorkspace(false)
+    , m_isXWaylandPopupLike(false)
     , m_skipSwitcher(false)
     , m_skipSwitcherByIMCandidatePanel(false)
     , m_skipMutiTaskViewByIMCandidatePanel(false)
@@ -334,8 +337,19 @@ void SurfaceWrapper::invalidate()
         m_parentSurface->removeSubSurface(this);
         m_parentSurface = nullptr;
     }
-    for (auto subS : std::as_const(m_subSurfaces)) {
+    QList<QPointer<SurfaceWrapper>> subSurfaces;
+    subSurfaces.reserve(m_subSurfaces.size());
+    for (auto *subS : std::as_const(m_subSurfaces))
+        subSurfaces.append(subS);
+    m_subSurfaces.clear();
+    for (const auto &guard : std::as_const(subSurfaces)) {
+        auto *subS = guard.data();
+        if (!subS)
+            continue;
         subS->m_parentSurface = nullptr;
+        if (subS->isAboutToRemove())
+            continue;
+        subS->updateStackingLayer();
         if (subS->m_type == Type::InputPopup)
             subS->updateVisible();
     }
@@ -343,7 +357,6 @@ void SurfaceWrapper::invalidate()
     updateHasActiveCapability(ActiveControlState::MappedOrSplash, false);
     updateFocusControlState(FocusControlState::Mapped, false);
 
-    m_subSurfaces.clear();
     m_shellSurface = nullptr;
     if (m_surfaceItem)
         m_surfaceItem->disconnect(this);
@@ -408,8 +421,8 @@ void SurfaceWrapper::setup()
 
     // Scene-level surfaces survive workspace switches even though they are
     // created inside a workspace (layer shell, popups).
-    if (m_type == Type::Layer || m_type == Type::XdgPopup || m_type == Type::InputPopup)
-        setShowOnAllWorkspace(true);
+    updateShowOnAllWorkspace();
+    updateXWaylandPopupLike();
 
     switch (m_type) {
     case Type::XdgToplevel:
@@ -733,8 +746,7 @@ void SurfaceWrapper::convertToNormalSurface(WToplevelSurface *shellSurface, Type
     // Assign new shell surface (QPointer auto-detects destruction)
     m_shellSurface = shellSurface;
     m_type = type;
-    if (type == Type::Layer || type == Type::XdgPopup || type == Type::InputPopup)
-        setShowOnAllWorkspace(true);
+    updateShowOnAllWorkspace();
     Q_EMIT typeChanged();
 
     // Call setup() to initialize surfaceItem related features
@@ -1705,15 +1717,15 @@ void SurfaceWrapper::setIMCandidatePanel(bool isIMCandidatePanel)
     if (m_isIMCandidatePanel == isIMCandidatePanel)
         return;
     m_isIMCandidatePanel = isIMCandidatePanel;
-    setShowOnAllWorkspace(isIMCandidatePanel);
+    updateShowOnAllWorkspace();
     if (isIMCandidatePanel) {
         // Forced while promoted; remember what we forced so un-promotion only
         // restores the flags we changed.
-        if (!skipSwitcher()) {
+        if (!m_skipSwitcher) {
             m_skipSwitcherByIMCandidatePanel = true;
             setSkipSwitcher(true);
         }
-        if (!skipMutiTaskView()) {
+        if (!m_skipMutiTaskView) {
             m_skipMutiTaskViewByIMCandidatePanel = true;
             setSkipMutiTaskView(true);
         }
@@ -1741,7 +1753,7 @@ void SurfaceWrapper::setSnapMask(bool snapMask)
     if (m_isSnapMask == snapMask)
         return;
     m_isSnapMask = snapMask;
-    setShowOnAllWorkspace(snapMask);
+    updateShowOnAllWorkspace();
     applyStackingLayer();
     Q_EMIT snapMaskChanged();
     updateSizeCapabilities();
@@ -3568,13 +3580,8 @@ void SurfaceWrapper::setWorkspaceId(int newWorkspaceId)
     if (m_workspaceId == newWorkspaceId)
         return;
 
-    const bool wasOnAll = showOnAllWorkspace();
     m_workspaceId = newWorkspaceId;
-    const bool isOnAll = showOnAllWorkspace();
-    if (wasOnAll != isOnAll) {
-        updateVisible();
-        Q_EMIT showOnAllWorkspaceChanged();
-    }
+    updateShowOnAllWorkspace();
     Q_EMIT workspaceIdChanged();
 }
 
@@ -3614,21 +3621,56 @@ void SurfaceWrapper::setAlwaysOnBottom(bool alwaysOnBottom)
     updateStackingLayer();
 }
 
-bool SurfaceWrapper::showOnAllWorkspace() const
+bool SurfaceWrapper::computeShowOnAllWorkspace() const
 {
-    return m_showOnAllWorkspace || m_workspaceId == Workspace::ShowOnAllWorkspaceId;
+    return m_workspaceId == Workspace::ShowOnAllWorkspaceId
+        || m_type == Type::Layer
+        || m_type == Type::XdgPopup
+        || m_type == Type::InputPopup
+        || m_isIMCandidatePanel
+        || m_isSnapMask
+        || m_isCaptureMask
+        || m_surfaceRole == SurfaceRole::PrivilegedOverlay;
 }
 
-void SurfaceWrapper::setShowOnAllWorkspace(bool show)
+bool SurfaceWrapper::showOnAllWorkspace() const
 {
-    if (m_showOnAllWorkspace == show)
+    return computeShowOnAllWorkspace();
+}
+
+void SurfaceWrapper::updateShowOnAllWorkspace()
+{
+    const bool nowOnAll = computeShowOnAllWorkspace();
+    if (m_showOnAllWorkspace == nowOnAll)
         return;
-    const bool wasOnAll = showOnAllWorkspace();
-    m_showOnAllWorkspace = show;
-    if (wasOnAll != showOnAllWorkspace()) {
-        updateVisible();
-        Q_EMIT showOnAllWorkspaceChanged();
+    m_showOnAllWorkspace = nowOnAll;
+    updateVisible();
+    Q_EMIT showOnAllWorkspaceChanged();
+}
+
+bool SurfaceWrapper::isXWaylandPopupLike() const
+{
+    return m_isXWaylandPopupLike;
+}
+
+void SurfaceWrapper::updateXWaylandPopupLike()
+{
+    bool popupLike = false;
+#ifndef DISABLE_XWAYLAND
+    if (m_type == Type::XWayland) {
+        auto *x11Surface = qobject_cast<WXWaylandSurface *>(m_shellSurface.data());
+        popupLike = x11Surface && x11Surface->isPopupLike();
     }
+#endif
+    if (m_isXWaylandPopupLike == popupLike)
+        return;
+    const bool prevSkipSwitcher = skipSwitcher();
+    const bool prevSkipMultitask = skipMutiTaskView();
+    m_isXWaylandPopupLike = popupLike;
+    if (prevSkipSwitcher != skipSwitcher())
+        Q_EMIT skipSwitcherChanged();
+    if (prevSkipMultitask != skipMutiTaskView())
+        Q_EMIT skipMutiTaskViewChanged();
 }
 
 bool SurfaceWrapper::showOnWorkspace(int workspaceIndex) const
@@ -4029,7 +4071,7 @@ void SurfaceWrapper::setCaptureMask(bool captureMask)
     if (m_isCaptureMask == captureMask)
         return;
     m_isCaptureMask = captureMask;
-    setShowOnAllWorkspace(captureMask);
+    updateShowOnAllWorkspace();
     applyStackingLayer();
     Q_EMIT captureMaskChanged();
     updateVisible();
@@ -4333,7 +4375,7 @@ bool SurfaceWrapper::hasCapability(WToplevelSurface::Capability cap) const
 
 bool SurfaceWrapper::skipSwitcher() const
 {
-    return m_skipSwitcher;
+    return m_skipSwitcher || m_isXWaylandPopupLike;
 }
 
 void SurfaceWrapper::setSkipSwitcher(bool skip)
@@ -4367,7 +4409,7 @@ void SurfaceWrapper::setSkipDockPreView(bool skip)
 
 bool SurfaceWrapper::skipMutiTaskView() const
 {
-    return m_skipMutiTaskView;
+    return m_skipMutiTaskView || m_isXWaylandPopupLike;
 }
 
 void SurfaceWrapper::setSkipMutiTaskView(bool skip)
@@ -4406,7 +4448,7 @@ void SurfaceWrapper::setSurfaceRole(SurfaceRole role)
     const bool wasAlwaysOnTop = alwaysOnTop();
     m_surfaceRole = role;
     // Privileged overlay is exempt from workspace hiding (scene-level window).
-    setShowOnAllWorkspace(role == SurfaceRole::PrivilegedOverlay);
+    updateShowOnAllWorkspace();
     updateStackingLayer();
     if (auto *server = WaylandServer::instance(); server && server->policyCoordinator())
         server->policyCoordinator()->refreshSurface(this);

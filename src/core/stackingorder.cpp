@@ -599,16 +599,21 @@ bool StackingOrder::insertAbove(QObject *item, QObject *sibling)
     QObject *itemParent = sameBandParent(item);
     QObject *siblingParent = sameBandParent(sibling);
     if (itemParent && itemParent == siblingParent) {
-        if (m_baseOrder.moveAfter(item, sibling))
-            markDerivedDirty();
+        if (!m_baseOrder.moveAfter(item, sibling))
+            return false;
+        markDerivedDirty();
         return true;
     }
 
+    if (itemParent)
+        return false;
+
     QObject *anchor = sameLayerGroupRoot(sibling);
-    if (anchor && anchor != item) {
-        if (m_baseOrder.moveAfter(item, anchor))
-            markDerivedDirty();
-    }
+    if (!anchor || anchor == item)
+        return false;
+    if (!m_baseOrder.moveAfter(item, anchor))
+        return false;
+    markDerivedDirty();
     return true;
 }
 
@@ -626,16 +631,21 @@ bool StackingOrder::insertBelow(QObject *item, QObject *sibling)
     QObject *itemParent = sameBandParent(item);
     QObject *siblingParent = sameBandParent(sibling);
     if (itemParent && itemParent == siblingParent) {
-        if (m_baseOrder.moveBefore(item, sibling))
-            markDerivedDirty();
+        if (!m_baseOrder.moveBefore(item, sibling))
+            return false;
+        markDerivedDirty();
         return true;
     }
 
+    if (itemParent)
+        return false;
+
     QObject *anchor = sameLayerGroupRoot(sibling);
-    if (anchor && anchor != item) {
-        if (m_baseOrder.moveBefore(item, anchor))
-            markDerivedDirty();
-    }
+    if (!anchor || anchor == item)
+        return false;
+    if (!m_baseOrder.moveBefore(item, anchor))
+        return false;
+    markDerivedDirty();
     return true;
 }
 
@@ -771,6 +781,11 @@ void StackingUpdateTransaction::setFlushCallback(FlushCallback callback)
     m_flushCallback = std::move(callback);
 }
 
+void StackingUpdateTransaction::setOverflowCallback(OverflowCallback callback)
+{
+    m_overflowCallback = std::move(callback);
+}
+
 void StackingUpdateTransaction::begin()
 {
     ++m_blockCount;
@@ -806,30 +821,39 @@ void StackingUpdateTransaction::flush()
     if (isBlocked() || m_flushing || !hasPendingWork())
         return;
 
-    m_flushing = true;
-    [[maybe_unused]] auto resetFlushing = qScopeGuard([this] {
-        m_flushing = false;
-    });
+    bool overflowed = false;
+    OverflowCallback overflowCallback;
+    {
+        m_flushing = true;
+        m_exceededMaxPasses = false;
+        [[maybe_unused]] auto resetFlushing = qScopeGuard([this] {
+            m_flushing = false;
+        });
 
-    constexpr int MaxReenterPasses = 8;
-    int passes = 0;
-    while (hasPendingWork() && m_blockCount == 0) {
-        if (passes >= MaxReenterPasses) {
-            Q_ASSERT_X(false,
-                       "StackingUpdateTransaction::flush",
-                       "Exceeded maximum re-entrant flush passes");
-            m_dirtyBands.clear();
-            m_fullDirty = false;
-            break;
+        constexpr int MaxReenterPasses = 8;
+        int passes = 0;
+        while (hasPendingWork() && m_blockCount == 0) {
+            if (passes >= MaxReenterPasses) {
+                qCWarning(lcTlSurface)
+                    << "StackingUpdateTransaction::flush: exceeded maximum re-entrant flush passes ("
+                    << MaxReenterPasses << "); deferring remaining dirty bands";
+                m_exceededMaxPasses = true;
+                overflowed = true;
+                overflowCallback = m_overflowCallback;
+                break;
+            }
+            ++passes;
+
+            QSet<StackingLayer> bands;
+            bands.swap(m_dirtyBands);
+            const bool full = std::exchange(m_fullDirty, false);
+            ++m_flushCount;
+
+            if (m_flushCallback)
+                m_flushCallback(bands, full);
         }
-        ++passes;
-
-        QSet<StackingLayer> bands;
-        bands.swap(m_dirtyBands);
-        const bool full = std::exchange(m_fullDirty, false);
-        ++m_flushCount;
-
-        if (m_flushCallback)
-            m_flushCallback(bands, full);
     }
+
+    if (overflowed && hasPendingWork() && overflowCallback)
+        overflowCallback();
 }

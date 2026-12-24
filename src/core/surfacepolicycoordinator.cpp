@@ -3,6 +3,7 @@
 
 #include "surfacepolicycoordinator.h"
 
+#include "common/treelandlogging.h"
 #include "core/rootsurfacecontainer.h"
 #include "core/surfacepolicy.h"
 #include "core/waylandserver.h"
@@ -14,6 +15,7 @@
 
 #include <QList>
 #include <QPointer>
+#include <QScopeGuard>
 
 namespace {
 
@@ -73,6 +75,7 @@ void SurfacePolicyCoordinator::shutdown()
 {
     m_shuttingDown = true;
     m_pendingRefreshAll = false;
+    m_pendingSurfaces.clear();
 }
 
 void SurfacePolicyCoordinator::beginRefreshBlock()
@@ -85,13 +88,54 @@ void SurfacePolicyCoordinator::endRefreshBlock()
     Q_ASSERT(m_blockCount > 0);
     if (m_blockCount == 0)
         return;
-    if (--m_blockCount == 0 && m_pendingRefreshAll && !m_shuttingDown) {
+    if (--m_blockCount == 0 && !m_shuttingDown && !m_inRefreshAll)
+        drainPendingRefreshes();
+}
+
+void SurfacePolicyCoordinator::queuePendingSurface(SurfaceWrapper *surface)
+{
+    if (!surface || m_pendingRefreshAll)
+        return;
+    for (const auto &existing : std::as_const(m_pendingSurfaces)) {
+        if (existing.data() == surface)
+            return;
+    }
+    m_pendingSurfaces.append(QPointer<SurfaceWrapper>(surface));
+}
+
+void SurfacePolicyCoordinator::drainPendingRefreshes()
+{
+    if (m_shuttingDown || m_blockCount > 0 || m_inRefreshAll || !m_server || !m_server->rootContainer())
+        return;
+    if (m_pendingRefreshAll) {
         m_pendingRefreshAll = false;
+        m_pendingSurfaces.clear();
         refreshAll();
+        return;
+    }
+    if (m_pendingSurfaces.isEmpty())
+        return;
+
+    const auto pending = std::exchange(m_pendingSurfaces, {});
+    RootSurfaceContainer::StackingUpdateBlocker blocker(m_server->rootContainer());
+    for (const auto &guard : pending) {
+        if (SurfaceWrapper *surface = guard.data())
+            applyRefreshSurface(surface);
     }
 }
 
 void SurfacePolicyCoordinator::refreshSurface(SurfaceWrapper *surface)
+{
+    if (m_shuttingDown || !m_server || !surface || surface->isAboutToRemove())
+        return;
+    if (m_blockCount > 0 || m_inRefreshAll) {
+        queuePendingSurface(surface);
+        return;
+    }
+    applyRefreshSurface(surface);
+}
+
+void SurfacePolicyCoordinator::applyRefreshSurface(SurfaceWrapper *surface)
 {
     if (m_shuttingDown || !m_server || !surface || surface->isAboutToRemove())
         return;
@@ -136,8 +180,14 @@ void SurfacePolicyCoordinator::refreshWorkspaceModel(WorkspaceModel *model)
     if (m_shuttingDown || !m_server || !model || !m_server->rootContainer())
         return;
 
-    RootSurfaceContainer::StackingUpdateBlocker blocker(m_server->rootContainer());
     const auto &raw = model->surfaces();
+    if (m_blockCount > 0 || m_inRefreshAll) {
+        for (SurfaceWrapper *surface : raw)
+            queuePendingSurface(surface);
+        return;
+    }
+
+    RootSurfaceContainer::StackingUpdateBlocker blocker(m_server->rootContainer());
     QList<QPointer<SurfaceWrapper>> snapshot;
     snapshot.reserve(raw.size());
     for (SurfaceWrapper *surface : raw)
@@ -145,7 +195,7 @@ void SurfacePolicyCoordinator::refreshWorkspaceModel(WorkspaceModel *model)
 
     for (const QPointer<SurfaceWrapper> &guard : std::as_const(snapshot)) {
         if (SurfaceWrapper *surface = guard.data())
-            refreshSurface(surface);
+            applyRefreshSurface(surface);
     }
 }
 
@@ -153,23 +203,48 @@ void SurfacePolicyCoordinator::refreshAll()
 {
     if (m_shuttingDown || !m_server || !m_server->rootContainer())
         return;
-    if (m_blockCount > 0) {
+    if (m_blockCount > 0 || m_inRefreshAll) {
         m_pendingRefreshAll = true;
+        m_pendingSurfaces.clear();
         return;
     }
 
-    ++m_refreshAllCount;
-    RootSurfaceContainer::StackingUpdateBlocker blocker(m_server->rootContainer());
-    const auto &raw = m_server->rootContainer()->surfaces();
-    QList<QPointer<SurfaceWrapper>> snapshot;
-    snapshot.reserve(raw.size());
-    for (SurfaceWrapper *surface : raw)
-        snapshot.append(surface);
+    {
+        m_inRefreshAll = true;
+        [[maybe_unused]] auto resetInRefresh = qScopeGuard([this] {
+            m_inRefreshAll = false;
+        });
 
-    for (const QPointer<SurfaceWrapper> &guard : std::as_const(snapshot)) {
-        if (SurfaceWrapper *surface = guard.data())
-            refreshSurface(surface);
+        constexpr int MaxReenterPasses = 8;
+        int pass = 0;
+        do {
+            if (pass >= MaxReenterPasses) {
+                qCWarning(lcTlCore)
+                    << "SurfacePolicyCoordinator::refreshAll: exceeded maximum re-entrant passes ("
+                    << MaxReenterPasses << "); dropping pending refresh";
+                m_pendingRefreshAll = false;
+                break;
+            }
+            ++pass;
+            m_pendingRefreshAll = false;
+            ++m_refreshAllCount;
+
+            RootSurfaceContainer::StackingUpdateBlocker blocker(m_server->rootContainer());
+            const auto &raw = m_server->rootContainer()->surfaces();
+            QList<QPointer<SurfaceWrapper>> snapshot;
+            snapshot.reserve(raw.size());
+            for (SurfaceWrapper *surface : raw)
+                snapshot.append(surface);
+
+            for (const QPointer<SurfaceWrapper> &guard : std::as_const(snapshot)) {
+                if (SurfaceWrapper *surface = guard.data())
+                    applyRefreshSurface(surface);
+            }
+        } while (!m_shuttingDown && m_blockCount == 0 && m_pendingRefreshAll);
     }
+
+    if (!m_shuttingDown && m_blockCount == 0 && (m_pendingRefreshAll || !m_pendingSurfaces.isEmpty()))
+        drainPendingRefreshes();
 }
 
 bool SurfacePolicyCoordinator::canActivateSurface(const SurfaceWrapper *surface) const

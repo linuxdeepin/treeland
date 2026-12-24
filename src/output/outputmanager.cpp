@@ -1322,6 +1322,7 @@ QList<SurfaceWrapper *> OutputManager::workspaceSurfaces(Output *filterOutput) c
         if (surfaceWrapper->isIMCandidatePanel()
             || surfaceWrapper->isSnapMask()
             || surfaceWrapper->isCaptureMask()
+            || surfaceWrapper->isXWaylandPopupLike()
             || surfaceWrapper->surfaceRole() == SurfaceWrapper::SurfaceRole::PrivilegedOverlay) {
             continue;
         }

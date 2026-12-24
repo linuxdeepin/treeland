@@ -595,7 +595,10 @@ CaptureSourceSelector::CaptureSourceSelector(QQuickItem *parent)
     });
 }
 
-CaptureSourceSelector::~CaptureSourceSelector() { }
+CaptureSourceSelector::~CaptureSourceSelector()
+{
+    releaseMaskSurface();
+}
 
 void CaptureSourceSelector::doneSelection()
 {
@@ -1251,14 +1254,19 @@ ToolBarModel *CaptureSourceSelector::toolBarModel() const
 
 void CaptureSourceSelector::releaseMaskSurface()
 {
-    disconnect(m_selectedSource,
-               &CaptureSource::imageReady,
-               this,
-               &CaptureSourceSelector::releaseMaskSurface);
+    if (m_selectedSource) {
+        disconnect(m_selectedSource,
+                   &CaptureSource::imageReady,
+                   this,
+                   &CaptureSourceSelector::releaseMaskSurface);
+    }
+    if (!m_canvas)
+        return;
     // Clearing the capture override returns every mask surface (and its
     // children) to its derived band.
     QQueue<QPointer<SurfaceWrapper>> q;
     q.enqueue(m_canvas);
+    m_canvas = nullptr;
     while (!q.isEmpty()) {
         auto node = q.dequeue();
         if (!node)
