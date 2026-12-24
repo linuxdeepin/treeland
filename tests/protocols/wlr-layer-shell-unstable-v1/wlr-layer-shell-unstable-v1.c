@@ -21,6 +21,7 @@ extern void layer_shell_read_exclusive_zone_state(void *data);
 extern void layer_shell_read_popup_state(void *data);
 extern void layer_shell_read_panel_state(void *data);
 extern void layer_shell_test_move_surfaces_coalesce(void *data);
+extern void layer_shell_test_show_desktop(void *data);
 struct events { uint32_t serial, width, height; unsigned int configure, closed; };
 static void configure(void *d, struct zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t width, uint32_t height) { (void)s; struct events *e=d; e->serial=serial; e->width=width; e->height=height; e->configure++; }
 static void closed(void *d, struct zwlr_layer_surface_v1 *s) { (void)s; ((struct events*)d)->closed++; }
@@ -792,6 +793,22 @@ int protocol_test_run(const char *socket) {
     if (!invoke_on_server_thread(layer_shell_read_window_state, &window_state)
         || !window_state.mapped || !window_state.owns_primary || !window_state.inside_own_output)
         goto fail_removal;
+
+    // ShowDesktop must hide workspace windows while keeping layer-shell panels visible.
+    stage = 100;
+    struct layer_shell_show_desktop_state sd = {0};
+    if (!invoke_on_server_thread(layer_shell_test_show_desktop, &sd)
+        || !sd.ready || sd.layer_in_workspace_surfaces
+        || !sd.layer_visible_before || !sd.layer_visible_during || !sd.layer_visible_after
+        || !sd.window_visible_before || sd.window_visible_during || !sd.window_visible_after) {
+        fprintf(stderr,
+                "wlr-layer-shell show-desktop failure: ready=%d in_ws=%d "
+                "layer=(%d,%d,%d) window=(%d,%d,%d)\n",
+                sd.ready, sd.layer_in_workspace_surfaces,
+                sd.layer_visible_before, sd.layer_visible_during, sd.layer_visible_after,
+                sd.window_visible_before, sd.window_visible_during, sd.window_visible_after);
+        goto fail_removal;
+    }
 
     // CSD drag near top panel (40px) must clamp below the panel.
     stage = 101;

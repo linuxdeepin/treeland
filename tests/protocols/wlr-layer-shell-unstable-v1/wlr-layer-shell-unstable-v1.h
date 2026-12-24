@@ -34,3 +34,13 @@ struct layer_shell_migration_state {
     int both_moved;
     unsigned long long flush_delta;
 };
+struct layer_shell_show_desktop_state {
+    int ready;
+    int layer_in_workspace_surfaces;
+    int layer_visible_before;
+    int layer_visible_during;
+    int layer_visible_after;
+    int window_visible_before;
+    int window_visible_during;
+    int window_visible_after;
+};
