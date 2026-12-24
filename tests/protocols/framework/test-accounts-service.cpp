@@ -3,12 +3,13 @@
 
 #include "test-accounts-service.h"
 
+#include "test-environment.h"
+
 #include <QDBusConnection>
 #include <QDBusObjectPath>
 #include <QObject>
 
 #include <pwd.h>
-#include <unistd.h>
 
 namespace {
 constexpr auto accountsService = "org.freedesktop.Accounts";
@@ -87,10 +88,7 @@ bool TestAccountsService::registerObjects()
 {
     // DConfig validates the target UID against NSS, independently of this
     // Accounts mock. Containers do not necessarily have an account with UID 1000.
-    const auto *account = getpwuid(
-        qEnvironmentVariableIsSet("TREELAND_PROTOCOL_TEST_USE_RUNNING_ACCOUNT") ? getuid() : 1000);
-    if (!account)
-        account = getpwuid(getuid());
+    const auto *account = TestEnvironment::protocolTestAccount();
     if (!account)
         return false;
     d->user.uid = account->pw_uid;
