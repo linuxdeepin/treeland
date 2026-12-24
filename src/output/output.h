@@ -106,6 +106,10 @@ public:
     //              through activate()/deactivate().
     //  isEnabled(): plain forward of the native wlr_output enabled flag, never
     //              cached, so it cannot drift from the hardware.
+    //  isLit(): isEnabled() and at least one frame has been committed since the
+    //           output was last enabled. Enabling the panel alone does not make
+    //           it show anything: until the first frame lands it is still dark,
+    //           so input must not be treated as going to a visible screen yet.
     //
     // Invariants:
     //  - both are false once output() is null (see invalidate());
@@ -114,6 +118,7 @@ public:
     //    state that must not be read as "disabled by the user".
     bool isActive() const;
     bool isEnabled() const;
+    bool isLit() const;
 
     // Bring the output into the desktop (active, powered on when the backend left
     // it off) or take it out of the desktop and power it off. Named instead of
@@ -141,6 +146,9 @@ public:
     // returns null. Called from ~Output() and from WOutput::beforeDestroy() (for a
     // wrapper that outlives its native output).
     void invalidate();
+
+    void onBufferCommitted();
+    void onEnabledChanged();
 
     SurfaceListModel *minimizedSurfaces() const;
     QMargins exclusiveZone() const;
@@ -325,6 +333,12 @@ private:
     // isEnabled() forwards. Diverges from the native flag only while an active
     // output is switched off by DPMS.
     bool m_active = false;
+    // True once a buffer frame has been committed while enabled; cleared when
+    // the output is disabled. See isLit().
+    bool m_frameCommitted = false;
+    // Only kept while waiting for a frame: once one lands the signal is
+    // disconnected and reconnected when the enabled state changes again.
+    QMetaObject::Connection m_bufferCommittedConnection;
     // Values last applied to the hardware, as opposed to config() which holds
     // the persisted value that still has to be restored on start and hotplug.
     // The negative / zero defaults mean "never applied".

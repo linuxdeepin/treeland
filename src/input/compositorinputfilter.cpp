@@ -7,6 +7,7 @@
 #include "idle/idlemanager.h"
 #include "capture/capturemanager.h"
 #include "surface/seatsurfacemanager.h"
+#include "core/rootsurfacecontainer.h"
 #include "output/output.h"
 #include "output/outputmanager.h"
 #include "seat/seatmanager.h"
@@ -67,6 +68,7 @@ bool CompositorInputFilter::beforeDisposeEvent(WSeat *seat, QWindow *targetWindo
         m_outputManager->wakePoweredOffOutputs();
     }
 
+    // VT recovery shortcut must remain reachable from a dark screen.
     if (event->type() == QEvent::KeyPress) {
         auto kevent = static_cast<QKeyEvent *>(event);
         const auto modifiers = kevent->modifiers();
@@ -81,10 +83,6 @@ bool CompositorInputFilter::beforeDisposeEvent(WSeat *seat, QWindow *targetWindo
         }
     }
 
-    WSeat *targetSeat = seat;
-    m_currentEventSeat = targetSeat;
-    [[maybe_unused]] auto clearEventSeat = qScopeGuard([this] { m_currentEventSeat = nullptr; });
-
     // Clear the record on release before the early returns below can bypass the
     // tracked block, otherwise the entry would linger until WSeat::destroy().
     // Auto-repeats are skipped: only the real release ends the press.
@@ -94,6 +92,95 @@ bool CompositorInputFilter::beforeDisposeEvent(WSeat *seat, QWindow *targetWindo
         if (!kevent->isAutoRepeat() && seat->isKeyFiltered(evdevKeycode))
             seat->removeFilteredKey(evdevKeycode);
     }
+
+    if (event->isInputEvent()) {
+        // A screen woken by this event is still dark until its first frame is
+        // committed; until the targeted screen is lit the event only wakes the
+        // screens and must not reach the desktop. Without a target output (e.g.
+        // no keyboard focus) fall back to whether any output is lit.
+        auto *targetOutput = inputTargetOutput(seat, event);
+        const bool targetLit = targetOutput ? targetOutput->isLit()
+                                            : m_outputManager->hasLitOutput();
+        auto &suppressed = m_suppressedInputs[seat];
+
+        if (!targetLit) {
+            // Remember consumed presses so their auto-repeats and releases stay
+            // swallowed if the screen lights up before the press completes.
+            switch (event->type()) {
+            case QEvent::KeyPress: {
+                const auto *kevent = static_cast<QKeyEvent *>(event);
+                if (!kevent->isAutoRepeat())
+                    suppressed.keys.insert(kevent->nativeVirtualKey());
+                break;
+            }
+            case QEvent::KeyRelease: {
+                const auto *kevent = static_cast<QKeyEvent *>(event);
+                if (!kevent->isAutoRepeat())
+                    suppressed.keys.remove(kevent->nativeVirtualKey());
+                break;
+            }
+            case QEvent::MouseButtonPress:
+                suppressed.buttons.insert(static_cast<QMouseEvent *>(event)->button());
+                break;
+            case QEvent::MouseButtonRelease:
+                suppressed.buttons.remove(static_cast<QMouseEvent *>(event)->button());
+                break;
+            case QEvent::TouchBegin:
+                suppressed.touchSequence = true;
+                break;
+            case QEvent::TouchEnd:
+            case QEvent::TouchCancel:
+                suppressed.touchSequence = false;
+                break;
+            default:
+                break;
+            }
+            return true;
+        }
+
+        // The target is lit now; still suppress the tail of a press consumed
+        // while it was dark so clients never see unmatched events.
+        switch (event->type()) {
+        case QEvent::KeyPress: {
+            const auto *kevent = static_cast<QKeyEvent *>(event);
+            if (kevent->isAutoRepeat()
+                && suppressed.keys.contains(kevent->nativeVirtualKey()))
+                return true;
+            break;
+        }
+        case QEvent::KeyRelease: {
+            const auto *kevent = static_cast<QKeyEvent *>(event);
+            if (!kevent->isAutoRepeat()
+                && suppressed.keys.remove(kevent->nativeVirtualKey()))
+                return true;
+            break;
+        }
+        case QEvent::MouseButtonRelease: {
+            const auto button = static_cast<QMouseEvent *>(event)->button();
+            if (suppressed.buttons.remove(button))
+                return true;
+            break;
+        }
+        case QEvent::TouchBegin:
+            if (suppressed.touchSequence)
+                return true;
+            break;
+        case QEvent::TouchUpdate:
+        case QEvent::TouchEnd:
+        case QEvent::TouchCancel:
+            if (!suppressed.touchSequence)
+                break;
+            if (event->type() != QEvent::TouchUpdate)
+                suppressed.touchSequence = false;
+            return true;
+        default:
+            break;
+        }
+    }
+
+    WSeat *targetSeat = seat;
+    m_currentEventSeat = targetSeat;
+    [[maybe_unused]] auto clearEventSeat = qScopeGuard([this] { m_currentEventSeat = nullptr; });
 
     // Dismiss the popup grab when the user presses a button outside the popup
     // (e.g. on the desktop or another client). wlroots' xdg popup keyboard grab
@@ -397,6 +484,33 @@ void CompositorInputFilter::trackSeat(WSeat *seat)
                     return;
                 m_relativePointerManager->sendRelativeMotion(seat, ts, delta, unaccelerated);
             });
+    connect(seat, &QObject::destroyed, this, &CompositorInputFilter::onSeatDestroyed);
+}
+
+void CompositorInputFilter::onSeatDestroyed(QObject *object)
+{
+    m_suppressedInputs.remove(static_cast<WSeat *>(object));
+}
+
+Output *CompositorInputFilter::inputTargetOutput(WSeat *seat, QInputEvent *event) const
+{
+    if (!seat || !event)
+        return nullptr;
+
+    if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
+        if (auto *focusSurface = seat->keyboardFocusSurface()) {
+            if (auto *wrapper = m_context->surface(focusSurface))
+                return wrapper->ownsOutput();
+        }
+        return nullptr;
+    }
+
+    auto *seatContainer = m_context->seatContainer(seat);
+    auto *root = seatContainer ? seatContainer->rootContainer() : nullptr;
+    auto *cursor = seat->cursor();
+    if (!root || !cursor)
+        return nullptr;
+    return root->outputAt(cursor->position());
 }
 
 void CompositorInputFilter::setEnabled(bool enabled)

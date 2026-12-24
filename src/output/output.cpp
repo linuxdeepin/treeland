@@ -179,6 +179,15 @@ Output::Output(WOutput *output, QObject *parent)
     // deleteLater() while the backend tears the native output down. The primary
     // point is ~Output(), so this covers only the window before that.
     connect(output, &WOutput::beforeDestroy, this, &Output::invalidate, Qt::DirectConnection);
+    connect(output, &WOutput::enabledChanged, this, &Output::onEnabledChanged);
+    // _FrameCommitted lives on the native WOutput so a wrapper rebuilt over an
+    // already displaying output inherits the lit state instead of starting dark
+    // and waiting for a commit that may never come.
+    m_frameCommitted = output->isEnabled() && output->property("_FrameCommitted").toBool();
+    if (!m_frameCommitted) {
+        m_bufferCommittedConnection = connect(output, &WOutput::bufferCommitted,
+                                              this, &Output::onBufferCommitted);
+    }
     // Backend-driven mode changes (hotplug renegotiation, external tools)
     // bypass the request paths that call applyPendingGeometry explicitly.
     // Resync the QML item/viewport from the committed state so consumers
@@ -620,6 +629,38 @@ bool Output::isEnabled() const
     return native && native->isEnabled();
 }
 
+bool Output::isLit() const
+{
+    return isEnabled() && m_frameCommitted;
+}
+
+void Output::onBufferCommitted()
+{
+    if (!isEnabled())
+        return;
+
+    m_frameCommitted = true;
+    if (auto *native = output())
+        native->setProperty("_FrameCommitted", true);
+    disconnect(m_bufferCommittedConnection);
+    m_bufferCommittedConnection = {};
+}
+
+void Output::onEnabledChanged()
+{
+    // Any enabled-flag commit starts a new lit cycle. wlroots attaches an empty
+    // buffer to the commit that enables an output, which also raises
+    // bufferCommitted(), but no real frame has been shown yet.
+    m_frameCommitted = false;
+    if (auto *native = output()) {
+        native->setProperty("_FrameCommitted", false);
+        if (!m_bufferCommittedConnection) {
+            m_bufferCommittedConnection = connect(native, &WOutput::bufferCommitted,
+                                                  this, &Output::onBufferCommitted);
+        }
+    }
+}
+
 void Output::setActive(bool active)
 {
     if (m_active == active)
@@ -723,6 +764,12 @@ bool Output::setPoweredOn(bool on)
                               << "output" << native->name();
         return false;
     }
+
+    // wlroots marks an enabled output as not needing a frame, so a power-on
+    // commit alone would leave the screen dark until something else dirties
+    // the scene. Request a frame so the output renders and becomes lit again.
+    if (on)
+        native->scheduleFrame();
 
     qCInfo(lcTlOutput) << "Powered" << (on ? "on" : "off") << "output" << native->name();
     return true;
