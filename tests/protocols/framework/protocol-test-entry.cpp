@@ -235,6 +235,7 @@ int main(int argc, char *argv[])
 
     WaylandServer *server = TestEnvironment::waitForWaylandServer();
     if (!server) {
+        dconfigService.stop();
         std::fflush(nullptr);
         std::_Exit(1);
     }
@@ -242,7 +243,9 @@ int main(int argc, char *argv[])
     const auto session = server->sessionManager()->globalSession();
     if (!session || !session->socket() || !session->socket()->isValid()) {
         TestEnvironment::reportSetupFailure("the global session has no valid Wayland socket");
-        return 1;
+        dconfigService.stop();
+        std::fflush(nullptr);
+        std::_Exit(1);
     }
 
     const QByteArray socketName = session->socket()->fullServerName().toUtf8();
