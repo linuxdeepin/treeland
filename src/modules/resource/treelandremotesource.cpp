@@ -773,6 +773,29 @@ TreelandInfo TreelandRemoteSource::getTreelandInfo()
     return info;
 }
 
+QList<RootUiItemInfo> TreelandRemoteSource::getRootUiItems()
+{
+    noteActivity();
+    QList<RootUiItemInfo> result;
+    if (auto *root = WaylandServer::instance()->rootSurfaceContainer()) {
+        const auto snapshots = root->rootUiRegistry().snapshot();
+        result.reserve(snapshots.size());
+        for (const auto &snap : snapshots) {
+            result.append(RootUiItemInfo(snap.role,
+                                         snap.layerName,
+                                         snap.layer,
+                                         snap.subOffset,
+                                         snap.z,
+                                         snap.dynamic,
+                                         snap.anchorNote,
+                                         snap.visible,
+                                         snap.geometry,
+                                         snap.tag));
+        }
+    }
+    return result;
+}
+
 // The rep field stays a string: treeland-debug prints it and a name reads better
 // than a number in the JSON. This is the only place the enum becomes text, and
 // the names below are the wire contract: camelCase on purpose, so

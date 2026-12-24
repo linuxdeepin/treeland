@@ -8,6 +8,7 @@
 #include "showdesktop/showdesktop.h"
 #include "surfaceprotocolcontroller.h"
 #include "surfacepolicycoordinator.h"
+#include "session/layershellarrangecoordinator.h"
 #include "focuscontroller.h"
 #include "input/compositorinputfilter.h"
 #include "input/gesturemanager.h"
@@ -141,6 +142,7 @@ WaylandServer::WaylandServer(QObject *parent)
     connect(m_lockScreenManager, &LockScreenManager::lockScreenAvailableChanged,
             this, &WaylandServer::lockScreenAvailableChanged);
     m_policyCoordinator = new SurfacePolicyCoordinator(this);
+    m_layerShellArrangeCoordinator = new LayerShellArrangeCoordinator(this);
     m_surfaceProtocols = new SurfaceProtocolController(this);
 
     // Follow the remoteDebug master switch (off by default in release builds,
@@ -188,6 +190,8 @@ WaylandServer::~WaylandServer()
     Q_ASSERT(m_instance == this);
     if (m_policyCoordinator)
         m_policyCoordinator->shutdown();
+    if (m_layerShellArrangeCoordinator)
+        m_layerShellArrangeCoordinator->shutdown();
     teardown();
 
     m_captureManager->teardown();

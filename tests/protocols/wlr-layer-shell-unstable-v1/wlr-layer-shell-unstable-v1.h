@@ -21,3 +21,16 @@ struct layer_shell_popup_state {
     int parent_x, parent_y, parent_w, parent_h;
     int child_x, child_y, child_w, child_h;
 };
+struct layer_shell_panel_query {
+    char scope[64];
+    int found;
+    int x, y, w, h;
+    int output_w, output_h;
+    int ez_left, ez_top, ez_right, ez_bottom;
+    int valid_x, valid_y, valid_w, valid_h;
+};
+struct layer_shell_migration_state {
+    int ready;
+    int both_moved;
+    unsigned long long flush_delta;
+};

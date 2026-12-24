@@ -559,7 +559,6 @@ CaptureSourceSelector::CaptureSourceSelector(QQuickItem *parent)
     , m_itemSelector(new ItemSelector(m_internalContentItem))
     , m_toolBarModel(new ToolBarModel(this))
 {
-    setZ(stackingZ(StackingLayer::Capture));
     QQuickItemPrivate::get(m_internalContentItem)->anchors()->setFill(this);
     // The capture mask (Capture band +10) always paints above the selector UI
     // (Capture band). Older code raised the inner content above a canvas

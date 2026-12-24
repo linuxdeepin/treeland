@@ -42,6 +42,7 @@ public:
 
     QPointF cursorPosition() const override;
     TreelandInfo getTreelandInfo() override;
+    QList<RootUiItemInfo> getRootUiItems() override;
 
     // ---- access ----
     // The Release no-auth window opens the debug socket to every local user for

@@ -24,6 +24,7 @@
 #include "session/session.h"
 #include "session/sessionseatmanager.h"
 #include "session/sessionoutputmanager.h"
+#include "session/layershellarrangecoordinator.h"
 #include "session/sessionprotocols.h"
 #include "surface/seatsurfacemanager.h"
 #include "surface/surfacewrapper.h"
@@ -357,8 +358,8 @@ void ShellHandler::init(WServer *server, WSeat *seat)
     }
 
     auto *overlay = QQuickOverlay::overlay(m_rootSurfaceContainer->window());
-    overlay->setZ(stackingZ(StackingLayer::GlobalOverlay));
     overlay->setParentItem(m_rootSurfaceContainer);
+    m_rootSurfaceContainer->registerRootUiItem(RootUiRole::QuickOverlay, overlay);
 }
 
 #ifndef DISABLE_XWAYLAND
@@ -1089,6 +1090,9 @@ void ShellHandler::onLayerSurfaceRemoved(WLayerSurface *surface)
 
 void ShellHandler::updateLayerSurfaceBand(SurfaceWrapper *surface)
 {
+    auto *server = WaylandServer::instance();
+    LayerShellArrangeCoordinator::ArrangeBlocker blocker(
+        server ? server->layerShellArrangeCoordinator() : nullptr);
     auto layer = qobject_cast<WLayerSurface *>(surface->shellSurface());
     Q_ASSERT(layer);
 

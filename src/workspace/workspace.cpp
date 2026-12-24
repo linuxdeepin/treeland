@@ -537,7 +537,7 @@ void Workspace::createSwitcher()
     m_switcher = engine->createWorkspaceSwitcher(this, root);
     if (!m_switcher)
         return;
-    m_switcher->setZ(stackingZ(StackingLayer::DesktopUi));
+    root->registerRootUiItem(RootUiRole::WorkspaceSwitcher, m_switcher, objectName());
     connect(m_switcher, &QQuickItem::visibleChanged, m_switcher, [this] {
         if (!m_switcher->isVisible()) {
             m_switcher->deleteLater();

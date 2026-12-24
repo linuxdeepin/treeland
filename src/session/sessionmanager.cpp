@@ -445,6 +445,8 @@ std::shared_ptr<Session> SessionManager::ensureSession(const QString &id, QStrin
         },
         [owner = session.get()] { return owner->seatManager()->seats(); },
         [runtime](wlr_output *excluded) { return runtime->wallpaperLibrary(excluded); }, session.get());
+    session->m_desktop->setObjectName(session->username());
+    workspace->setObjectName(session->username());
 
     session->m_socket = createWSocket();
     if (!session->m_socket)

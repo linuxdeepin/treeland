@@ -6,6 +6,7 @@
 #include "surface/surfacelistmodel.h"
 #include "surface/seatsurfacemanager.h"
 #include "core/stackingorder.h"
+#include "core/rootuiregistry.h"
 
 #include <wglobal.h>
 
@@ -158,6 +159,9 @@ Q_SIGNALS:
 public:
     void addSurface(SurfaceWrapper *surface);
     void removeSurface(SurfaceWrapper *surface);
+    void registerRootUiItem(RootUiRole role, QQuickItem *item, const QString &tag = {});
+    void unregisterRootUiItem(QQuickItem *item);
+    const RootUiRegistry &rootUiRegistry() const { return m_rootUiRegistry; }
 
     bool filterSurfaceGeometryChanged(SurfaceWrapper *surface,
                                       QRectF &newGeometry,
@@ -203,6 +207,7 @@ private:
     StackingOrder m_stackingOrder;
     StackingUpdateTransaction m_stackingTransaction;
     QList<QPointer<QObject>> m_lastFlushedOrder;
+    RootUiRegistry m_rootUiRegistry;
 
     // Per-seat state management
     QMap<WSeat*, SeatSurfaceManager*> m_seatContainers;

@@ -165,6 +165,8 @@ qt_add_qml_module(libtreeland
         core/shellhandler.h
         core/stackingorder.cpp
         core/stackingorder.h
+        core/rootuiregistry.cpp
+        core/rootuiregistry.h
         core/surfacepolicy.h
         core/surfacepolicycoordinator.cpp
         core/surfacepolicycoordinator.h
@@ -274,6 +276,9 @@ qt_add_qml_module(libtreeland
         session/sessionoutputchannel.h
         session/sessionoutputmanager.cpp
         session/sessionoutputmanager.h
+        session/layershellarrange.h
+        session/layershellarrangecoordinator.cpp
+        session/layershellarrangecoordinator.h
         surface/framegeometry.cpp
         surface/framegeometry.h
         surface/frameinputmask.cpp

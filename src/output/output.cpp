@@ -5,6 +5,7 @@
 #include "output.h"
 #include "desktop/desktopenvironment.h"
 #include "session/sessionoutputmanager.h"
+#include "session/layershellarrangecoordinator.h"
 
 #include "cmdline.h"
 #include "common/treelandlogging.h"
@@ -845,9 +846,14 @@ void Output::invalidate()
     // workspace and only while another output is left; everything else would keep
     // ownsOutput() pointing at freed memory and crash on the next
     // updateSurfaceOutputs().
+    auto *server = WaylandServer::instance();
+    LayerShellArrangeCoordinator::ArrangeBlocker blocker(
+        server ? server->layerShellArrangeCoordinator() : nullptr);
     const auto owned = surfaces(); // copy: setOwnsOutput() mutates this list
     for (auto *surface : owned)
         surface->setOwnsOutput(nullptr);
+    if (auto *coordinator = server ? server->layerShellArrangeCoordinator() : nullptr)
+        coordinator->discardOutput(this);
 
     // Mirror outputs reuse the source output's hardware layers. Detach them
     // before invalidating the viewport (while its OutputHelper is still
@@ -877,13 +883,23 @@ Output *Output::proxyOutput() const
 
 void Output::arrangeLayerSurfaces()
 {
+    auto *server = WaylandServer::instance();
+    if (auto *coordinator = server ? server->layerShellArrangeCoordinator() : nullptr) {
+        coordinator->scheduleArrangeOutput(this);
+        return;
+    }
+
+    // Fallback when called without a coordinator (e.g., during early startup/teardown).
+    for (auto *desktop : server ? server->desktopEnvironments() : QList<DesktopEnvironment *>())
+        desktop->outputs()->outputState(this)->arrangeLayerSurfacesNow();
+    finishArrangeLayerSurfaces();
+}
+
+void Output::finishArrangeLayerSurfaces()
+{
     const auto previous = m_exclusiveZone;
     auto *server = WaylandServer::instance();
-    // Each logical output computes its own layout, including inactive users.
-    // This physical output only publishes the active user's available area.
-    for (auto *desktop : server->desktopEnvironments())
-        desktop->outputs()->outputState(this)->arrangeLayerSurfaces();
-    auto *active = server->desktop();
+    auto *active = server ? server->desktop() : nullptr;
     m_exclusiveZone = active ? active->outputs()->outputState(this)->exclusiveZone()
                             : compositorExclusiveZone();
     // The exclusive-zone pass runs before the migration pass of the same arrange

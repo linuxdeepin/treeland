@@ -55,7 +55,11 @@ void SessionMultitaskView::toggleMultitaskView(IMultitaskView::ActiveReason reas
         if (!m_view)
             return;
         Q_ASSERT(view());
-        m_view->setZ(stackingZ(StackingLayer::DesktopUi));
+        if (auto *root = m_runtime->rootSurfaceContainer()) {
+            root->registerRootUiItem(RootUiRole::MultitaskView,
+                                     m_view,
+                                     m_desktop ? m_desktop->objectName() : QString());
+        }
         if (m_desktop)
             m_desktop->setMultitaskViewItem(m_view);
         connect(m_view, &QQuickItem::visibleChanged,

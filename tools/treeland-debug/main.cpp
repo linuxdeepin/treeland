@@ -388,7 +388,7 @@ QString treeWindowLine(const WindowInfo &w)
              w.title().isEmpty() ? QString() : QStringLiteral("  ") + w.title());
 }
 
-void printTree(const TreelandInfo &info)
+void printTree(const TreelandInfo &info, const QList<RootUiItemInfo> &rootUiItems = {})
 {
     QTextStream out(stdout);
     out << "Mode: " << info.currentMode() << "\n";
@@ -425,6 +425,27 @@ void printTree(const TreelandInfo &info)
             const QString branch2 = (li == layers.size() - 1) ? QStringLiteral("   ") : QStringLiteral("│  ");
             const QString conn = (i == windows.size() - 1) ? QStringLiteral("└─ ") : QStringLiteral("├─ ");
             out << branch2 << conn << treeWindowLine(windows[i]) << "\n";
+        }
+    }
+    if (!rootUiItems.isEmpty()) {
+        out << "Root UI:\n";
+        for (int i = 0; i < rootUiItems.size(); ++i) {
+            const auto &item = rootUiItems[i];
+            const QString conn = (i == rootUiItems.size() - 1) ? QStringLiteral("└─ ") : QStringLiteral("├─ ");
+            out << "  " << conn
+                << formatRootUiItemLine(RootUiItemFields {
+                       .role = item.role(),
+                       .layerName = item.layerName(),
+                       .layer = item.layer(),
+                       .subOffset = item.subOffset(),
+                       .z = item.z(),
+                       .dynamic = item.dynamic(),
+                       .anchorNote = item.anchorNote(),
+                       .visible = item.visible(),
+                       .geometry = item.geometry(),
+                       .tag = item.tag(),
+                   })
+                << "\n";
         }
     }
 }
@@ -1389,10 +1410,18 @@ static int runCommand(Session &session, int timeoutMs, bool json, int previewOpt
         TreelandInfo info;
         if (!waitSlot(replica->getTreelandInfo(), timeoutMs, &info))
             return fail("getTreelandInfo() failed");
-        if (json)
-            printJson(QJsonDocument(treelandInfoToJson(info)));
-        else
-            printTree(info);
+        QList<RootUiItemInfo> rootUiItems;
+        // Omit rootUiItems on RPC failure/timeout (or older compositors) so
+        // callers can distinguish failure from an empty list.
+        const bool hasRootUi = waitSlot(replica->getRootUiItems(), timeoutMs, &rootUiItems);
+        if (json) {
+            QJsonObject obj = treelandInfoToJson(info);
+            if (hasRootUi)
+                obj.insert(QStringLiteral("rootUiItems"), rootUiItemsToJson(rootUiItems));
+            printJson(QJsonDocument(obj));
+        } else {
+            printTree(info, hasRootUi ? rootUiItems : QList<RootUiItemInfo>());
+        }
         return EXIT_SUCCESS;
     }
     case DebugCommand::Cursor: {

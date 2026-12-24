@@ -8,6 +8,7 @@
 #include "output/output.h"
 #include "output/outputmanager.h"
 #include "core/surfacepolicycoordinator.h"
+#include "session/layershellarrangecoordinator.h"
 #include "core/waylandserver.h"
 #include "placement/placement.h"
 #include "seat/seatmanager.h"
@@ -369,6 +370,9 @@ void RootSurfaceContainer::onOutputActiveChanged()
 
 void RootSurfaceContainer::removeOutput(Output *output)
 {
+    auto *server = WaylandServer::instance();
+    LayerShellArrangeCoordinator::ArrangeBlocker arrangeBlocker(
+        server ? server->layerShellArrangeCoordinator() : nullptr);
     StackingUpdateBlocker blocker(this);
     m_outputModel->removeObject(output);
 
@@ -399,6 +403,11 @@ void RootSurfaceContainer::removeOutput(Output *output)
             layerSurface->closed();
         }
     }
+
+    // The removed output is still live until OutputManager finishes teardown,
+    // so drop its pending dirty entries before arrangeBlocker flushes.
+    if (auto *coordinator = server ? server->layerShellArrangeCoordinator() : nullptr)
+        coordinator->discardOutput(output);
 
     // The pointer only moves after startup when the output it sits on goes
     // away: dropping it from the layout snaps the pointer to the nearest edge of
@@ -882,6 +891,9 @@ void RootSurfaceContainer::moveSurfacesToOutput(const QList<SurfaceWrapper *> &s
                                                 Output *sourceOutput)
 {
     if (!surfaces.isEmpty() && targetOutput) {
+        auto *server = WaylandServer::instance();
+        LayerShellArrangeCoordinator::ArrangeBlocker arrangeBlocker(
+            server ? server->layerShellArrangeCoordinator() : nullptr);
         const QRectF targetGeometry = targetOutput->geometry();
 
         for (auto *surface : surfaces) {
@@ -1197,6 +1209,18 @@ void RootSurfaceContainer::doMoveResizeForSeat(WSeat *seat, const QPointF &delta
     }
 }
 
+void RootSurfaceContainer::registerRootUiItem(RootUiRole role,
+                                              QQuickItem *item,
+                                              const QString &tag)
+{
+    m_rootUiRegistry.registerItem(role, item, tag);
+}
+
+void RootSurfaceContainer::unregisterRootUiItem(QQuickItem *item)
+{
+    m_rootUiRegistry.unregisterItem(item);
+}
+
 QQuickItem *RootSurfaceContainer::ensureEdgeTilePreview()
 {
     if (m_edgeTilePreview)
@@ -1207,8 +1231,10 @@ QQuickItem *RootSurfaceContainer::ensureEdgeTilePreview()
         return nullptr;
 
     m_edgeTilePreview = engine->createEdgeTilePreview(this);
-    if (m_edgeTilePreview)
+    if (m_edgeTilePreview) {
         m_edgeTilePreview->setZ(stackingZ(StackingLayer::Normal));
+        registerRootUiItem(RootUiRole::EdgeTilePreview, m_edgeTilePreview);
+    }
     return m_edgeTilePreview;
 }
 

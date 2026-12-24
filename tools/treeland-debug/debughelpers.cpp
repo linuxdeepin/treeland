@@ -190,6 +190,49 @@ QString formatRegion(const QRegion &region, int maxBoxes)
     return boxes.join(QLatin1Char(','));
 }
 
+QJsonObject rootUiItemFieldsToJson(const RootUiItemFields &item)
+{
+    return {
+        { QStringLiteral("role"), item.role },
+        { QStringLiteral("layerName"), item.layerName },
+        { QStringLiteral("layer"), item.layer },
+        { QStringLiteral("subOffset"), item.subOffset },
+        { QStringLiteral("z"), item.z },
+        { QStringLiteral("dynamic"), item.dynamic },
+        { QStringLiteral("anchorNote"), item.anchorNote },
+        { QStringLiteral("visible"), item.visible },
+        { QStringLiteral("geometry"), rectToJson(item.geometry) },
+        { QStringLiteral("tag"), item.tag },
+    };
+}
+
+QString formatRootUiItemLine(const RootUiItemFields &item)
+{
+    QString layerPart;
+    if (item.dynamic) {
+        layerPart = item.anchorNote.isEmpty()
+            ? QStringLiteral("[dynamic]")
+            : QStringLiteral("[dynamic: %1]").arg(item.anchorNote);
+    } else if (item.subOffset != 0) {
+        layerPart = QStringLiteral("layer=%1(%2+%3)")
+                        .arg(item.layerName)
+                        .arg(item.layer)
+                        .arg(item.subOffset);
+    } else {
+        layerPart = QStringLiteral("layer=%1(%2)").arg(item.layerName).arg(item.layer);
+    }
+
+    QString line = QStringLiteral("%1 %2 z=%3 %4 %5")
+                       .arg(item.role,
+                            layerPart)
+                       .arg(item.z)
+                       .arg(formatGeometry(item.geometry),
+                            item.visible ? QStringLiteral("visible") : QStringLiteral("hidden"));
+    if (!item.tag.isEmpty())
+        line += QStringLiteral(" tag=%1").arg(item.tag);
+    return line;
+}
+
 // The level names parseLogLevel() accepts, loudest first; `warn` is the short
 // spelling of `warning`. The table is also what `log <category> <level>`
 // completes, so the accepted words and the offered ones cannot drift.

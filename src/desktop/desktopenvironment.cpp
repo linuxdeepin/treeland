@@ -85,7 +85,9 @@ void DesktopEnvironment::attachWindowManagement(ForeignToplevelManagerInterfaceV
     m_dockPreview = m_runtime->qmlEngine()->createDockPreview(
         m_runtime->rootSurfaceContainer(), this);
     m_dockPreview->setParent(this);
-    m_dockPreview->setZ(stackingZ(StackingLayer::Popup, DockPreviewZOffset));
+    m_runtime->rootSurfaceContainer()->registerRootUiItem(RootUiRole::DockPreview,
+                                                          m_dockPreview,
+                                                          objectName());
     m_dockPreview->setVisible(m_active);
     connect(manager, &ForeignToplevelManagerInterfaceV3::requestDockClose,
             this, &DesktopEnvironment::closeDockPreview);

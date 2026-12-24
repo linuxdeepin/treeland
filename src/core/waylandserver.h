@@ -39,6 +39,7 @@
 class QJsonObject;
 class SeatUserDConfig;
 class SurfacePolicyCoordinator;
+class LayerShellArrangeCoordinator;
 
 Q_MOC_INCLUDE(<QDBusObjectPath>)
 Q_MOC_INCLUDE(<woutput.h>)
@@ -335,6 +336,7 @@ public:
     // ``idle`` command. Never null after initialization.
     IdleManager *idleManager() const { return m_idleManager; }
     SurfacePolicyCoordinator *policyCoordinator() const { return m_policyCoordinator; }
+    LayerShellArrangeCoordinator *layerShellArrangeCoordinator() const { return m_layerShellArrangeCoordinator; }
     bool isWorkspaceVisible() const { return m_workspaceVisible; }
     void restoreFromShowDesktop(SurfaceWrapper *activeSurface = nullptr);
     void restoreShowDesktopFocus();
@@ -517,6 +519,7 @@ private:
     ShowDesktop *m_showDesktop = nullptr;
     LockScreenManager *m_lockScreenManager = nullptr;
     SurfacePolicyCoordinator *m_policyCoordinator = nullptr;
+    LayerShellArrangeCoordinator *m_layerShellArrangeCoordinator = nullptr;
     bool m_workspaceVisible = true;
     FocusController *m_focusController = nullptr;
     // Startup filter and relative-pointer transport; user seats use their input channel.

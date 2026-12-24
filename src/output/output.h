@@ -214,6 +214,7 @@ private:
     // Only the manager owns the desktop policy of an output, so it is the only
     // one allowed to take the state-only transition below.
     friend class OutputManager;
+    friend class LayerShellArrangeCoordinator;
     // validGeometryForSurface(): moving surfaces to this output has to record the
     // same work area the arrange that follows will compare against.
     friend class RootSurfaceContainer;
@@ -230,6 +231,7 @@ private:
     // ArrangeReason::ExclusiveZoneChanged, because a changed zone moves the work
     // area they are clamped into.
     void arrangeLayerSurfaces();
+    void finishArrangeLayerSurfaces();
     // outputGeometryChanged tells that the work area the restore rects are
     // expressed in moved (see Placement::shouldMigrateRestoreRects()), so this
     // pass has to migrate them instead of only re-clamping. It is a parameter and

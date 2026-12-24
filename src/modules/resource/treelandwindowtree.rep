@@ -76,6 +76,19 @@ POD TreelandInfo(
     QList<LayerInfo> layers
 )
 
+POD RootUiItemInfo(
+    QString role,
+    QString layerName,
+    int layer,
+    int subOffset,
+    int z,
+    bool dynamic,
+    QString anchorNote,
+    bool visible,
+    QRectF geometry,
+    QString tag
+)
+
 // A connected Wayland client (pid 0 when not available) together with the
 // toplevel windows it owns. Used by the ``treeland-debug top`` / ``clients``
 // commands to present an adb-style overview of the compositor state.
@@ -157,6 +170,7 @@ class WindowTreeRemote {
     // Explicit privileged debug bypass; clears Treeland's lock state.
     SLOT(bool requestUnlock());
     SLOT(TreelandInfo getTreelandInfo());
+    SLOT(QList<RootUiItemInfo> getRootUiItems());
     SLOT(QList<WindowInfo> getWindows());
     SLOT(QList<ClientInfo> getClients());
     SLOT(IdleInfo getIdleInfo());
