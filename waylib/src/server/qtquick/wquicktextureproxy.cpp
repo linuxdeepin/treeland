@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2020 - 2022 UnionTech Software Technology Co., Ltd.
+// SPDX-FileCopyrightText: 2020-2026 UnionTech Software Technology Co., Ltd.
 //
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 
@@ -220,6 +220,14 @@ private:
 
         if (texture) {
             m_image->setTexture(m_tp->texture());
+            // Content changed but Qt leaves the node clean; report damage so
+            // outputs showing this item (mirror) repaint.
+            // TODO: Propagate the source viewport's damage region into the
+            // proxy (mapped to sourceRect/scale/rotation) via
+            // WSGImageNode::setDamageRegion() before marking dirty. Without
+            // explicit damage the tracker marks the whole quad, so mirror
+            // outputs currently full-repaint on every source update.
+            m_image->markDirty(QSGNode::DirtyMaterial);
         } else {
             delete m_image;
             m_image = nullptr;

@@ -1885,6 +1885,12 @@ void OutputManager::applyOutputGroups()
         }
         m_outputs.removeAt(i);
         removeFromRootContainer(output);
+        // Move the windows before invalidate() clears the wrapper's surface list.
+        const auto owned = output->surfaces();
+        m_rootContainer->moveSurfacesToOutput(owned, source, output);
+        // Detach the old viewport before creating the mirror one, so the render
+        // window never holds two viewports for the same WOutput.
+        output->invalidate();
         Output *replacement = createCopyOutput(woutput, source);
         // The mirror's viewport may already have re-registered the output in
         // the layout while the QML item was created.
@@ -1894,13 +1900,6 @@ void OutputManager::applyOutputGroups()
         // cannot move into the mirrored screen's former extension region.
         registerOutput(replacement, false);
         replacement->activate();
-        // The wrapper left every container but still owns the windows of this
-        // screen. Hand them to the source the mirror shows before deleteLater()
-        // frees the output they point at. The list is copied because
-        // setOwnsOutput() removes each surface from the wrapper's own list.
-        const auto owned = output->surfaces();
-        m_rootContainer->moveSurfacesToOutput(owned, source, output);
-        output->invalidate();
         output->deleteLater();
     }
 
