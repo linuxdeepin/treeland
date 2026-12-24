@@ -34,6 +34,10 @@ void CaptureManager::onSelectionChanged()
     if (m_captureManagerV1->contextInSelection()) {
         m_captureSelector = qobject_cast<CaptureSourceSelector *>(
             m_engine->createCaptureSelector(m_rootSurfaceContainer, m_captureManagerV1));
+        if (m_captureSelector && m_rootSurfaceContainer) {
+            m_rootSurfaceContainer->registerRootUiItem(RootUiRole::CaptureSourceSelector,
+                                                       m_captureSelector);
+        }
     } else if (m_captureSelector) {
         m_captureSelector->deleteLater();
     }

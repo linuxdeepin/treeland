@@ -45,7 +45,7 @@ LockScreen::LockScreen(ILockScreen *impl, RootSurfaceContainer *root, GreeterPro
         QQmlEngine::setContextForObject(m_rootItem, engine->rootContext());
     m_rootItem->setParent(this);
     m_rootItem->setParentItem(m_root);
-    m_rootItem->setZ(stackingZ(StackingLayer::LockScreen));
+    m_root->registerRootUiItem(RootUiRole::LockScreenRoot, m_rootItem);
     m_rootItem->setWidth(m_root->width());
     m_rootItem->setHeight(m_root->height());
     m_rootItem->setVisible(false);
@@ -296,7 +296,7 @@ void LockScreen::createLoginView()
             QQmlEngine::setContextForObject(m_loginViewHost, engine->rootContext());
         m_loginViewHost->setParent(this);
         m_loginViewHost->setParentItem(m_root);
-        m_loginViewHost->setZ(stackingZ(StackingLayer::LockScreen, LockScreenLoginViewZOffset));
+        m_root->registerRootUiItem(RootUiRole::LockScreenLoginView, m_loginViewHost);
         m_loginViewHost->setWidth(m_root->width());
         m_loginViewHost->setHeight(m_root->height());
     }

@@ -94,6 +94,8 @@ QJsonArray workspacesToJson(const QList<WorkspaceInfo> &workspaces);
 QJsonObject layerToJson(const LayerInfo &layer);
 QJsonArray layersToJson(const QList<LayerInfo> &layers);
 QJsonObject treelandInfoToJson(const TreelandInfo &info);
+QJsonObject rootUiItemToJson(const RootUiItemInfo &item);
+QJsonArray rootUiItemsToJson(const QList<RootUiItemInfo> &items);
 QJsonObject clientToJson(const ClientInfo &client);
 QJsonArray clientsToJson(const QList<ClientInfo> &clients);
 QJsonObject idleInhibitorToJson(const IdleInhibitor &inhibitor);

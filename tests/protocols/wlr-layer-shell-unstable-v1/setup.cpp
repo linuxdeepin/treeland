@@ -5,6 +5,9 @@
 #include "server-bridge.h"
 #include "core/waylandserver.h"
 #include "output/output.h"
+#include "desktop/desktopenvironment.h"
+#include "session/sessionoutputmanager.h"
+#include "session/layershellarrangecoordinator.h"
 #include "surface/surfacewrapper.h"
 #include "wlr-layer-shell-unstable-v1.h"
 #include <wlayersurface.h>
@@ -22,7 +25,8 @@ QPointer<SurfaceWrapper> g_window;
 void onSurfaceWrapperAdded(SurfaceWrapper *wrapper)
 {
     if (wrapper->type() == SurfaceWrapper::Type::Layer) {
-        if (!g_wrapper)
+        auto *layer = qobject_cast<WLayerSurface *>(wrapper->shellSurface());
+        if (!g_wrapper && layer && layer->scope() == QLatin1String("protocol-test"))
             g_wrapper = wrapper;
 
     } else if (wrapper->type() == SurfaceWrapper::Type::XdgPopup) {
@@ -201,4 +205,97 @@ extern "C" void layer_shell_read_popup_state(void *data) {
         }
     }
     *static_cast<layer_shell_popup_state *>(data) = state;
+}
+extern "C" void layer_shell_read_panel_state(void *data) {
+    auto *query = static_cast<layer_shell_panel_query *>(data);
+    const QString scope = QString::fromUtf8(query->scope);
+    query->found = 0;
+    query->x = query->y = query->w = query->h = 0;
+    query->output_w = query->output_h = 0;
+    query->ez_left = query->ez_top = query->ez_right = query->ez_bottom = 0;
+    query->valid_x = query->valid_y = query->valid_w = query->valid_h = 0;
+
+    auto *server = WaylandServer::instance();
+    auto *root = server ? server->rootSurfaceContainer() : nullptr;
+    if (!root)
+        return;
+
+    Output *primary = root->primaryOutput();
+    if (primary) {
+        const QRectF outGeo = primary->geometry();
+        query->output_w = qRound(outGeo.width());
+        query->output_h = qRound(outGeo.height());
+        if (auto *active = server->desktop()) {
+            if (auto *so = active->outputs()->outputState(primary)) {
+                const QMargins ez = so->exclusiveZone();
+                const QRectF valid = so->validGeometry();
+                query->ez_left = ez.left();
+                query->ez_top = ez.top();
+                query->ez_right = ez.right();
+                query->ez_bottom = ez.bottom();
+                query->valid_x = qRound(valid.x());
+                query->valid_y = qRound(valid.y());
+                query->valid_w = qRound(valid.width());
+                query->valid_h = qRound(valid.height());
+            }
+        }
+    }
+
+    for (SurfaceWrapper *wrapper : root->surfaces()) {
+        if (!wrapper || wrapper->type() != SurfaceWrapper::Type::Layer)
+            continue;
+        auto *layer = qobject_cast<WLayerSurface *>(wrapper->shellSurface());
+        if (!layer || layer->scope() != scope)
+            continue;
+        const QRectF geo = wrapper->geometry();
+        query->found = 1;
+        query->x = qRound(geo.x());
+        query->y = qRound(geo.y());
+        query->w = qRound(geo.width());
+        query->h = qRound(geo.height());
+        break;
+    }
+}
+extern "C" void layer_shell_test_move_surfaces_coalesce(void *data) {
+    layer_shell_migration_state state {};
+    auto *server = WaylandServer::instance();
+    auto *root = server ? server->rootSurfaceContainer() : nullptr;
+    auto *coordinator = server ? server->layerShellArrangeCoordinator() : nullptr;
+    if (!root || !coordinator) {
+        *static_cast<layer_shell_migration_state *>(data) = state;
+        return;
+    }
+
+    Output *source = root->primaryOutput();
+    Output *target = nullptr;
+    for (Output *out : root->outputs()) {
+        if (out && out != source && out->output()) {
+            target = out;
+            break;
+        }
+    }
+
+    SurfaceWrapper *migA = nullptr;
+    SurfaceWrapper *migB = nullptr;
+    for (SurfaceWrapper *wrapper : root->surfaces()) {
+        if (!wrapper || wrapper->type() != SurfaceWrapper::Type::Layer)
+            continue;
+        auto *layer = qobject_cast<WLayerSurface *>(wrapper->shellSurface());
+        if (!layer)
+            continue;
+        if (layer->scope() == QLatin1String("p4-mig-a"))
+            migA = wrapper;
+        else if (layer->scope() == QLatin1String("p4-mig-b"))
+            migB = wrapper;
+    }
+
+    if (source && target && migA && migB) {
+        state.ready = 1;
+        const uint64_t before = coordinator->flushCount();
+        root->moveSurfacesToOutput({ migA, migB }, target, source);
+        state.flush_delta = static_cast<unsigned long long>(coordinator->flushCount() - before);
+        state.both_moved = (migA->ownsOutput() == target && migB->ownsOutput() == target);
+    }
+
+    *static_cast<layer_shell_migration_state *>(data) = state;
 }

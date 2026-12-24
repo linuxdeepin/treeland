@@ -281,8 +281,7 @@ QQuickItem *QmlEngine::createCaptureSelector(QQuickItem *parent, CaptureManagerV
     return createComponent(
         captureSelectorComponent,
         parent,
-        { { "captureManager", QVariant::fromValue(captureManager) },
-          { "z", QVariant::fromValue(stackingZ(StackingLayer::Capture)) } });
+        { { "captureManager", QVariant::fromValue(captureManager) } });
 }
 
 QQuickItem *QmlEngine::createEdgeTilePreview(QQuickItem *parent)

@@ -14,6 +14,8 @@ struct isolation_state {
     int a_bottom_zone;
     int b_bottom_zone;
     int active_bottom_zone;
+    int a_valid_height_matches;
+    int b_valid_height_matches;
     int a_panel_at_bottom;
     int b_panel_at_bottom;
     int a_visible_windows;

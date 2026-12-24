@@ -206,6 +206,10 @@ extern "C" void isolation_read(void *data)
         state->a_bottom_zone = a->exclusiveZone().bottom();
         state->b_bottom_zone = b->exclusiveZone().bottom();
         state->active_bottom_zone = output->exclusiveZone().bottom();
+        state->a_valid_height_matches =
+            qAbs(a->validGeometry().height() - (a->geometry().height() - a->exclusiveZone().bottom())) < 1;
+        state->b_valid_height_matches =
+            qAbs(b->validGeometry().height() - (b->geometry().height() - b->exclusiveZone().bottom())) < 1;
         const auto aLayers = a->layerSurfaces();
         const auto bLayers = b->layerSurfaces();
         state->a_panel_at_bottom = aLayers.size() == 1

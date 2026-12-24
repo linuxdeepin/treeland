@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 
 #include "sessionoutputmanager.h"
+#include "session/layershellarrange.h"
+#include "session/layershellarrangecoordinator.h"
+#include "core/waylandserver.h"
 #include "desktop/desktopenvironment.h"
 #include "dconfig/dconfigmanager.h"
 #include "sessionoutputchannel.h"
@@ -20,6 +23,25 @@
 #include <wbackend.h>
 
 #include <QSet>
+
+#include <algorithm>
+
+namespace {
+int protocolLayerRank(WLayerSurface::LayerType type)
+{
+    switch (type) {
+    case WLayerSurface::LayerType::Overlay:
+        return 3;
+    case WLayerSurface::LayerType::Top:
+        return 2;
+    case WLayerSurface::LayerType::Bottom:
+        return 1;
+    case WLayerSurface::LayerType::Background:
+        return 0;
+    }
+    return -1;
+}
+}
 
 SessionOutputManager::SessionOutputManager(TreelandConfig *config, ConfigProvider outputConfiguration,
                                          DesktopSurfaceModel *surfaces, SessionOutputChannel *channel,
@@ -177,38 +199,43 @@ void SessionOutputManager::publishConfiguration()
         return;
     QList<WOutputState> states;
     QSet<WOutput *> seen;
-    for (auto *output : m_hardware->outputs()) {
-        auto *physical = output->output();
-        if (!physical || seen.contains(physical))
-            continue;
+    {
+        auto *server = WaylandServer::instance();
+        LayerShellArrangeCoordinator::ArrangeBlocker blocker(
+            server ? server->layerShellArrangeCoordinator() : nullptr);
+        for (auto *output : m_hardware->outputs()) {
+            auto *physical = output->output();
+            if (!physical || seen.contains(physical))
+                continue;
 
-        seen.insert(physical);
-        auto *native = physical->handle();
-        const auto position = physical->position();
-        // A head that is only powered off has not left the desktop, so it is
-        // published enabled: it keeps its layout slot, its position and its
-        // workspace, and a client reading the configuration back must not turn
-        // DPMS into "the user disabled this screen".
-        //
-        // An enabled head still has to describe a mode. current_mode is null for
-        // heads driven by a custom mode, which is fine: wlroots fakes the mode
-        // from custom_mode, so the size and refresh below are enough. A head with
-        // neither cannot be described, and reporting it as disabled beats
-        // publishing an enabled head without a mode.
-        const bool hasMode = native->current_mode || native->width > 0;
-        states.append(WOutputState {
-            .output = physical,
-            .enabled = output->isActive() && hasMode,
-            .mode = native->current_mode,
-            .x = position.x(),
-            .y = position.y(),
-            .customModeSize = QSize(native->width, native->height),
-            .customModeRefresh = native->refresh,
-            .transform = physical->orientation(),
-            .scale = physical->scale(),
-            .adaptiveSyncEnabled = native->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED
-        });
-        outputState(output)->arrangeLayerSurfaces();
+            seen.insert(physical);
+            auto *native = physical->handle();
+            const auto position = physical->position();
+            // A head that is only powered off has not left the desktop, so it is
+            // published enabled: it keeps its layout slot, its position and its
+            // workspace, and a client reading the configuration back must not turn
+            // DPMS into "the user disabled this screen".
+            //
+            // An enabled head still has to describe a mode. current_mode is null for
+            // heads driven by a custom mode, which is fine: wlroots fakes the mode
+            // from custom_mode, so the size and refresh below are enough. A head with
+            // neither cannot be described, and reporting it as disabled beats
+            // publishing an enabled head without a mode.
+            const bool hasMode = native->current_mode || native->width > 0;
+            states.append(WOutputState {
+                .output = physical,
+                .enabled = output->isActive() && hasMode,
+                .mode = native->current_mode,
+                .x = position.x(),
+                .y = position.y(),
+                .customModeSize = QSize(native->width, native->height),
+                .customModeRefresh = native->refresh,
+                .transform = physical->orientation(),
+                .scale = physical->scale(),
+                .adaptiveSyncEnabled = native->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED
+            });
+            outputState(output)->arrangeLayerSurfaces();
+        }
     }
     m_protocol->setOutputStates(states);
     Q_EMIT desktopGeometryChanged();
@@ -372,22 +399,68 @@ void SessionOutput::arrangeLayerSurface(SurfaceWrapper *surface)
 
 void SessionOutput::arrangeLayerSurfaces()
 {
-    if (!m_output)
+    auto *server = WaylandServer::instance();
+    if (auto *coordinator = server ? server->layerShellArrangeCoordinator() : nullptr) {
+        coordinator->scheduleArrange(this);
         return;
+    }
+    arrangeLayerSurfacesNow();
+}
+
+void SessionOutput::arrangeLayerSurfacesNow()
+{
+    if (!m_output || !m_output->output())
+        return;
+
+    struct ArrangeEntry
+    {
+        QPointer<SurfaceWrapper> surface;
+        LayerArrangeKey key;
+    };
+
+    auto *server = WaylandServer::instance();
+    auto *root = server ? server->rootSurfaceContainer() : nullptr;
+
+    QList<ArrangeEntry> entries;
+    entries.reserve(m_layers.size());
+    for (int i = 0; i < m_layers.size(); ++i) {
+        SurfaceWrapper *surface = m_layers.at(i).data();
+        if (!surface)
+            continue;
+        auto *layer = qobject_cast<WLayerSurface *>(surface->shellSurface());
+        if (!layer)
+            continue;
+        const auto anchor = layer->ancher();
+        LayerArrangeKey key;
+        key.protocolLayerRank = protocolLayerRank(layer->layer());
+        key.anchorWeight = layerAnchorWeight(
+            anchor.testFlag(WLayerSurface::AnchorType::Left),
+            anchor.testFlag(WLayerSurface::AnchorType::Right));
+        key.stackingOrderIndex = root ? root->stackingOrder().indexOf(surface) : -1;
+        key.insertionIndex = i;
+        entries.append({ m_layers.at(i), key });
+    }
+
+    std::sort(entries.begin(), entries.end(), [](const ArrangeEntry &a, const ArrangeEntry &b) {
+        return layerArrangeKeyLess(a.key, b.key);
+    });
 
     const auto previous = m_exclusiveZone;
     m_exclusiveZone = m_output->compositorExclusiveZone();
-    const auto layers = layerSurfaces();
-    for (auto *surface : layers) {
-        auto *layer = qobject_cast<WLayerSurface *>(surface->shellSurface());
+    for (const auto &entry : std::as_const(entries)) {
+        if (!entry.surface)
+            continue;
+        auto *layer = qobject_cast<WLayerSurface *>(entry.surface->shellSurface());
         if (layer && layer->exclusiveZone() > 0)
-            arrangeLayerSurface(surface);
+            arrangeLayerSurface(entry.surface.data());
     }
 
-    for (auto *surface : layers) {
-        auto *layer = qobject_cast<WLayerSurface *>(surface->shellSurface());
+    for (const auto &entry : std::as_const(entries)) {
+        if (!entry.surface)
+            continue;
+        auto *layer = qobject_cast<WLayerSurface *>(entry.surface->shellSurface());
         if (layer && layer->exclusiveZone() <= 0)
-            arrangeLayerSurface(surface);
+            arrangeLayerSurface(entry.surface.data());
     }
 
     if (previous != m_exclusiveZone)

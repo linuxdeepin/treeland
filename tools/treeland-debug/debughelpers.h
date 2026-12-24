@@ -62,6 +62,25 @@ QJsonArray rectsToJson(const QRegion &region);
 // region prints as "(empty)".
 QString formatRegion(const QRegion &region, int maxBoxes = 8);
 
+// Pure value representation of a RootUiItemInfo entry so formatting and JSON
+// serialization can be unit-tested without Qt RemoteObjects codegen.
+struct RootUiItemFields
+{
+    QString role;
+    QString layerName;
+    int layer = -1;
+    int subOffset = 0;
+    int z = 0;
+    bool dynamic = false;
+    QString anchorNote;
+    bool visible = false;
+    QRectF geometry;
+    QString tag;
+};
+
+QJsonObject rootUiItemFieldsToJson(const RootUiItemFields &item);
+QString formatRootUiItemLine(const RootUiItemFields &item);
+
 // Joins the outputs a window is on for the one-line views, marking the
 // frame-pacing one with '+' ('*' already means "active window" on those
 // lines). Falls back to @p owner when @p outputs is empty.

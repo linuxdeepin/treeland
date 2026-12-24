@@ -266,7 +266,13 @@ QJsonObject DebugServer::handleTree()
         TreelandInfo info;
         if (!waitSlot(session.replica->getTreelandInfo(), m_timeoutMs, &info))
             return QJsonObject{{"ok", false}, {"error", "getTreelandInfo() failed"}};
-        return QJsonObject{{"ok", true}, {"data", treelandInfoToJson(info)}};
+        QJsonObject data = treelandInfoToJson(info);
+        QList<RootUiItemInfo> rootUiItems;
+        // Omit rootUiItems on RPC failure/timeout (or older compositors) so
+        // callers can distinguish failure from an empty list.
+        if (waitSlot(session.replica->getRootUiItems(), m_timeoutMs, &rootUiItems))
+            data.insert(QStringLiteral("rootUiItems"), rootUiItemsToJson(rootUiItems));
+        return QJsonObject{{"ok", true}, {"data", data}};
     });
 }
 

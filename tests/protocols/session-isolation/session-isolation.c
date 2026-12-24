@@ -908,6 +908,7 @@ int protocol_test_run(const char *socket_name)
     REQUIRE(invoke_on_server_thread(isolation_read, &state)
             && state.independent_outputs && state.a_bottom_zone == 40 && state.b_bottom_zone == 60
             && state.active_bottom_zone == 40 && state.a_panel_at_bottom && state.b_panel_at_bottom
+            && state.a_valid_height_matches && state.b_valid_height_matches
             && state.inactive_surfaces_stopped,
             "logical outputs isolate panel placement and exclusive zones");
 
@@ -922,7 +923,8 @@ int protocol_test_run(const char *socket_name)
             "switch preserves each session's workspace selection");
     REQUIRE(invoke_on_server_thread(isolation_read, &state)
             && state.active_bottom_zone == 60 && state.a_bottom_zone == 40
-            && state.b_bottom_zone == 60 && state.a_panel_at_bottom && state.b_panel_at_bottom,
+            && state.b_bottom_zone == 60 && state.a_panel_at_bottom && state.b_panel_at_bottom
+            && state.a_valid_height_matches && state.b_valid_height_matches,
             "switch projects session B's exclusive zone without stacking panels");
     REQUIRE(wait_for_shared_scale(&state, 1.5)
             && state.b_logical_width == state.a_logical_width,

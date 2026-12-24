@@ -19,6 +19,8 @@ extern void layer_shell_read_band_state(void *data);
 extern void layer_shell_simulate_drag_near_top(void *data);
 extern void layer_shell_read_exclusive_zone_state(void *data);
 extern void layer_shell_read_popup_state(void *data);
+extern void layer_shell_read_panel_state(void *data);
+extern void layer_shell_test_move_surfaces_coalesce(void *data);
 struct events { uint32_t serial, width, height; unsigned int configure, closed; };
 static void configure(void *d, struct zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t width, uint32_t height) { (void)s; struct events *e=d; e->serial=serial; e->width=width; e->height=height; e->configure++; }
 static void closed(void *d, struct zwlr_layer_surface_v1 *s) { (void)s; ((struct events*)d)->closed++; }
@@ -528,6 +530,202 @@ cleanup:
     (void)wl_display_roundtrip(c->display);
     return ok;
 }
+struct p4_panel {
+    struct wl_surface *surface;
+    struct zwlr_layer_surface_v1 *layer;
+    struct wl_buffer *buffer;
+    struct events ev;
+};
+
+static int p4_create_panel(struct client_connection *c,
+                           struct wl_compositor *compositor,
+                           struct wl_shm *shm,
+                           struct wl_output *output,
+                           struct zwlr_layer_shell_v1 *shell,
+                           uint32_t layer_type,
+                           const char *scope,
+                           uint32_t anchor,
+                           int w,
+                           int h,
+                           int ez,
+                           struct p4_panel *out) {
+    memset(out, 0, sizeof(*out));
+    out->surface = wl_compositor_create_surface(compositor);
+    out->layer = out->surface
+        ? zwlr_layer_shell_v1_get_layer_surface(shell, out->surface, output, layer_type, scope)
+        : NULL;
+    if (!out->layer)
+        return 0;
+    zwlr_layer_surface_v1_add_listener(out->layer, &listener, &out->ev);
+    zwlr_layer_surface_v1_set_anchor(out->layer, anchor);
+    zwlr_layer_surface_v1_set_size(out->layer, (uint32_t)w, (uint32_t)h);
+    zwlr_layer_surface_v1_set_exclusive_zone(out->layer, ez);
+    wl_surface_commit(out->surface);
+    if (wl_display_roundtrip(c->display) < 0 || !out->ev.configure || !out->ev.serial)
+        return 0;
+    zwlr_layer_surface_v1_ack_configure(out->layer, out->ev.serial);
+    int buf_w = out->ev.width > 0 ? (int)out->ev.width : (w > 0 ? w : 64);
+    int buf_h = out->ev.height > 0 ? (int)out->ev.height : (h > 0 ? h : 64);
+    if (!make_sized_buffer(shm, buf_w, buf_h, &out->buffer))
+        return 0;
+    wl_surface_attach(out->surface, out->buffer, 0, 0);
+    wl_surface_damage(out->surface, 0, 0, buf_w, buf_h);
+    wl_surface_commit(out->surface);
+    return wl_display_roundtrip(c->display) >= 0;
+}
+
+static void p4_destroy_panel(struct p4_panel *p) {
+    if (p->layer) zwlr_layer_surface_v1_destroy(p->layer);
+    if (p->buffer) wl_buffer_destroy(p->buffer);
+    if (p->surface) wl_surface_destroy(p->surface);
+    memset(p, 0, sizeof(*p));
+}
+
+static int p4_query_panel(const char *scope, struct layer_shell_panel_query *q) {
+    memset(q, 0, sizeof(*q));
+    strncpy(q->scope, scope, sizeof(q->scope) - 1);
+    return invoke_on_server_thread(layer_shell_read_panel_state, q) != 0;
+}
+
+static int test_p4_deterministic_arrange(struct client_connection *c,
+                                         struct wl_compositor *compositor,
+                                         struct wl_shm *shm,
+                                         struct wl_output *output,
+                                         struct zwlr_layer_shell_v1 *shell) {
+    int ok = 0;
+    struct p4_panel p1 = {0}, p2 = {0}, p3 = {0};
+    struct wl_surface *uninit_surf = NULL;
+    struct zwlr_layer_surface_v1 *uninit_layer = NULL;
+    struct events uninit_ev = {0};
+    struct layer_shell_panel_query q_full1 = {0}, q_narrow1 = {0};
+    struct layer_shell_panel_query q_full2 = {0}, q_narrow2 = {0};
+    struct layer_shell_panel_query q_ov = {0}, q_top = {0}, q_bot = {0};
+
+    const uint32_t full_top = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
+        | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+    const uint32_t narrow_left = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
+        | ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
+
+    // Case 1a: narrow first, then full-width (both protocol layer TOP).
+    if (!p4_create_panel(c, compositor, shm, output, shell,
+                         ZWLR_LAYER_SHELL_V1_LAYER_TOP, "p4-narrow",
+                         narrow_left, 60, 0, 60, &p1)
+        || !p4_create_panel(c, compositor, shm, output, shell,
+                            ZWLR_LAYER_SHELL_V1_LAYER_TOP, "p4-full",
+                            full_top, 0, 50, 50, &p2)) {
+        fprintf(stderr, "p4-arrange: case 1a create failed\n");
+        goto cleanup;
+    }
+    if (!p4_query_panel("p4-full", &q_full1) || !q_full1.found
+        || !p4_query_panel("p4-narrow", &q_narrow1) || !q_narrow1.found) {
+        fprintf(stderr, "p4-arrange: case 1a query failed\n");
+        goto cleanup;
+    }
+    p4_destroy_panel(&p1);
+    p4_destroy_panel(&p2);
+    if (wl_display_roundtrip(c->display) < 0)
+        goto cleanup;
+
+    // Case 1b: reversed order (full-width first, then narrow).
+    if (!p4_create_panel(c, compositor, shm, output, shell,
+                         ZWLR_LAYER_SHELL_V1_LAYER_TOP, "p4-full",
+                         full_top, 0, 50, 50, &p1)
+        || !p4_create_panel(c, compositor, shm, output, shell,
+                            ZWLR_LAYER_SHELL_V1_LAYER_TOP, "p4-narrow",
+                            narrow_left, 60, 0, 60, &p2)) {
+        fprintf(stderr, "p4-arrange: case 1b create failed\n");
+        goto cleanup;
+    }
+    if (!p4_query_panel("p4-full", &q_full2) || !q_full2.found
+        || !p4_query_panel("p4-narrow", &q_narrow2) || !q_narrow2.found) {
+        fprintf(stderr, "p4-arrange: case 1b query failed\n");
+        goto cleanup;
+    }
+    p4_destroy_panel(&p1);
+    p4_destroy_panel(&p2);
+    if (wl_display_roundtrip(c->display) < 0)
+        goto cleanup;
+
+    if (q_full1.x != 0 || q_full1.y != 0 || q_full1.w != q_full1.output_w || q_full1.h != 50
+        || q_narrow1.x != 0 || q_narrow1.y != 50 || q_narrow1.h != q_narrow1.output_h - 50
+        || q_full1.x != q_full2.x || q_full1.y != q_full2.y
+        || q_full1.w != q_full2.w || q_full1.h != q_full2.h
+        || q_narrow1.x != q_narrow2.x || q_narrow1.y != q_narrow2.y
+        || q_narrow1.w != q_narrow2.w || q_narrow1.h != q_narrow2.h
+        || q_full1.ez_top != 50 || q_full1.ez_left != 60
+        || q_full2.ez_top != 50 || q_full2.ez_left != 60) {
+        fprintf(stderr,
+                "p4-arrange case 1 mismatch: "
+                "full1=(%d,%d %dx%d ez=%d,%d) full2=(%d,%d %dx%d ez=%d,%d) "
+                "narrow1=(%d,%d %dx%d) narrow2=(%d,%d %dx%d) out=%dx%d\n",
+                q_full1.x, q_full1.y, q_full1.w, q_full1.h, q_full1.ez_top, q_full1.ez_left,
+                q_full2.x, q_full2.y, q_full2.w, q_full2.h, q_full2.ez_top, q_full2.ez_left,
+                q_narrow1.x, q_narrow1.y, q_narrow1.w, q_narrow1.h,
+                q_narrow2.x, q_narrow2.y, q_narrow2.w, q_narrow2.h,
+                q_full1.output_w, q_full1.output_h);
+        goto cleanup;
+    }
+
+    // Case 2: multi-protocol-layer exclusive order (mapped Bottom -> Top -> Overlay)
+    // plus an uninitialized surface that must not affect exclusive zone.
+    uninit_surf = wl_compositor_create_surface(compositor);
+    uninit_layer = uninit_surf
+        ? zwlr_layer_shell_v1_get_layer_surface(shell, uninit_surf, output,
+                                                ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "p4-uninit")
+        : NULL;
+    if (!uninit_layer)
+        goto cleanup;
+    zwlr_layer_surface_v1_add_listener(uninit_layer, &listener, &uninit_ev);
+    zwlr_layer_surface_v1_set_anchor(uninit_layer, full_top);
+    zwlr_layer_surface_v1_set_size(uninit_layer, 0, 99);
+    zwlr_layer_surface_v1_set_exclusive_zone(uninit_layer, 99);
+    // Intentionally do not commit a buffer so initialized remains false.
+
+    if (!p4_create_panel(c, compositor, shm, output, shell,
+                         ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM, "p4-bottom",
+                         full_top, 0, 20, 20, &p1)
+        || !p4_create_panel(c, compositor, shm, output, shell,
+                            ZWLR_LAYER_SHELL_V1_LAYER_TOP, "p4-top-left",
+                            narrow_left, 40, 0, 40, &p2)
+        || !p4_create_panel(c, compositor, shm, output, shell,
+                            ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "p4-overlay",
+                            full_top, 0, 30, 30, &p3)) {
+        fprintf(stderr, "p4-arrange: case 2 create failed\n");
+        goto cleanup;
+    }
+    if (!p4_query_panel("p4-overlay", &q_ov) || !q_ov.found
+        || !p4_query_panel("p4-top-left", &q_top) || !q_top.found
+        || !p4_query_panel("p4-bottom", &q_bot) || !q_bot.found) {
+        fprintf(stderr, "p4-arrange: case 2 query failed\n");
+        goto cleanup;
+    }
+
+    if (q_ov.y != 0 || q_ov.w != q_ov.output_w || q_ov.h != 30
+        || q_top.x != 0 || q_top.y != 30
+        || q_bot.x != 40 || q_bot.y != 30 || q_bot.w != q_bot.output_w - 40 || q_bot.h != 20
+        || q_ov.ez_top != 50 || q_ov.ez_left != 40) {
+        fprintf(stderr,
+                "p4-arrange case 2 mismatch: ov=(%d,%d %dx%d) top=(%d,%d %dx%d) "
+                "bot=(%d,%d %dx%d) ez=(top=%d left=%d) out=%dx%d\n",
+                q_ov.x, q_ov.y, q_ov.w, q_ov.h,
+                q_top.x, q_top.y, q_top.w, q_top.h,
+                q_bot.x, q_bot.y, q_bot.w, q_bot.h,
+                q_ov.ez_top, q_ov.ez_left, q_ov.output_w, q_ov.output_h);
+        goto cleanup;
+    }
+
+    ok = 1;
+
+cleanup:
+    p4_destroy_panel(&p3);
+    p4_destroy_panel(&p2);
+    p4_destroy_panel(&p1);
+    if (uninit_layer) zwlr_layer_surface_v1_destroy(uninit_layer);
+    if (uninit_surf) wl_surface_destroy(uninit_surf);
+    wl_display_roundtrip(c->display);
+    return ok;
+}
+
 int protocol_test_run(const char *socket) {
     struct client_connection c; struct wl_surface *surface=NULL; struct wl_buffer *buffer=NULL; unsigned int stage = 0; if(!client_connect(&c,socket))return 1;
     struct wl_compositor *compositor=client_bind(&c,"wl_compositor",&wl_compositor_interface,1); struct wl_shm *shm=client_bind(&c,"wl_shm",&wl_shm_interface,1); struct wl_output *output=client_bind(&c,"wl_output",&wl_output_interface,1); struct zwlr_layer_shell_v1 *shell=client_bind(&c,"zwlr_layer_shell_v1",&zwlr_layer_shell_v1_interface,5);
@@ -535,6 +733,8 @@ int protocol_test_run(const char *socket) {
         goto fail;
 
     stage = 1;
+    if (!test_p4_deterministic_arrange(&c, compositor, shm, output, shell))
+        goto fail;
     surface = wl_compositor_create_surface(compositor);
     if (!surface)
         goto fail;
@@ -691,6 +891,39 @@ int protocol_test_run(const char *socket) {
     if (!invoke_on_server_thread(layer_shell_add_output, &removal)
         || removal.outputs_after < 2 || wl_display_roundtrip(c.display) < 0)
         goto fail_removal;
+    // Verify moveSurfacesToOutput() coalesces migrating multiple layer surfaces
+    // into a single LayerShellArrangeCoordinator flush.
+    {
+        struct p4_panel migA = {0}, migB = {0};
+        struct layer_shell_migration_state mig = {0};
+        const uint32_t top_full = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
+            | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+        const uint32_t bot_full = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
+            | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+        if (!p4_create_panel(&c, compositor, shm, NULL, shell,
+                             ZWLR_LAYER_SHELL_V1_LAYER_TOP, "p4-mig-a",
+                             top_full, 0, 32, 32, &migA)
+            || !p4_create_panel(&c, compositor, shm, NULL, shell,
+                                ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM, "p4-mig-b",
+                                bot_full, 0, 28, 28, &migB)) {
+            p4_destroy_panel(&migB);
+            p4_destroy_panel(&migA);
+            goto fail_removal;
+        }
+        if (!invoke_on_server_thread(layer_shell_test_move_surfaces_coalesce, &mig)
+            || !mig.ready || !mig.both_moved || mig.flush_delta != 1) {
+            fprintf(stderr,
+                    "p4-migration-coalesce failed: ready=%d moved=%d flush_delta=%llu\n",
+                    mig.ready, mig.both_moved, mig.flush_delta);
+            p4_destroy_panel(&migB);
+            p4_destroy_panel(&migA);
+            goto fail_removal;
+        }
+        p4_destroy_panel(&migB);
+        p4_destroy_panel(&migA);
+        if (wl_display_roundtrip(c.display) < 0)
+            goto fail_removal;
+    }
     struct wl_surface *roundSurface = wl_compositor_create_surface(compositor);
     struct zwlr_layer_surface_v1 *roundLayer = roundSurface
         ? zwlr_layer_shell_v1_get_layer_surface(shell, roundSurface, NULL,
