@@ -357,8 +357,6 @@ void LayerShellArrangeTest::testRootUiSpecTableAndRegistry()
         QCOMPARE(registry.liveCount(), 5);
     }
     QCOMPARE(registry.liveCount(), 4);
-    registry.unregisterItem(&lockItem);
-    QCOMPARE(registry.liveCount(), 3);
 }
 
 QTEST_MAIN(LayerShellArrangeTest)

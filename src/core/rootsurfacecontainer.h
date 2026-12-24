@@ -134,13 +134,8 @@ public:
     StackingOrder &stackingOrder() { return m_stackingOrder; }
     const StackingOrder &stackingOrder() const { return m_stackingOrder; }
     void restackSurface(SurfaceWrapper *surface);
-    void beginStackingUpdate();
-    void endStackingUpdate();
-    bool isStackingUpdateBlocked() const;
-    void markSurfaceStackingDirty(SurfaceWrapper *surface,
-                                  StackingDirtyReason reason = StackingDirtyReason::OrderChanged);
+    void markSurfaceStackingDirty(SurfaceWrapper *surface);
     void markBandStackingDirty(StackingLayer layer);
-    void flushStackingUpdates();
 
 public Q_SLOTS:
     void startMove(SurfaceWrapper *surface);
@@ -160,7 +155,6 @@ public:
     void addSurface(SurfaceWrapper *surface);
     void removeSurface(SurfaceWrapper *surface);
     void registerRootUiItem(RootUiRole role, QQuickItem *item, const QString &tag = {});
-    void unregisterRootUiItem(QQuickItem *item);
     const RootUiRegistry &rootUiRegistry() const { return m_rootUiRegistry; }
 
     bool filterSurfaceGeometryChanged(SurfaceWrapper *surface,
@@ -191,6 +185,8 @@ private:
 
     void setupSurfaceRequestHandlers(SurfaceWrapper *surface);
     WSeat *determineSeatForRequest(SurfaceWrapper *surface);
+    void beginStackingUpdate();
+    void endStackingUpdate();
     void onFlushStackingUpdates(const QSet<StackingLayer> &dirtyBands, bool fullDirty);
     void syncStackingBand(StackingLayer band);
 

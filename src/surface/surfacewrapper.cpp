@@ -1924,10 +1924,9 @@ void SurfaceWrapper::setRenderingEnabled(bool enabled)
     QScopedValueRollback<bool> visibilityChanging(m_sessionVisibilityChanging, true);
     const bool changed = m_renderingEnabled != enabled;
     m_renderingEnabled = enabled;
-    updateEffectiveEnabled();
+    syncRenderingState();
     if (!enabled)
         setVisible(false);
-    syncRenderingState();
     if (changed || !enabled)
         suspendAnimations();
     if (changed)
@@ -3401,7 +3400,7 @@ void SurfaceWrapper::removeSubSurface(SurfaceWrapper *surface)
     surface->m_parentSurface = nullptr;
     if (auto *root = rootContainer()) {
         root->stackingOrder().setParent(surface, nullptr);
-        root->markSurfaceStackingDirty(surface, StackingDirtyReason::ParentChanged);
+        root->markSurfaceStackingDirty(surface);
     }
     m_subSurfaces.removeOne(surface);
     surface->updateStackingLayer();

@@ -174,13 +174,7 @@ void RootSurfaceContainer::endStackingUpdate()
     m_stackingTransaction.end();
 }
 
-bool RootSurfaceContainer::isStackingUpdateBlocked() const
-{
-    return m_stackingTransaction.isBlocked();
-}
-
-void RootSurfaceContainer::markSurfaceStackingDirty(SurfaceWrapper *surface,
-                                                    [[maybe_unused]] StackingDirtyReason reason)
+void RootSurfaceContainer::markSurfaceStackingDirty(SurfaceWrapper *surface)
 {
     if (!surface)
         return;
@@ -194,11 +188,6 @@ void RootSurfaceContainer::markSurfaceStackingDirty(SurfaceWrapper *surface,
 void RootSurfaceContainer::markBandStackingDirty(StackingLayer layer)
 {
     m_stackingTransaction.markBandDirty(layer);
-}
-
-void RootSurfaceContainer::flushStackingUpdates()
-{
-    m_stackingTransaction.flush();
 }
 
 void RootSurfaceContainer::restackSurface(SurfaceWrapper *surface)
@@ -1214,11 +1203,6 @@ void RootSurfaceContainer::registerRootUiItem(RootUiRole role,
                                               const QString &tag)
 {
     m_rootUiRegistry.registerItem(role, item, tag);
-}
-
-void RootSurfaceContainer::unregisterRootUiItem(QQuickItem *item)
-{
-    m_rootUiRegistry.unregisterItem(item);
 }
 
 QQuickItem *RootSurfaceContainer::ensureEdgeTilePreview()

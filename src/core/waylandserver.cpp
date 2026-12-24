@@ -1357,12 +1357,6 @@ void WaylandServer::restorePostLockFocus()
     }
 }
 
-void WaylandServer::finishLockScreenTransition()
-{
-    endLockScreenMode();
-    restorePostLockFocus();
-}
-
 WXdgOutputManager *WaylandServer::installDesktopProtocols(QmlEngine *engine)
 {
     m_ddmInterfaceV1 = server()->attach<DDMInterfaceV1>();

@@ -40,7 +40,6 @@ public:
     void scheduleArrange(SessionOutput *sessionOutput);
     void scheduleArrangeOutput(Output *output);
     void discardOutput(Output *output);
-    void flush();
     uint64_t flushCount() const;
 
 private:
