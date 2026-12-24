@@ -20,7 +20,8 @@ export DEB_LDFLAGS_MAINT_APPEND = -Wl,--as-needed
 # `test` target, but the cmake+ninja build system runs `ninja test` without
 # checking targets first, so the test step is stubbed out here.
 override_dh_auto_configure:
-	dh_auto_configure -- -DBUILD_TREELAND_EXAMPLES=ON -DTREELAND_INSTALL_DEV=OFF -DBUILD_TESTING=OFF
+	dh_auto_configure -- -DBUILD_TREELAND_EXAMPLES=ON -DTREELAND_INSTALL_DEV=OFF -DBUILD_TESTING=OFF \
+		-DTREELAND_ZSH_COMPLETION_DIR=share/zsh/vendor-completions
 
 override_dh_auto_test:
 	@echo "treeland: unit tests are run in CI only, deb build skips them"

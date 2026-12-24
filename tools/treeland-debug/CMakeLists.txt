@@ -7,6 +7,9 @@ if (NOT BUILD_TREELAND_DEBUG)
     return()
 endif()
 
+set(TREELAND_ZSH_COMPLETION_DIR "${CMAKE_INSTALL_DATADIR}/zsh/site-functions"
+    CACHE STRING "Install destination for zsh completion files")
+
 find_package(Qt6 REQUIRED COMPONENTS Core Gui RemoteObjects Network HttpServer WebSockets)
 set(windowtree_rep_file
     "${PROJECT_SOURCE_DIR}/src/modules/resource/treelandwindowtree.rep"
@@ -95,7 +98,7 @@ install(FILES completions/treeland-debug
     COMPONENT treeland-debug
 )
 install(FILES completions/_treeland-debug
-    DESTINATION "${CMAKE_INSTALL_DATADIR}/zsh/site-functions"
+    DESTINATION "${TREELAND_ZSH_COMPLETION_DIR}"
     COMPONENT treeland-debug
 )
 install(FILES completions/treeland-debug.fish
@@ -108,7 +111,7 @@ install(FILES ${treeland_debug_categories}
     COMPONENT treeland-debug
 )
 install(FILES ${treeland_debug_categories}
-    DESTINATION "${CMAKE_INSTALL_DATADIR}/zsh/site-functions"
+    DESTINATION "${TREELAND_ZSH_COMPLETION_DIR}"
     COMPONENT treeland-debug
 )
 install(FILES ${treeland_debug_categories}

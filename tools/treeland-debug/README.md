@@ -30,7 +30,9 @@ Set `CMAKE_INSTALL_PREFIX` during configuration to use another prefix.
 ## Shell completion
 
 The same install step also installs completion definitions for the one-shot
-command line:
+command line. Debian packaging installs the zsh files to
+`$DATADIR/zsh/vendor-completions` instead of the default zsh
+`$DATADIR/zsh/site-functions` via `TREELAND_ZSH_COMPLETION_DIR`.
 
 | Shell | Installed file |
 |-------|----------------|
