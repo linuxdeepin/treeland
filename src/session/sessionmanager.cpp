@@ -133,6 +133,11 @@ SessionManager::SessionManager(QObject *parent)
 {
 }
 
+void SessionManager::setBootstrapUidOverrideForTesting(std::optional<uid_t> uid)
+{
+    s_bootstrapUidOverride = uid;
+}
+
 SessionManager::~SessionManager()
 {
     const auto sessions = m_sessions;
@@ -425,15 +430,24 @@ std::shared_ptr<Session> SessionManager::ensureSession(const QString &id, QStrin
         return session;
     }
     // Session does not exist, create new session with deleter
-    auto passwd = getpwnam(username.toLocal8Bit().data());
-    if (!passwd) {
-        qCWarning(lcTlCore) << "Failed to get passwd entry for user:" << username;
-        return nullptr;
+    uid_t uid;
+    if (username == QStringLiteral("dde") && s_bootstrapUidOverride) {
+        // Test-only path, see setBootstrapUidOverrideForTesting(): skip the
+        // NSS lookup for "dde" and use the uid a protocol test resolved
+        // instead. The username stays "dde" below.
+        uid = *s_bootstrapUidOverride;
+    } else {
+        auto *passwd = getpwnam(username.toLocal8Bit().data());
+        if (!passwd) {
+            qCWarning(lcTlCore) << "Failed to get passwd entry for user:" << username;
+            return nullptr;
+        }
+        uid = passwd->pw_uid;
     }
     auto session = std::make_shared<Session>();
     session->m_id = id;
     session->m_username = username;
-    session->m_uid = passwd->pw_uid;
+    session->m_uid = uid;
     session->m_config = DConfigManager::instance()->userConfig(session->uid());
     session->m_windowConfigStore = new WindowConfigStore(session->uid(), session.get());
     auto *runtime = WaylandServer::instance();
