@@ -16,7 +16,6 @@ constexpr std::array<RootUiSpec, 9> kRootUiSpecs = {{
         0,
         false,
         "",
-        "per-LockScreen",
     },
     {
         RootUiRole::LockScreenLoginView,
@@ -25,7 +24,6 @@ constexpr std::array<RootUiSpec, 9> kRootUiSpecs = {{
         LockScreenLoginViewZOffset,
         false,
         "",
-        "lazy per-LockScreen",
     },
     {
         RootUiRole::DockPreview,
@@ -34,7 +32,6 @@ constexpr std::array<RootUiSpec, 9> kRootUiSpecs = {{
         DockPreviewZOffset,
         false,
         "",
-        "per-session",
     },
     {
         RootUiRole::WorkspaceSwitcher,
@@ -43,7 +40,6 @@ constexpr std::array<RootUiSpec, 9> kRootUiSpecs = {{
         0,
         false,
         "",
-        "dynamic per-session",
     },
     {
         RootUiRole::TaskSwitcher,
@@ -52,7 +48,6 @@ constexpr std::array<RootUiSpec, 9> kRootUiSpecs = {{
         0,
         false,
         "",
-        "dynamic per-session",
     },
     {
         RootUiRole::MultitaskView,
@@ -61,7 +56,6 @@ constexpr std::array<RootUiSpec, 9> kRootUiSpecs = {{
         0,
         false,
         "",
-        "dynamic per-session",
     },
     {
         RootUiRole::CaptureSourceSelector,
@@ -70,7 +64,6 @@ constexpr std::array<RootUiSpec, 9> kRootUiSpecs = {{
         0,
         false,
         "",
-        "per-capture-session",
     },
     {
         RootUiRole::QuickOverlay,
@@ -79,7 +72,6 @@ constexpr std::array<RootUiSpec, 9> kRootUiSpecs = {{
         0,
         false,
         "",
-        "window-owned overlay",
     },
     {
         RootUiRole::EdgeTilePreview,
@@ -88,7 +80,6 @@ constexpr std::array<RootUiSpec, 9> kRootUiSpecs = {{
         0,
         true,
         "below draggedSurface",
-        "dynamic anchor",
     },
 }};
 }
@@ -109,7 +100,7 @@ const RootUiSpec &rootUiSpec(RootUiRole role)
 
 void RootUiRegistry::registerItem(RootUiRole role, QQuickItem *item, const QString &tag)
 {
-    prune();
+    pruneEntries();
     if (!item)
         return;
 
@@ -126,21 +117,6 @@ void RootUiRegistry::registerItem(RootUiRole role, QQuickItem *item, const QStri
     }
 
     m_entries.append({ role, QPointer<QQuickItem>(item), tag });
-}
-
-void RootUiRegistry::unregisterItem(QQuickItem *item)
-{
-    m_entries.erase(std::remove_if(m_entries.begin(),
-                                   m_entries.end(),
-                                   [item](const Entry &entry) {
-                                       return !entry.item || entry.item.data() == item;
-                                   }),
-                    m_entries.end());
-}
-
-void RootUiRegistry::prune()
-{
-    pruneEntries();
 }
 
 void RootUiRegistry::pruneEntries() const

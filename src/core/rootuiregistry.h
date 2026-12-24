@@ -39,7 +39,6 @@ struct RootUiSpec
     int subOffset;
     bool dynamicZ;
     const char *anchorNote;
-    const char *lifecycle;
 };
 
 const std::array<RootUiSpec, 9> &rootUiSpecs();
@@ -65,8 +64,6 @@ public:
     };
 
     void registerItem(RootUiRole role, QQuickItem *item, const QString &tag = {});
-    void unregisterItem(QQuickItem *item);
-    void prune();
     int liveCount() const;
     QList<Snapshot> snapshot() const;
 

@@ -570,8 +570,31 @@ void TestStackingOrder::removeCleansUpTable()
 
     order.remove(&child);
     QVERIFY(!order.contains(&child));
+
+    // Verify clear() drops base-order entries, live parent links, and pending
+    // constraints (not just the derived ordered() cache).
+    QObject pendingParent;
+    QObject pendingChild;
+    order.insert(&a, StackingLayer::Normal);
+    order.insert(&child, StackingLayer::Normal, &a);
+    order.setParent(&pendingChild, &pendingParent);
+    QCOMPARE(order.parentOf(&child), &a);
+    QCOMPARE(order.parentOf(&pendingChild), &pendingParent);
+
     order.clear();
     QVERIFY(order.ordered().isEmpty());
+    QVERIFY(!order.contains(&a));
+    QVERIFY(!order.contains(&b));
+    QVERIFY(!order.contains(&child));
+    QVERIFY(!order.parentOf(&child));
+    QVERIFY(!order.parentOf(&pendingChild));
+    QCOMPARE(order.directChildCount(&a), 0);
+
+    // Re-inserting the formerly pending items must not resurrect old links.
+    order.insert(&pendingParent, StackingLayer::Normal);
+    order.insert(&pendingChild, StackingLayer::Normal);
+    QVERIFY(!order.parentOf(&pendingChild));
+    QCOMPARE(order.directChildCount(&pendingParent), 0);
 }
 
 void TestStackingOrder::subSlotAuxiliaryOrder()

@@ -83,12 +83,6 @@ void LayerShellArrangeCoordinator::discardOutput(Output *output)
     }
 }
 
-void LayerShellArrangeCoordinator::flush()
-{
-    m_transaction.flush();
-    warnIfExceededMaxPasses();
-}
-
 uint64_t LayerShellArrangeCoordinator::flushCount() const
 {
     return m_transaction.flushCount();

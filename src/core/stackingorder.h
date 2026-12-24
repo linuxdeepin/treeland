@@ -369,15 +369,6 @@ private:
     mutable QHash<const QObject *, std::pair<StackingLayer, const QObject *>> m_warnedInversions;
 };
 
-enum class StackingDirtyReason
-{
-    LayerChanged,
-    OrderChanged,
-    ParentChanged,
-    SurfaceAdded,
-    SurfaceRemoved,
-};
-
 // Nested RAII-friendly transaction state machine that coalesces dirty stacking
 // bands and flushes synchronously when the outermost block closes.
 class StackingUpdateTransaction

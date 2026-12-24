@@ -303,7 +303,6 @@ public:
     void prepareLockScreenTransition(bool isShutdownView = false);
     void endLockScreenMode();
     void restorePostLockFocus();
-    void finishLockScreenTransition();
     void setNoAnimation(bool noAnimation);
 
     void showLockScreen(bool switchToGreeter = true);
