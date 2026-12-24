@@ -115,4 +115,8 @@ add_test(NAME test_wsgdamage_visual COMMAND test_wsgdamage_visual)
 set_tests_properties(test_wsgdamage_visual PROPERTIES
     ENVIRONMENT "WLR_BACKENDS=headless;QT_QML_IMPORT_PATH=${PROJECT_BINARY_DIR}/src/server;QT_QUICK_CONTROLS_STYLE=Basic"
     TIMEOUT 1200
+    # Every case needs a wlroots renderer to dump buffers and grab the scene.
+    # Build hosts without a DRM render node cannot create one, so the binary
+    # exits with 77 and CTest reports the suite as skipped instead of passed.
+    SKIP_RETURN_CODE 77
 )
