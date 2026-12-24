@@ -126,8 +126,7 @@ int main(int argc, char *argv[])
     CursorCenterTest test;
     const int result = QTest::qExec(&test, argc, argv);
     dconfigService.stop();
-    std::fflush(nullptr);
-    std::_Exit(result);
+    TestEnvironment::exitProcess(result);
 }
 
 #include "main.moc"
