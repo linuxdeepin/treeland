@@ -213,6 +213,7 @@ public:
     inline void invalidate() {
         delete m_highlight;
         m_highlight = nullptr;
+        clearHardwareCursor();
         WOutputHelper::invalidate();
         m_output = nullptr;
         cleanLayerCompositor();
@@ -272,6 +273,7 @@ public:
     WOutputBufferRenderer *compositeLayers(const QList<LayerData*> layers);
     bool commit(WOutputBufferRenderer *renderer);
     bool tryToHardwareCursor(const LayerData *layer);
+    void clearHardwareCursor();
 
     WOutputViewport *m_output = nullptr;
     QPointer<WRegionHighlightItem> m_highlight;
@@ -280,7 +282,9 @@ public:
     // only for render cursor
     QPointer<WOutputBufferRenderer> m_cursorRenderer;
     BufferRendererProxy *m_cursorLayerProxy = nullptr;
-    uint m_hardwareCursorRenderComplete:1 = false;
+    wlr_output_cursor *m_hardwareCursor = nullptr;
+    const LayerData *m_cursorLayer = nullptr;
+
     // The layer changes in the main scene
     uint layerStateDirty:1 = false;
     // A rendered buffer was not committed: the next commit must present a
@@ -620,9 +624,9 @@ void OutputHelper::detachLayer(OutputLayer *layer)
             primary->markFullDamage();
     }
 
+    if (m_cursorLayer == l)
+        clearHardwareCursor();
     if (m_cursorLayerProxy && m_cursorLayerProxy->sourceItem() == l->renderer) {
-        // Clear hardware cursor
-        tryToHardwareCursor(nullptr);
         cleanCursorRender();
     }
 
@@ -1017,9 +1021,7 @@ WOutputBufferRenderer *OutputHelper::afterRender()
     if (layers.isEmpty()) {
         cleanLayerCompositor();
         cleanCursorRender();
-        if (m_hardwareCursorRenderComplete) {
-            tryToHardwareCursor(nullptr);
-        }
+        clearHardwareCursor();
         return bufferRenderer();
     }
 
@@ -1108,11 +1110,8 @@ WOutputBufferRenderer *OutputHelper::afterRender()
         }
     }
 
-    if (!hasHardwareCursor && m_cursorRenderer) {
-        // Clear hardware cursor
-        tryToHardwareCursor(nullptr);
-        // Don't cleanCursorRender(), maybe will use in next frame
-    }
+    if (!hasHardwareCursor)
+        clearHardwareCursor();
 
     if (needsSoftwareCompositeEndIndex == -1) // All layers need software composite
         needsSoftwareCompositeEndIndex = needsCompositeLayers.size() - 1;
@@ -1261,28 +1260,27 @@ bool OutputHelper::commit(WOutputBufferRenderer *renderer)
     return ok;
 }
 
+void OutputHelper::clearHardwareCursor()
+{
+    auto *cursor = m_hardwareCursor;
+    m_hardwareCursor = nullptr;
+    m_cursorLayer = nullptr;
+    // The native output destroys its cursor list during teardown.
+    if (cursor && WOutputHelper::output())
+        wlr_output_cursor_destroy(cursor);
+}
+
 bool OutputHelper::tryToHardwareCursor(const LayerData *layer)
 {
+    auto *out = output();
     do {
-        auto set_cursor = output()->impl->set_cursor;
-        auto buffer = layer && layer->renderer->lastBuffer()
-                          ? layer->renderer->lastBuffer()
-                          : nullptr;
-        if (!buffer) {
-            if (!m_hardwareCursorRenderComplete)
-                return true;
-
-            if (set_cursor)
-                set_cursor(output(), buffer, 0, 0);
-            m_hardwareCursorRenderComplete = false;
-            return true;
-        }
-
-        if (output()->software_cursor_locks > 0)
+        auto *buffer = layer->renderer->lastBuffer();
+        if (!buffer || out->software_cursor_locks > 0
+            || (out->hardware_cursor && out->hardware_cursor != m_hardwareCursor))
             break;
 
-        auto move_cursor = output()->impl->move_cursor;
-
+        auto set_cursor = out->impl->set_cursor;
+        auto move_cursor = out->impl->move_cursor;
         if (!set_cursor || !move_cursor)
             break;
 
@@ -1388,12 +1386,33 @@ bool OutputHelper::tryToHardwareCursor(const LayerData *layer)
 
         const auto hotSpot = layer->renderMatrix.map(layer->layer->layer->cursorHotSpot()
                                                      * devicePixelRatio()).toPoint();
-        if (!set_cursor(output(), buffer, hotSpot.x(), hotSpot.y())) {
+        if (!buffer)
             break;
-        } else {
-            m_hardwareCursorRenderComplete = true;
-            resetGlState();
+
+        // A directly submitted layer bypasses UseCursorFormats. Keep capture
+        // constraints in sync even when the cursor needs no repaint.
+        auto *chain = out->cursor_swapchain;
+        if (!chain || chain->width != buffer->width || chain->height != buffer->height) {
+            wlr_swapchain *replacement = nullptr;
+            if (!m_output->output()->configureCursorSwapchain(
+                    QSize(buffer->width, buffer->height), DRM_FORMAT_ARGB8888, &replacement))
+                break;
+            out->cursor_swapchain = replacement;
+            wlr_swapchain_destroy(chain);
         }
+
+        if (!m_hardwareCursor)
+            m_hardwareCursor = wlr_output_cursor_create(out);
+        if (!m_hardwareCursor || !set_cursor(out, buffer, hotSpot.x(), hotSpot.y()))
+            break;
+
+        // The backend hook bypasses wlroots' hardware cursor bookkeeping.
+        // Capture reads the front buffer on output commit, after this call.
+        out->hardware_cursor = m_hardwareCursor;
+        auto *previous = out->cursor_front_buffer;
+        out->cursor_front_buffer = wlr_buffer_lock(buffer);
+        wlr_buffer_unlock(previous);
+        resetGlState();
 
         const auto pos = layer->mapToOutput.topLeft() + hotSpot;
         wlr_box cleanTransform {.x = pos.x(), .y = pos.y(), .width = 0, .height = 0};
@@ -1404,10 +1423,18 @@ bool OutputHelper::tryToHardwareCursor(const LayerData *layer)
         wlr_box_transform(&cleanTransform, &cleanTransform,
                           output()->transform,
                           outputSize.width(), outputSize.height());
-        if (!move_cursor(output(), cleanTransform.x, cleanTransform.y)) {
+        if (!move_cursor(out, cleanTransform.x, cleanTransform.y))
             break;
-        }
 
+        m_cursorLayer = layer;
+        m_hardwareCursor->enabled = true;
+        m_hardwareCursor->visible = true;
+        m_hardwareCursor->width = buffer->width;
+        m_hardwareCursor->height = buffer->height;
+        m_hardwareCursor->x = cleanTransform.x;
+        m_hardwareCursor->y = cleanTransform.y;
+        m_hardwareCursor->hotspot_x = hotSpot.x();
+        m_hardwareCursor->hotspot_y = hotSpot.y();
         return true;
     } while (false);
 
