@@ -22,11 +22,21 @@ extern "C" {
 struct xdg_toplevel_tag_server_state {
 	int valid; /* a mapped XdgToplevel SurfaceWrapper was captured */
 	char tag[128]; /* WXdgToplevelSurface::tag() (UTF-8) */
+	int layer_band; /* StackingLayer::rank of the wrapper */
+	int workspace_id; /* wrapper->workspaceId() */
+	int role_privileged; /* SurfaceWrapper::SurfaceRole::PrivilegedOverlay */
+};
+
+struct xdg_toplevel_tag_workspace_counts {
+	int workspace_surfaces; /* workspace->surfaces().size() */
+	int model_surfaces; /* sum of every WorkspaceModel's surfaces().size() */
+	int active_history_hits; /* non-null latestActiveSurface() entries */
 };
 
 /* Defined in setup.cpp; runs on the compositor thread via
  * invoke_on_server_thread() and fills *data with the wrapper's tag. */
 void xdg_toplevel_tag_read_server_state(void *data);
+void xdg_toplevel_tag_read_workspace_counts(void *data);
 
 #ifdef __cplusplus
 }

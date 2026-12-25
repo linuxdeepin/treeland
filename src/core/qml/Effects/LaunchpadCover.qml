@@ -17,7 +17,6 @@ Item {
 
     property bool mapped: false
 
-    z: (wrapper.z ?? 0) - 1
     anchors.fill: wrapper
 
     Wallpaper {

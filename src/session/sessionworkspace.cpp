@@ -19,37 +19,15 @@
 SessionWorkspace::SessionWorkspace(Session *session, WaylandServer *runtime)
     : SessionComponent(session)
     , m_root(runtime->rootSurfaceContainer())
-    , m_workspace(new Workspace(runtime->rootSurfaceContainer(), session->config()))
+    , m_workspace(new Workspace(session->config(), session))
     , m_protocolIdPrefix(QUuid::createUuid().toByteArray(QUuid::WithoutBraces))
 {
-    m_workspace->setZ(RootSurfaceContainer::NormalZOrder);
-    m_workspace->setSize(runtime->rootSurfaceContainer()->size());
+    m_workspace->setObjectName(session->id());
     deactivate();
     initializeActiveState();
 }
 
-SessionWorkspace::~SessionWorkspace()
-{
-    if (!m_workspace)
-        return;
-
-    deactivate();
-    auto *runtime = WaylandServer::instance();
-    // The runtime may still reference the last active workspace. In that case
-    // its visual parent retains ownership, as it does during runtime shutdown.
-    if (!runtime || runtime->workspace() == m_workspace)
-        return;
-
-    auto *workspace = m_workspace.data();
-    if (workspace->surfaces().isEmpty()) {
-        workspace->deleteLater();
-    } else {
-        connect(workspace, &SurfaceContainer::surfaceRemoved, workspace, [workspace] {
-            if (workspace->surfaces().isEmpty())
-                workspace->deleteLater();
-        });
-    }
-}
+SessionWorkspace::~SessionWorkspace() = default;
 
 Workspace *SessionWorkspace::workspace() const
 {
@@ -58,15 +36,12 @@ Workspace *SessionWorkspace::workspace() const
 
 void SessionWorkspace::activate()
 {
-    m_workspace->setEnabled(true);
-    m_workspace->setVisible(true);
+    m_workspace->setActive(true);
 }
 
 void SessionWorkspace::deactivate()
 {
-    m_workspace->setEnabled(false);
-    m_workspace->resetView();
-    m_workspace->setVisible(false);
+    m_workspace->setActive(false);
 }
 
 void SessionWorkspace::installProtocol()

@@ -3,15 +3,18 @@
 #pragma once
 
 #include "surface/surfacewrapper.h"
+#include "core/stackingorder.h"
 
 #include <QAbstractListModel>
+#include <QPointer>
 #include <QProperty>
 #include <QPropertyNotifier>
 #include <QQuickItem>
 
 #include <functional>
 
-Q_MOC_INCLUDE("core/rootsurfacecontainer.h")
+class RootSurfaceContainer;
+
 
 template<typename T>
 class ObjectListModel : public QAbstractListModel
@@ -106,12 +109,9 @@ class SurfaceListModel : public ObjectListModel<SurfaceWrapper>
 
 public:
     explicit SurfaceListModel(QObject *parent = nullptr);
+    ~SurfaceListModel() override;
 
-    virtual void addSurface(SurfaceWrapper *surface)
-    {
-        if (addObject(surface))
-            Q_EMIT surfaceAdded(surface);
-    }
+    virtual void addSurface(SurfaceWrapper *surface);
 
     virtual void removeSurface(SurfaceWrapper *surface)
     {
@@ -138,9 +138,14 @@ Q_SIGNALS:
     void surfaceRemoved(SurfaceWrapper *surface);
 
 private:
+    void bindStackingOrderNotifier();
+    void notifyOrderIndexChanged();
+
     using ObjectListModel<SurfaceWrapper>::addObject;
     using ObjectListModel<SurfaceWrapper>::removeObject;
     using ObjectListModel<SurfaceWrapper>::objects;
+
+    QPointer<RootSurfaceContainer> m_boundRoot;
 };
 
 class SurfaceFilterModel : public SurfaceListModel
@@ -192,68 +197,3 @@ private:
     std::map<SurfaceWrapper *, Property> m_properties;
 };
 
-class Output;
-class RootSurfaceContainer;
-
-class SurfaceContainer : public QQuickItem
-{
-    Q_OBJECT
-    Q_PROPERTY(SurfaceListModel* model READ model CONSTANT FINAL)
-    Q_PROPERTY(RootSurfaceContainer* root READ rootContainer CONSTANT FINAL)
-    QML_ANONYMOUS
-
-public:
-    explicit SurfaceContainer(QQuickItem *parent = nullptr);
-    explicit SurfaceContainer(SurfaceContainer *parent);
-    ~SurfaceContainer() override;
-
-    RootSurfaceContainer *rootContainer() const;
-    SurfaceContainer *parentContainer() const;
-    QList<SurfaceContainer *> subContainers() const;
-    void setQmlEngine(QQmlEngine *engine);
-
-    virtual void addSurface(SurfaceWrapper *surface);
-    virtual void removeSurface(SurfaceWrapper *surface);
-
-    virtual void addOutput(Output *output);
-    virtual void removeOutput(Output *output);
-
-    const QList<SurfaceWrapper *> &surfaces() const
-    {
-        return m_model->surfaces();
-    }
-
-    SurfaceListModel *model() const
-    {
-        return m_model;
-    }
-
-Q_SIGNALS:
-    void surfaceAdded(SurfaceWrapper *surface);
-    void surfaceRemoved(SurfaceWrapper *surface);
-
-protected:
-    friend class SurfaceWrapper;
-
-    void ensureQmlContext();
-    void geometryChange(const QRectF &newGeo, const QRectF &oldGeo) override;
-
-    bool doAddSurface(SurfaceWrapper *surface, bool setContainer);
-    bool doRemoveSurface(SurfaceWrapper *surface, bool setContainer);
-
-    virtual void addBySubContainer([[maybe_unused]] SurfaceContainer *sub, SurfaceWrapper *surface);
-    virtual void removeBySubContainer([[maybe_unused]] SurfaceContainer *sub,
-                                      SurfaceWrapper *surface);
-
-    virtual bool filterSurfaceGeometryChanged(SurfaceWrapper *surface,
-                                              QRectF &newGeometry,
-                                              const QRectF &oldGeometry);
-    virtual bool filterSurfaceStateChange(SurfaceWrapper *surface,
-                                          SurfaceWrapper::State newState,
-                                          SurfaceWrapper::State oldState);
-    virtual void endInteractiveMoveResize(SurfaceWrapper *surface);
-
-    SurfaceListModel *m_model = nullptr;
-};
-
-Q_DECLARE_OPAQUE_POINTER(Output*)

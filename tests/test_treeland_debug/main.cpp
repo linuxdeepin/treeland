@@ -74,6 +74,8 @@ private Q_SLOTS:
     void testFormatRegionEmpty();
     void testFormatRegionAtLimit();
     void testFormatRegionOverLimit();
+    void testRootUiItemToJson();
+    void testFormatRootUiItemLine();
     void testParseLogLevel();
     void testPolkitPromptMode();
 
@@ -2895,6 +2897,87 @@ void TreelandDebugTest::terminationSignalQuitsEventLoop()
     QCOMPARE(child.exitCode(), 0);
 }
 
+void TreelandDebugTest::testRootUiItemToJson()
+{
+    const RootUiItemFields fixed {
+        .role = QStringLiteral("lockScreenLoginView"),
+        .layerName = QStringLiteral("lockScreen"),
+        .layer = 1300,
+        .subOffset = 10,
+        .z = 1310,
+        .dynamic = false,
+        .anchorNote = QString(),
+        .visible = true,
+        .geometry = QRectF(0, 0, 1920, 1080),
+        .tag = QString(),
+    };
+    const QJsonObject fixedJson = rootUiItemFieldsToJson(fixed);
+    QCOMPARE(fixedJson.value(QStringLiteral("role")).toString(), QStringLiteral("lockScreenLoginView"));
+    QCOMPARE(fixedJson.value(QStringLiteral("layerName")).toString(), QStringLiteral("lockScreen"));
+    QCOMPARE(fixedJson.value(QStringLiteral("layer")).toInt(), 1300);
+    QCOMPARE(fixedJson.value(QStringLiteral("subOffset")).toInt(), 10);
+    QCOMPARE(fixedJson.value(QStringLiteral("z")).toInt(), 1310);
+    QCOMPARE(fixedJson.value(QStringLiteral("dynamic")).toBool(), false);
+    QCOMPARE(fixedJson.value(QStringLiteral("visible")).toBool(), true);
+
+    const RootUiItemFields edge {
+        .role = QStringLiteral("edgeTilePreview"),
+        .layerName = QStringLiteral("dynamic"),
+        .layer = -1,
+        .subOffset = 0,
+        .z = 400,
+        .dynamic = true,
+        .anchorNote = QStringLiteral("below draggedSurface"),
+        .visible = false,
+        .geometry = QRectF(0, 0, 960, 1080),
+        .tag = QStringLiteral("primary"),
+    };
+    const QJsonObject edgeJson = rootUiItemFieldsToJson(edge);
+    QCOMPARE(edgeJson.value(QStringLiteral("dynamic")).toBool(), true);
+    QCOMPARE(edgeJson.value(QStringLiteral("anchorNote")).toString(),
+             QStringLiteral("below draggedSurface"));
+    QCOMPARE(edgeJson.value(QStringLiteral("tag")).toString(), QStringLiteral("primary"));
+}
+
+void TreelandDebugTest::testFormatRootUiItemLine()
+{
+    const RootUiItemFields fixed {
+        .role = QStringLiteral("dockPreview"),
+        .layerName = QStringLiteral("popup"),
+        .layer = 1100,
+        .subOffset = 10,
+        .z = 1110,
+        .dynamic = false,
+        .anchorNote = QString(),
+        .visible = true,
+        .geometry = QRectF(10, 20, 300, 200),
+        .tag = QStringLiteral("sessionA"),
+    };
+    const QString fixedLine = formatRootUiItemLine(fixed);
+    QVERIFY(fixedLine.contains(QStringLiteral("dockPreview")));
+    QVERIFY(fixedLine.contains(QStringLiteral("layer=popup(1100+10)")));
+    QVERIFY(fixedLine.contains(QStringLiteral("z=1110")));
+    QVERIFY(fixedLine.contains(QStringLiteral("visible")));
+    QVERIFY(fixedLine.contains(QStringLiteral("tag=sessionA")));
+
+    const RootUiItemFields edge {
+        .role = QStringLiteral("edgeTilePreview"),
+        .layerName = QStringLiteral("dynamic"),
+        .layer = -1,
+        .subOffset = 0,
+        .z = 400,
+        .dynamic = true,
+        .anchorNote = QStringLiteral("below draggedSurface"),
+        .visible = false,
+        .geometry = QRectF(0, 0, 960, 1080),
+        .tag = QString(),
+    };
+    const QString edgeLine = formatRootUiItemLine(edge);
+    QVERIFY(edgeLine.contains(QStringLiteral("[dynamic: below draggedSurface]")));
+    QVERIFY(edgeLine.contains(QStringLiteral("z=400")));
+    QVERIFY(edgeLine.contains(QStringLiteral("hidden")));
+}
+
 static int runTerminationSignalCheck()
 {
     SigIntInterrupt guard;
@@ -2915,5 +2998,4 @@ int main(int argc, char **argv)
     TreelandDebugTest test;
     return QTest::qExec(&test, argc, argv);
 }
-
 #include "main.moc"

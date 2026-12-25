@@ -3,8 +3,10 @@
 #pragma once
 
 #include <memory>
-#include "surface/surfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 #include "surface/seatsurfacemanager.h"
+#include "core/stackingorder.h"
+#include "core/rootuiregistry.h"
 
 #include <wglobal.h>
 
@@ -33,9 +35,10 @@ public:
     explicit OutputListModel(QObject *parent = nullptr);
 };
 
-class RootSurfaceContainer : public SurfaceContainer
+class RootSurfaceContainer : public QQuickItem
 {
     Q_OBJECT
+    Q_PROPERTY(SurfaceListModel* model READ model CONSTANT FINAL)
     Q_PROPERTY(WAYLIB_SERVER_NAMESPACE::WOutputLayout *outputLayout READ outputLayout CONSTANT FINAL)
     Q_PROPERTY(WAYLIB_SERVER_NAMESPACE::WCursor *cursor READ cursor CONSTANT FINAL)
     Q_PROPERTY(Output *primaryOutput READ primaryOutput WRITE setPrimaryOutput NOTIFY primaryOutputChanged FINAL)
@@ -45,25 +48,17 @@ public:
     explicit RootSurfaceContainer(QQuickItem *parent);
     ~RootSurfaceContainer() override;
 
-    enum ContainerZOrder
-    {
-        BackgroundZOrder = -2,
-        BottomZOrder = -1,
-        NormalZOrder = 0,
-        MultitaskviewZOrder = 1,
-        TopZOrder = 2,
-        OverlayZOrder = 3,
-        TaskBarZOrder = 4,
-        MenuBarZOrder = 4,
-        PopupZOrder = 5,
-        CaptureLayerZOrder = 6,
-        LockScreenZOrder = 7,
-        GlobalOverlayZOrder = 100,
-        SnapMaskLayerZOrder = 180,
-        PrivilegedOverlayZOrder = 200, // Privileged overlay, above lock screen & lock screen popups
-    };
-
     void init(WServer *server);
+
+    void setQmlEngine(QQmlEngine *engine);
+    const QList<SurfaceWrapper *> &surfaces() const
+    {
+        return m_model->surfaces();
+    }
+    SurfaceListModel *model() const
+    {
+        return m_model;
+    }
 
     SurfaceWrapper *getSurface(WSurface *surface) const;
     SurfaceWrapper *getSurface(WToplevelSurface *surface) const;
@@ -99,9 +94,9 @@ public:
     void setPrimaryOutput(Output *output);
     const QList<Output *> &outputs() const;
 
-    void addOutput(Output *output) override;
+    void addOutput(Output *output);
     void addOutput(Output *output, bool addToLayout);
-    void removeOutput(Output *output) override;
+    void removeOutput(Output *output);
 
     // TODO(Lyn): These global move/resize interfaces should eventually be moved into the Seat
     //       object (or SeatSurfaceManager), since move/resize state is inherently per-seat.
@@ -119,28 +114,60 @@ public:
                               Output *sourceOutput = nullptr);
     void ensureSurfaceNormalPositionValid(SurfaceWrapper *surface);
 
+    // Global stacking order. Every top-level surface registers here when it is
+    // added, and every raise/lower/insert request goes through this table so
+    // ordering never depends on childItems() indices.
+    class StackingUpdateBlocker
+    {
+    public:
+        explicit StackingUpdateBlocker(RootSurfaceContainer *root);
+        ~StackingUpdateBlocker();
+        StackingUpdateBlocker(const StackingUpdateBlocker &) = delete;
+        StackingUpdateBlocker &operator=(const StackingUpdateBlocker &) = delete;
+        StackingUpdateBlocker(StackingUpdateBlocker &&) = delete;
+        StackingUpdateBlocker &operator=(StackingUpdateBlocker &&) = delete;
+
+    private:
+        QPointer<RootSurfaceContainer> m_root;
+    };
+
+    StackingOrder &stackingOrder() { return m_stackingOrder; }
+    const StackingOrder &stackingOrder() const { return m_stackingOrder; }
+    void restackSurface(SurfaceWrapper *surface);
+    void markSurfaceStackingDirty(SurfaceWrapper *surface);
+    void markBandStackingDirty(StackingLayer layer);
+
 public Q_SLOTS:
     void startMove(SurfaceWrapper *surface);
     void startResize(SurfaceWrapper *surface, Qt::Edges edges);
     void cancelMoveResize(SurfaceWrapper *surface);
 
 Q_SIGNALS:
+    void surfaceAdded(SurfaceWrapper *surface);
+    void surfaceAboutToRemove(SurfaceWrapper *surface);
+    void surfaceRemoved(SurfaceWrapper *surface);
     void primaryOutputChanged();
+    void outputAdded(Output *output);
+    void outputAboutToRemove(Output *output);
     void cursorOutputChanged(Output *output);
     void moveResizeFinised(SurfaceWrapper *surface);
+    void stackingOrderChanged();
 
-private:
-    void addSurface(SurfaceWrapper *surface) override;
-    void removeSurface(SurfaceWrapper *surface) override;
-
-    void addBySubContainer(SurfaceContainer *, SurfaceWrapper *surface) override;
-    void removeBySubContainer(SurfaceContainer *, SurfaceWrapper *surface) override;
+public:
+    void addSurface(SurfaceWrapper *surface);
+    void removeSurface(SurfaceWrapper *surface);
+    void registerRootUiItem(RootUiRole role, QQuickItem *item, const QString &tag = {});
+    const RootUiRegistry &rootUiRegistry() const { return m_rootUiRegistry; }
 
     bool filterSurfaceGeometryChanged(SurfaceWrapper *surface,
                                       QRectF &newGeometry,
-                                      const QRectF &oldGeometry) override;
-    void endInteractiveMoveResize(SurfaceWrapper *surface) override;
+                                      const QRectF &oldGeometry);
+    bool filterSurfaceStateChange(SurfaceWrapper *surface,
+                                  SurfaceWrapper::State newState,
+                                  SurfaceWrapper::State oldState);
+    void endInteractiveMoveResize(SurfaceWrapper *surface);
 
+private:
     void ensureCursorVisible();
     // wlr_cursor starts at (100,100), so the initial cursor is not centered.
     // Center it on the primary output once; later output changes do not move it.
@@ -160,7 +187,13 @@ private:
 
     void setupSurfaceRequestHandlers(SurfaceWrapper *surface);
     WSeat *determineSeatForRequest(SurfaceWrapper *surface);
+    void beginStackingUpdate();
+    void endStackingUpdate();
+    void flushDeferredStackingUpdates();
+    void onFlushStackingUpdates(const QSet<StackingLayer> &dirtyBands, bool fullDirty);
+    void syncStackingBand(StackingLayer band);
 
+    SurfaceListModel *m_model = nullptr;
     WOutputLayout *m_outputLayout = nullptr;
     std::unique_ptr<WAYLIB_SERVER_NAMESPACE::WListenerOwner> m_outputLayoutListenerOwner;
     OutputListModel *m_outputModel = nullptr;
@@ -170,6 +203,10 @@ private:
     bool m_cursorPlaced = false;
     WSurfaceItem *m_dragSurfaceItem = nullptr;
     QPointer<QQuickItem> m_edgeTilePreview;
+    StackingOrder m_stackingOrder;
+    StackingUpdateTransaction m_stackingTransaction;
+    QList<QPointer<QObject>> m_lastFlushedOrder;
+    RootUiRegistry m_rootUiRegistry;
 
     // Per-seat state management
     QMap<WSeat*, SeatSurfaceManager*> m_seatContainers;

@@ -30,10 +30,8 @@ class TreelandUserConfig;
 class WaylandServer;
 class SurfaceWrapper;
 class RootSurfaceContainer;
-class LayerSurfaceContainer;
 class Output;
 class Workspace;
-class SurfaceContainer;
 class IMCandidatePanelManager;
 class QmlEngine;
 class ForeignToplevelManagerInterfaceV3;
@@ -82,10 +80,6 @@ public:
     [[nodiscard]] Workspace *workspace() const;
     void setWorkspace(Workspace *workspace);
     Workspace *workspaceForSurface(SurfaceWrapper *wrapper) const;
-    [[nodiscard]] LayerSurfaceContainer *backgroundContainer() const { return m_backgroundContainer; }
-    [[nodiscard]] SurfaceContainer *popupContainer() const;
-    [[nodiscard]] SurfaceContainer *privilegedOverlayContainer() const;
-    [[nodiscard]] SurfaceContainer *snapMaskContainer() const;
     [[nodiscard]] RootSurfaceContainer *rootSurfaceContainer() const;
     [[nodiscard]] ForeignToplevelManagerInterfaceV3 *foreignToplevel() const;
     void registerSession(Session *session);
@@ -146,7 +140,7 @@ private:
     void onSurfaceInactivationRequested(SurfaceWrapper *wrapper);
     void updateSurfaceAcceptKeyboardFocus(SurfaceWrapper *wrapper, bool accept);
     void setupSurfaceWindowMenu(SurfaceWrapper *wrapper);
-    void updateLayerSurfaceContainer(SurfaceWrapper *surface);
+    bool updateLayerSurfaceBand(SurfaceWrapper *surface);
     void updateInputPopupParent(SurfaceWrapper *wrapper,
                                 WAYLIB_SERVER_NAMESPACE::WInputPopupSurface *surface);
     void registerSurfaceToForeignToplevel(SurfaceWrapper *wrapper);
@@ -170,8 +164,10 @@ private:
     void ensureXwaylandWrapper(WAYLIB_SERVER_NAMESPACE::WXWaylandSurface *surface,
                                const QString &targetAppId);
 #endif
-    void updateWrapperContainer(SurfaceWrapper *wrapper,
-                                WAYLIB_SERVER_NAMESPACE::WSurface *parentSurface);
+    void addRootSurface(SurfaceWrapper *wrapper);
+    void onRootSurfaceAboutToRemove(SurfaceWrapper *surface);
+    void updateWrapperParent(SurfaceWrapper *wrapper,
+                             WAYLIB_SERVER_NAMESPACE::WSurface *parentSurface);
 #ifndef DISABLE_XWAYLAND
     // Async X11 property fetch for XWayland surfaces
     void fetchInitialProperties(WAYLIB_SERVER_NAMESPACE::WXWaylandSurface *surface,
@@ -189,14 +185,7 @@ private:
 #endif
 
     QPointer<RootSurfaceContainer> m_rootSurfaceContainer;
-    LayerSurfaceContainer *m_backgroundContainer = nullptr;
-    LayerSurfaceContainer *m_bottomContainer = nullptr;
     Workspace *m_workspace = nullptr;
-    LayerSurfaceContainer *m_topContainer = nullptr;
-    LayerSurfaceContainer *m_overlayContainer = nullptr;
-    SurfaceContainer *m_popupContainer = nullptr;
-    SurfaceContainer *m_privilegedOverlayContainer = nullptr;
-    SurfaceContainer *m_snapMaskContainer = nullptr;
     QObject *m_windowMenu = nullptr;
     // Dock preview QML object
     // Pending toplevel surfaces (XDG or XWayland) awaiting async AppId resolve; callbacks continue

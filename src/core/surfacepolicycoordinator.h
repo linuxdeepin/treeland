@@ -1,0 +1,58 @@
+// Copyright (C) 2026 UnionTech Software Technology Co., Ltd.
+// SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+#pragma once
+
+#include <QList>
+#include <QObject>
+#include <QPointer>
+#include <cstdint>
+
+class SurfaceWrapper;
+class WaylandServer;
+class WorkspaceModel;
+
+class SurfacePolicyCoordinator : public QObject
+{
+    Q_OBJECT
+
+public:
+    class RefreshBlocker
+    {
+    public:
+        explicit RefreshBlocker(SurfacePolicyCoordinator *coordinator);
+        ~RefreshBlocker();
+        RefreshBlocker(const RefreshBlocker &) = delete;
+        RefreshBlocker &operator=(const RefreshBlocker &) = delete;
+        RefreshBlocker(RefreshBlocker &&) = delete;
+        RefreshBlocker &operator=(RefreshBlocker &&) = delete;
+
+    private:
+        QPointer<SurfacePolicyCoordinator> m_coordinator;
+    };
+
+    explicit SurfacePolicyCoordinator(WaylandServer *server);
+
+    void shutdown();
+
+    void refreshSurface(SurfaceWrapper *surface);
+    void refreshWorkspaceModel(WorkspaceModel *model);
+    void refreshAll();
+
+    bool canActivateSurface(const SurfaceWrapper *surface) const;
+    uint64_t refreshAllCount() const { return m_refreshAllCount; }
+
+private:
+    void beginRefreshBlock();
+    void endRefreshBlock();
+    void applyRefreshSurface(SurfaceWrapper *surface);
+    void queuePendingSurface(SurfaceWrapper *surface);
+    void drainPendingRefreshes();
+
+    bool m_shuttingDown = false;
+    bool m_inRefreshAll = false;
+    bool m_pendingRefreshAll = false;
+    int m_blockCount = 0;
+    uint64_t m_refreshAllCount = 0;
+    QList<QPointer<SurfaceWrapper>> m_pendingSurfaces;
+    WaylandServer *m_server = nullptr;
+};

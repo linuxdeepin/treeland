@@ -36,6 +36,7 @@ extern "C" void wine_wm_read_state(void *data)
     // E-level: check effective always-on-top and Qt z value
     state->effective_always_on_top = g_wrapper && g_wrapper->effectiveAlwaysOnTop() ? 1 : 0;
     state->z = g_wrapper ? static_cast<int>(g_wrapper->z()) : 0;
+    state->layer = g_wrapper ? static_cast<int>(g_wrapper->stackingLayer()) : -1;
     // E-level: surface must still be in the parent container
     state->parent_item_count = g_wrapper && g_wrapper->parentItem()
                                     ? g_wrapper->parentItem()->childItems().size()

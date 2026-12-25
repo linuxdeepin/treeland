@@ -44,7 +44,7 @@ create_splash
 
 `WindowConfigStore` 的每应用配置可能异步完成。测试只等待两个精确的生产事件，
 不以固定延时或轮询推测服务端状态：创建阶段等待 `Workspace` 发出
-`SurfaceContainer::surfaceAdded`；销毁阶段等待该 wrapper 的 `QObject::destroyed`。
+`Workspace::surfaceAdded`；销毁阶段等待该 wrapper 的 `QObject::destroyed`。
 
 | 阶段 | 客户端动作 | 必须观察到的生产业务结果 |
 | --- | --- | --- |

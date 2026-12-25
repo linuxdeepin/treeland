@@ -4,7 +4,7 @@
 #pragma once
 
 #include "placement/cascadesequencer.h"
-#include "surface/surfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 
 #include <forward_list>
 
@@ -58,7 +58,8 @@ public:
     SurfaceWrapper *latestActiveSurfaceOfApp(const QString &appId,
                                              SurfaceWrapper *exclude = nullptr) const;
     void pushActivedSurface(SurfaceWrapper *surface);
-    void removeActivedSurface(SurfaceWrapper *surface);
+    // Returns true when the wrapper was present in the history.
+    bool removeActivedSurface(SurfaceWrapper *surface);
     void clearActivedSurface();
 
     int activeHistoryIndex(SurfaceWrapper *surface) const;

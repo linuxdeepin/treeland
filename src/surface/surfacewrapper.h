@@ -4,6 +4,7 @@
 
 #include "dconfig/effectlevel.h"
 #include "framegeometry.h"
+#include "core/stackingorder.h"
 
 #include <wlr_fwd.h>
 #include <wpointer.h>
@@ -38,7 +39,7 @@ class DesktopEnvironment;
 Q_MOC_INCLUDE("desktop/desktopenvironment.h")
 Q_MOC_INCLUDE("session/session.h")
 
-class SurfaceContainer;
+class RootSurfaceContainer;
 class SurfaceWindowTransition;
 class WindowTransitionTarget;
 class SurfaceWrapper : public QQuickItem
@@ -47,13 +48,14 @@ class SurfaceWrapper : public QQuickItem
     friend class FocusController;
     friend class ShowDesktop;
     friend class SurfaceProtocolController;
-    friend class SurfaceContainer;
     friend class SurfaceProxy;
     friend class ShellHandler;
     friend class SessionPrelaunch;
     friend class SessionScene;
+    friend class SurfacePolicyCoordinator;
     friend class LockScreen;
     friend class SurfaceWindowTransition;
+    friend class RootSurfaceContainer;
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("SurfaceWrapper objects are created by c++")
@@ -92,7 +94,6 @@ class SurfaceWrapper : public QQuickItem
     Q_PROPERTY(QColor borderColor READ borderColor NOTIFY borderChanged FINAL)
     Q_PROPERTY(bool borderVisible READ borderVisible NOTIFY borderChanged FINAL)
     Q_PROPERTY(DesktopEnvironment *desktop READ desktop NOTIFY desktopChanged FINAL)
-    Q_PROPERTY(SurfaceContainer* container READ container NOTIFY containerChanged FINAL)
     Q_PROPERTY(QQuickItem* titleBar READ titleBar NOTIFY noTitleBarChanged FINAL)
     Q_PROPERTY(QQuickItem* decoration READ decoration NOTIFY noDecorationChanged FINAL)
     Q_PROPERTY(bool visibleDecoration READ visibleDecoration NOTIFY visibleDecorationChanged FINAL)
@@ -114,6 +115,7 @@ class SurfaceWrapper : public QQuickItem
     Q_PROPERTY(bool isActivated READ isActivated NOTIFY isActivatedChanged FINAL)
     Q_PROPERTY(bool isIMCandidatePanel READ isIMCandidatePanel NOTIFY isIMCandidatePanelChanged FINAL)
     Q_PROPERTY(bool isSnapMask READ isSnapMask NOTIFY snapMaskChanged FINAL)
+    Q_PROPERTY(bool isCaptureMask READ isCaptureMask NOTIFY captureMaskChanged FINAL)
     Q_PROPERTY(bool isResizable READ isResizable NOTIFY resizableChanged FINAL)
     Q_PROPERTY(bool isMaximizable READ isMaximizable NOTIFY maximizableChanged FINAL)
     Q_PROPERTY(bool modal READ modal NOTIFY modalChanged FINAL)
@@ -159,7 +161,7 @@ public:
     {
         MappedOrSplash = 1 << 0,
         UnMinimized = 1 << 1,
-        HasInitializeContainer = 1 << 2, // when not in Container, we can't stackToLast
+        Initialized = 1 << 2, // when not initialized, we can't stackToLast
         HasActivateCapability = 1 << 3,  // shellSurface supports Activate capability
         Full = ((1 << 4) - 1),
     };
@@ -386,13 +388,10 @@ public:
     Session *session() const;
     DesktopEnvironment *desktop() const;
     void setSession(Session *session);
-    SurfaceContainer *container() const;
 
     void addSubSurface(SurfaceWrapper *surface);
     void removeSubSurface(SurfaceWrapper *surface);
     const QList<SurfaceWrapper *> &subSurfaces() const;
-    SurfaceWrapper *stackFirstSurface() const;
-    SurfaceWrapper *stackLastSurface() const;
     bool hasChild(SurfaceWrapper *child) const;
 
     QQuickItem *titleBar() const;
@@ -418,6 +417,12 @@ public:
     int workspaceId() const;
     void setWorkspaceId(int newWorkspaceId);
     void setHideByWorkspace(bool hide);
+    // Pure visibility flag used to hide non-exempt windows while the lock
+    // screen is up. Unlike setHideByLockScreen() it does not touch mapped/
+    // focus state, so activation history and unlock focus restore survive.
+    void setHiddenByLockScreen(bool hide);
+    bool isHiddenByLockScreen() const { return m_hiddenByLockScreen; }
+    bool isLockScreenExempt() const;
 
     bool alwaysOnTop() const;
     bool effectiveAlwaysOnTop() const;
@@ -426,6 +431,8 @@ public:
 
     bool showOnAllWorkspace() const;
     bool showOnWorkspace(int workspaceIndex) const;
+    bool isXWaylandPopupLike() const;
+    void updateXWaylandPopupLike();
 
     // Keep this policy on SurfaceWrapper so future window rules can override it
     // without pushing policy into waylib or QML.
@@ -496,8 +503,8 @@ public:
     // multi-task-view filters.
     void updateXWaylandSkipFlags();
 
-    bool hasInitializeContainer() const;
-    void setHasInitializeContainer(bool value);
+    bool hasInitialized() const;
+    void setInitialized(bool value);
     void disableWindowAnimation(bool disable = true);
     WindowTransitionTarget *windowTransition() const;
     void setHideByShowDesk(bool show);
@@ -553,10 +560,18 @@ public Q_SLOTS:
     void stackToLast();
     void stackToFirst();
 
+    // Visual band this wrapper belongs to, derived from orthogonal state:
+    // source base + role modifiers + temporary scene overrides.
+    StackingLayer stackingLayer() const;
+    // Temporary scene overrides: clear the flag to fall back to the derived
+    // role/state layer without losing always-on-top/bottom/overlay.
+    void setCaptureMask(bool captureMask);
+    bool isCaptureMask() const;
+
     void updateSurfaceSizeRatio();
 
 Q_SIGNALS:
-    void hasInitializeContainerChanged();
+    void initializedChanged();
     void boundingRectChanged();
     void ownsOutputChanged();
     void appIdChanged();
@@ -580,7 +595,6 @@ Q_SIGNALS:
     void resizeRequested(Qt::Edges edges, bool overrideCursor);
     void windowMenuRequested(QPointF pos);
     void geometryChanged();
-    void containerChanged();
     void visibleDecorationChanged();
     void clipInOutputChanged();
     void noDecorationChanged();
@@ -605,6 +619,7 @@ Q_SIGNALS:
     void isActivatedChanged();
     void isIMCandidatePanelChanged();
     void snapMaskChanged();
+    void captureMaskChanged();
     void resizableChanged();
     void maximizableChanged();
     void modalChanged();
@@ -637,7 +652,6 @@ private:
     void updateCornerRadius();
     void updateFrameGeometry();
     void setBoundedRect(const QRectF &newBoundedRect);
-    void setContainer(SurfaceContainer *newContainer);
     void setVisibleDecoration(bool newVisibleDecoration);
 
     void invalidate();
@@ -646,15 +660,28 @@ private:
     void convertToNormalSurface(WToplevelSurface *shellSurface,
                                 Type type); // Transition from pre-launch mode to normal mode
     void updateBoundingRect();
+    bool expectedVisible() const;
     void updateVisible();
+    void updateEffectiveEnabled();
     void setRenderingEnabled(bool enabled);
+    void setInputAllowed(bool allowed);
     void syncRenderingState();
     void suspendAnimations();
     void retireAnimation(QPointer<QQuickItem> &animation);
     void bindVisibilitySocket(WAYLIB_SERVER_NAMESPACE::WSocket *socket);
-    void updateSubSurfaceStacking();
+    void restackAuxiliaryItemAbove(QQuickItem *item);
+    void restackAuxiliaryItemBelow(QQuickItem *item);
+    // Restack the window animation item and the other auxiliary items above or
+    // below this wrapper.
     void restackWindowAnimationAbove();
-    void ensureAboveParent();
+    void restackAuxiliaryItems();
+    bool hasAuxiliaryItems() const;
+    RootSurfaceContainer *rootContainer() const;
+    StackingLayer sourceStackingLayer() const;
+    bool inCaptureMaskSubtree() const;
+    int expectedStackingZ(StackingLayer layer) const;
+    void applyStackingLayer();
+    void propagateStackingLayerToSubSurfaces();
     void updateClipRect();
     void geometryChange(const QRectF &newGeo, const QRectF &oldGeometry) override;
     void createNewOrClose(uint direction);
@@ -687,7 +714,6 @@ private:
     void onWindowAnimationFinished();
     Q_SLOT void onShowAnimationFinished();
     Q_SLOT void onHideAnimationFinished();
-    int effectiveStackingZ() const;
     void updateStackingLayer();
 #ifndef DISABLE_XWAYLAND
     void updateXWaylandStackingState();
@@ -708,6 +734,8 @@ private:
     bool geometryAnimationEnabled(State state) const;
     void doRestoreMinimized(bool onAnimation, bool requestActivation);
     void setActiveCapabilitySilently(ActiveControlState state, bool value);
+    bool computeShowOnAllWorkspace() const;
+    void updateShowOnAllWorkspace();
     void updateHasActiveCapability(ActiveControlState state, bool value);
     void updateFocusControlState(FocusControlState state, bool value);
     void updateActivateCapability();
@@ -722,7 +750,6 @@ private:
     QmlEngine *m_engine;
     QPointer<Session> m_session;
     QPointer<WAYLIB_SERVER_NAMESPACE::WSocket> m_visibilitySocket;
-    QPointer<SurfaceContainer> m_container;
     QList<SurfaceWrapper *> m_subSurfaces;
     SurfaceWrapper *m_parentSurface = nullptr;
 
@@ -808,7 +835,13 @@ private:
     uint m_noTitleBar : 1;
     uint m_noCornerRadius : 1;
     uint m_alwaysOnBottom : 1;
+    uint m_showOnAllWorkspace : 1;
+    uint m_isXWaylandPopupLike : 1;
     uint m_skipSwitcher : 1;
+    // Skip flags forced by the IM candidate panel role before it was applied;
+    // restoring them on un-promotion must not erase a client-set skip flag.
+    uint m_skipSwitcherByIMCandidatePanel : 1;
+    uint m_skipMutiTaskViewByIMCandidatePanel : 1;
     uint m_skipDockPreView : 1;
     uint m_skipMutiTaskView : 1;
     uint m_isDdeShellSurface : 1;
@@ -820,6 +853,7 @@ private:
     uint m_hideByWorkspace : 1;
     uint m_hideByshowDesk : 1;
     uint m_hideByLockScreen : 1;
+    uint m_hiddenByLockScreen : 1;
     uint m_confirmHideByLockScreen : 1;
     uint m_blurPersonalization : 1;
     uint m_blurBackgroundEffect : 1;
@@ -827,6 +861,7 @@ private:
     uint m_attention : 1;
     uint m_isIMCandidatePanel : 1;
     uint m_isSnapMask : 1;
+    uint m_isCaptureMask : 1;
     uint m_resizable : 1;
     uint m_maximizable : 1;
     uint m_modal : 1;
@@ -834,11 +869,13 @@ private:
     uint m_windowTransitionPending : 1 = 0;
 
     SurfaceRole m_surfaceRole = SurfaceRole::Normal;
+    StackingLayer m_appliedStackingLayer = StackingLayer::Unset;
     std::optional<QPoint> m_autoPlaceCursorOffset;
     std::optional<QPointF> m_clientRequstPos;
 
     bool m_socketEnabled{ false };
     bool m_renderingEnabled{ false };
+    bool m_inputAllowed{ true };
     bool m_sessionVisibilityChanging{ false };
     bool m_liveSuppressed{ false };
     bool m_windowAnimationEnabled{ true };

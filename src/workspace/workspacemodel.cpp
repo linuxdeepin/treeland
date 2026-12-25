@@ -4,6 +4,7 @@
 #include "workspacemodel.h"
 #include "workspace.h"
 
+#include "core/surfacepolicycoordinator.h"
 #include "core/waylandserver.h"
 #include "surface/surfacewrapper.h"
 
@@ -44,8 +45,12 @@ void WorkspaceModel::setVisible(bool visible)
     if (m_visible == visible)
         return;
     m_visible = visible;
-    for (auto surface : std::as_const(surfaces()))
-        surface->setHideByWorkspace(!visible);
+    if (auto *server = WaylandServer::instance(); server && server->policyCoordinator()) {
+        server->policyCoordinator()->refreshWorkspaceModel(this);
+    } else {
+        for (auto surface : std::as_const(surfaces()))
+            surface->setHideByWorkspace(!visible);
+    }
     Q_EMIT visibleChanged();
 }
 
@@ -67,17 +72,13 @@ void WorkspaceModel::setOpaque(bool opaque)
 void WorkspaceModel::addSurface(SurfaceWrapper *surface)
 {
     SurfaceListModel::addSurface(surface);
-    if (!m_opaque) {
-        surface->setOpacity(m_opaque ? 1.0 : 0.0);
-        surface->setHideByWorkspace(m_visible);
-        connect(this, &WorkspaceModel::opaqueChanged, surface, [this, surface]() {
-            surface->setHideByWorkspace(!m_visible);
-        });
-    } else {
-        surface->setHideByWorkspace(!m_visible);
-    }
-
     surface->setWorkspaceId(m_id);
+    if (!m_opaque)
+        surface->setOpacity(0.0);
+    if (auto *server = WaylandServer::instance(); server && server->policyCoordinator())
+        server->policyCoordinator()->refreshSurface(surface);
+    else
+        surface->setHideByWorkspace(!m_visible);
 }
 
 void WorkspaceModel::removeSurface(SurfaceWrapper *surface)
@@ -85,7 +86,10 @@ void WorkspaceModel::removeSurface(SurfaceWrapper *surface)
     surface->disconnect(this);
     SurfaceListModel::removeSurface(surface);
     surface->setWorkspaceId(-1);
-    surface->setHideByWorkspace(false);
+    if (auto *server = WaylandServer::instance(); server && server->policyCoordinator())
+        server->policyCoordinator()->refreshSurface(surface);
+    else
+        surface->setHideByWorkspace(false);
     m_activedSurfaceHistory.remove(surface);
 }
 
@@ -144,9 +148,14 @@ void WorkspaceModel::pushActivedSurface(SurfaceWrapper *surface)
     m_activedSurfaceHistory.push_front(surface);
 }
 
-void WorkspaceModel::removeActivedSurface(SurfaceWrapper *surface)
+bool WorkspaceModel::removeActivedSurface(SurfaceWrapper *surface)
 {
+    const auto sizeBefore = std::distance(m_activedSurfaceHistory.begin(),
+                                          m_activedSurfaceHistory.end());
     m_activedSurfaceHistory.remove(surface);
+    const auto sizeAfter = std::distance(m_activedSurfaceHistory.begin(),
+                                         m_activedSurfaceHistory.end());
+    return sizeBefore != sizeAfter;
 }
 
 void WorkspaceModel::clearActivedSurface()

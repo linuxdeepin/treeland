@@ -5,6 +5,7 @@
 #include "output.h"
 #include "desktop/desktopenvironment.h"
 #include "session/sessionoutputmanager.h"
+#include "session/layershellarrangecoordinator.h"
 
 #include "cmdline.h"
 #include "common/treelandlogging.h"
@@ -115,7 +116,7 @@ Output *Output::create(WOutput *output, QQmlEngine *engine, QObject *parent)
 
     if (CmdLine::ref().enableDebugView()) {
         o->m_debugMenuBar = WaylandServer::instance()->qmlEngine()->createMenuBar(outputItem, contentItem);
-        o->m_debugMenuBar->setZ(RootSurfaceContainer::MenuBarZOrder);
+        o->m_debugMenuBar->setZ(stackingZ(StackingLayer::LayerTop, LayerTopMenuBarZOffset));
 #ifndef QT_DEBUG
         o->m_debugMenuBar->setVisible(false);
 #endif
@@ -768,9 +769,9 @@ void Output::addSurface(SurfaceWrapper *surface)
         connect(surface, &SurfaceWrapper::widthChanged, this, &Output::handleSurfaceSizeChanged);
         connect(surface, &SurfaceWrapper::heightChanged, this, &Output::handleSurfaceSizeChanged);
         connect(surface,
-                &SurfaceWrapper::hasInitializeContainerChanged,
+                &SurfaceWrapper::initializedChanged,
                 this,
-                &Output::handleSurfaceContainerReady);
+                &Output::handleSurfaceInitialized);
         layoutSurface(surface, ArrangeReason::InitialPlacement);
 
         if (surface->type() == SurfaceWrapper::Type::XdgPopup) {
@@ -845,9 +846,14 @@ void Output::invalidate()
     // workspace and only while another output is left; everything else would keep
     // ownsOutput() pointing at freed memory and crash on the next
     // updateSurfaceOutputs().
+    auto *server = WaylandServer::instance();
+    LayerShellArrangeCoordinator::ArrangeBlocker blocker(
+        server ? server->layerShellArrangeCoordinator() : nullptr);
     const auto owned = surfaces(); // copy: setOwnsOutput() mutates this list
     for (auto *surface : owned)
         surface->setOwnsOutput(nullptr);
+    if (auto *coordinator = server ? server->layerShellArrangeCoordinator() : nullptr)
+        coordinator->discardOutput(this);
 
     // Mirror outputs reuse the source output's hardware layers. Detach them
     // before invalidating the viewport (while its OutputHelper is still
@@ -877,13 +883,23 @@ Output *Output::proxyOutput() const
 
 void Output::arrangeLayerSurfaces()
 {
+    auto *server = WaylandServer::instance();
+    if (auto *coordinator = server ? server->layerShellArrangeCoordinator() : nullptr) {
+        coordinator->scheduleArrangeOutput(this);
+        return;
+    }
+
+    // Fallback when called without a coordinator (e.g., during early startup/teardown).
+    for (auto *desktop : server ? server->desktopEnvironments() : QList<DesktopEnvironment *>())
+        desktop->outputs()->outputState(this)->arrangeLayerSurfacesNow();
+    finishArrangeLayerSurfaces();
+}
+
+void Output::finishArrangeLayerSurfaces()
+{
     const auto previous = m_exclusiveZone;
     auto *server = WaylandServer::instance();
-    // Each logical output computes its own layout, including inactive users.
-    // This physical output only publishes the active user's available area.
-    for (auto *desktop : server->desktopEnvironments())
-        desktop->outputs()->outputState(this)->arrangeLayerSurfaces();
-    auto *active = server->desktop();
+    auto *active = server ? server->desktop() : nullptr;
     m_exclusiveZone = active ? active->outputs()->outputState(this)->exclusiveZone()
                             : compositorExclusiveZone();
     // The exclusive-zone pass runs before the migration pass of the same arrange
@@ -898,12 +914,12 @@ void Output::arrangeLayerSurfaces()
 
 void Output::layoutSurface(SurfaceWrapper *surface, ArrangeReason reason)
 {
-    // A window is placed once: when its container becomes ready or when it
+    // A window is placed once: when it becomes initialized or when it
     // receives its first non-empty geometry (windows are created 0x0).
-    // Later container-ready or size changes only clamp the position -- they are
+    // Later initialization or size changes only clamp the position -- they are
     // not initial placements, and re-running the placement makes a resizing
     // window (e.g. an animated dialog) jump on every frame.
-    if (!surface->hasInitializeContainer())
+    if (!surface->hasInitialized())
         return;
     if (!m_initialPlacementDone.contains(surface) && !surface->normalGeometry().isEmpty()) {
         m_initialPlacementDone.insert(surface);
@@ -927,7 +943,7 @@ void Output::handleSurfaceSizeChanged()
         layoutSurface(surface, ArrangeReason::SurfaceGeometryChanged);
 }
 
-void Output::handleSurfaceContainerReady()
+void Output::handleSurfaceInitialized()
 {
     if (auto surface = qobject_cast<SurfaceWrapper *>(sender()))
         layoutSurface(surface, ArrangeReason::InitialPlacement);
@@ -940,7 +956,7 @@ void Output::arrangeNonLayerSurface(SurfaceWrapper *surface,
     Q_ASSERT(surface->type() != SurfaceWrapper::Type::Layer);
     if (surface->isIMCandidatePanel())
         return;
-    // Output::addSurface() hooks width/height/hasInitializeContainer straight to
+    // Output::addSurface() hooks width/height/hasInitialized straight to
     // the placement path, bypassing the arrangeNonLayerSurfaces() filter. A lock surface
     // must cover the whole output: arranging it would shrink it to validGeometry()
     // (exclusive zone removed) and center it, i.e. the maximized rect.
@@ -1438,7 +1454,7 @@ void Output::arrangeNonLayerSurfaces(ArrangeReason reason, bool outputGeometryCh
 {
     for (SurfaceWrapper *surface : std::as_const(surfaces())) {
         if (surface->type() == SurfaceWrapper::Type::Layer || surface->isInputPopupLike()
-            || !surface->hasInitializeContainer())
+            || !surface->hasInitialized())
             continue;
         arrangeNonLayerSurface(surface, reason, outputGeometryChanged);
     }

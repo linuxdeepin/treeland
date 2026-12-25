@@ -20,7 +20,7 @@
 #include "dconfig/dconfigmanager.h"
 #include "input/inputmanager.h"
 #include "wallpaper/wallpapermanager.h"
-#include "surface/surfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 #include "seat/seatmanager.h"
 #include "common/treelandlogging.h"
 #include "core/rootsurfacecontainer.h"
@@ -445,6 +445,7 @@ std::shared_ptr<Session> SessionManager::ensureSession(const QString &id, QStrin
         },
         [owner = session.get()] { return owner->seatManager()->seats(); },
         [runtime](wlr_output *excluded) { return runtime->wallpaperLibrary(excluded); }, session.get());
+    session->m_desktop->setObjectName(session->id());
 
     session->m_socket = createWSocket();
     if (!session->m_socket)

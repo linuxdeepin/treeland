@@ -1,11 +1,15 @@
 // Copyright (C) 2026 UnionTech Software Technology Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
-#include "core/layersurfacecontainer.h"
 #include "core/shellhandler.h"
 #include "core/rootsurfacecontainer.h"
 #include "server-bridge.h"
 #include "core/waylandserver.h"
 #include "output/output.h"
+#include "output/outputmanager.h"
+#include "showdesktop/showdesktop.h"
+#include "desktop/desktopenvironment.h"
+#include "session/sessionoutputmanager.h"
+#include "session/layershellarrangecoordinator.h"
 #include "surface/surfacewrapper.h"
 #include "wlr-layer-shell-unstable-v1.h"
 #include <wlayersurface.h>
@@ -23,8 +27,10 @@ QPointer<SurfaceWrapper> g_window;
 void onSurfaceWrapperAdded(SurfaceWrapper *wrapper)
 {
     if (wrapper->type() == SurfaceWrapper::Type::Layer) {
-        if (!g_wrapper)
+        auto *layer = qobject_cast<WLayerSurface *>(wrapper->shellSurface());
+        if (!g_wrapper && layer && layer->scope() == QLatin1String("protocol-test"))
             g_wrapper = wrapper;
+
     } else if (wrapper->type() == SurfaceWrapper::Type::XdgPopup) {
         auto *parent = wrapper->parentSurface();
         if (parent && parent->type() == SurfaceWrapper::Type::Layer)
@@ -59,13 +65,13 @@ extern "C" void layer_shell_read_state(void *data) {
     layer_shell_server_state state {};
     auto *layer = g_wrapper ? qobject_cast<WLayerSurface *>(g_wrapper->shellSurface()) : nullptr;
     state.wrapper = layer != nullptr;
-    state.container = g_wrapper && g_wrapper->container();
-    if (layer) { state.layer = (int)layer->layer(); state.anchor = layer->ancher().toInt(); state.exclusive_zone = layer->exclusiveZone(); state.top_margin = layer->topMargin(); state.keyboard_exclusive = layer->keyboardInteractivity() == WLayerSurface::KeyboardInteractivity::Exclusive; }
     auto *root = WaylandServer::instance()->rootSurfaceContainer();
+    state.container = g_wrapper && g_wrapper->parentItem() == root;
+    if (layer) { state.layer = (int)layer->layer(); state.anchor = layer->ancher().toInt(); state.exclusive_zone = layer->exclusiveZone(); state.top_margin = layer->topMargin(); state.keyboard_exclusive = layer->keyboardInteractivity() == WLayerSurface::KeyboardInteractivity::Exclusive; }
     // The test relies on the layer surface living on the primary output, which is
     // the output the removal below destroys.
-    auto *container = qobject_cast<OutputLayerSurfaceContainer *>(g_wrapper ? g_wrapper->container() : nullptr);
-    state.on_primary = container && container->output() == root->primaryOutput();
+    state.on_primary = g_wrapper && g_wrapper->ownsOutput() == root->primaryOutput()
+        && g_wrapper->stackingLayer() == StackingLayer::LayerTop;
     auto *seat = root->getSeatContainerOrDefault();
     state.focused = seat && seat->keyboardFocusSurface() == g_wrapper;
     *static_cast<layer_shell_server_state *>(data) = state;
@@ -122,6 +128,34 @@ extern "C" void layer_shell_read_window_state(void *data) {
     }
     *static_cast<layer_shell_window_state *>(data) = state;
 }
+extern "C" void layer_shell_read_band_state(void *data) {
+    auto *state = static_cast<layer_shell_band_state *>(data);
+    *state = {};
+    auto *root = WaylandServer::instance()->rootSurfaceContainer();
+    if (!root)
+        return;
+    // Look the hotplug surface up by its layer-shell scope so no capture-time
+    // race can hide it: the wrapper stays in the flat root registry.
+    SurfaceWrapper *found = nullptr;
+    for (SurfaceWrapper *wrapper : root->surfaces()) {
+        if (!wrapper || wrapper->type() != SurfaceWrapper::Type::Layer)
+            continue;
+        auto *layerSurface = qobject_cast<WLayerSurface *>(wrapper->shellSurface());
+        if (layerSurface && layerSurface->scope() == QLatin1String("protocol-test-hotplug")) {
+            found = wrapper;
+            break;
+        }
+    }
+    if (!found)
+        return;
+    state->wrapper_valid = 1;
+    state->layer_band = static_cast<int>(found->stackingLayer());
+    state->owns_primary = found->ownsOutput() == root->primaryOutput();
+    state->outputs_count = found->outputs().size();
+    state->outputs_consistent = found->outputs().size() == 1
+        && found->ownsOutput() && found->ownsOutput()->output()
+        && found->outputs().first() == found->ownsOutput()->output();
+}
 extern "C" void layer_shell_read_exclusive_zone_state(void *data) {
     layer_shell_exclusive_zone_state state {};
     if (g_window && g_window->ownsOutput()) {
@@ -173,4 +207,121 @@ extern "C" void layer_shell_read_popup_state(void *data) {
         }
     }
     *static_cast<layer_shell_popup_state *>(data) = state;
+}
+extern "C" void layer_shell_read_panel_state(void *data) {
+    auto *query = static_cast<layer_shell_panel_query *>(data);
+    const QString scope = QString::fromUtf8(query->scope);
+    query->found = 0;
+    query->x = query->y = query->w = query->h = 0;
+    query->output_w = query->output_h = 0;
+    query->ez_left = query->ez_top = query->ez_right = query->ez_bottom = 0;
+    query->valid_x = query->valid_y = query->valid_w = query->valid_h = 0;
+
+    auto *server = WaylandServer::instance();
+    auto *root = server ? server->rootSurfaceContainer() : nullptr;
+    if (!root)
+        return;
+
+    Output *primary = root->primaryOutput();
+    if (primary) {
+        const QRectF outGeo = primary->geometry();
+        query->output_w = qRound(outGeo.width());
+        query->output_h = qRound(outGeo.height());
+        if (auto *active = server->desktop()) {
+            if (auto *so = active->outputs()->outputState(primary)) {
+                const QMargins ez = so->exclusiveZone();
+                const QRectF valid = so->validGeometry();
+                query->ez_left = ez.left();
+                query->ez_top = ez.top();
+                query->ez_right = ez.right();
+                query->ez_bottom = ez.bottom();
+                query->valid_x = qRound(valid.x());
+                query->valid_y = qRound(valid.y());
+                query->valid_w = qRound(valid.width());
+                query->valid_h = qRound(valid.height());
+            }
+        }
+    }
+
+    for (SurfaceWrapper *wrapper : root->surfaces()) {
+        if (!wrapper || wrapper->type() != SurfaceWrapper::Type::Layer)
+            continue;
+        auto *layer = qobject_cast<WLayerSurface *>(wrapper->shellSurface());
+        if (!layer || layer->scope() != scope)
+            continue;
+        const QRectF geo = wrapper->geometry();
+        query->found = 1;
+        query->x = qRound(geo.x());
+        query->y = qRound(geo.y());
+        query->w = qRound(geo.width());
+        query->h = qRound(geo.height());
+        break;
+    }
+}
+extern "C" void layer_shell_test_move_surfaces_coalesce(void *data) {
+    layer_shell_migration_state state {};
+    auto *server = WaylandServer::instance();
+    auto *root = server ? server->rootSurfaceContainer() : nullptr;
+    auto *coordinator = server ? server->layerShellArrangeCoordinator() : nullptr;
+    if (!root || !coordinator) {
+        *static_cast<layer_shell_migration_state *>(data) = state;
+        return;
+    }
+
+    Output *source = root->primaryOutput();
+    Output *target = nullptr;
+    for (Output *out : root->outputs()) {
+        if (out && out != source && out->output()) {
+            target = out;
+            break;
+        }
+    }
+
+    SurfaceWrapper *migA = nullptr;
+    SurfaceWrapper *migB = nullptr;
+    for (SurfaceWrapper *wrapper : root->surfaces()) {
+        if (!wrapper || wrapper->type() != SurfaceWrapper::Type::Layer)
+            continue;
+        auto *layer = qobject_cast<WLayerSurface *>(wrapper->shellSurface());
+        if (!layer)
+            continue;
+        if (layer->scope() == QLatin1String("p4-mig-a"))
+            migA = wrapper;
+        else if (layer->scope() == QLatin1String("p4-mig-b"))
+            migB = wrapper;
+    }
+
+    if (source && target && migA && migB) {
+        state.ready = 1;
+        const uint64_t before = coordinator->flushCount();
+        root->moveSurfacesToOutput({ migA, migB }, target, source);
+        state.flush_delta = static_cast<unsigned long long>(coordinator->flushCount() - before);
+        state.both_moved = (migA->ownsOutput() == target && migB->ownsOutput() == target);
+    }
+
+    *static_cast<layer_shell_migration_state *>(data) = state;
+}
+extern "C" void layer_shell_test_show_desktop(void *data) {
+    layer_shell_show_desktop_state state {};
+    auto *server = WaylandServer::instance();
+    auto *outMgr = server ? server->outputHardware() : nullptr;
+    if (!server || !outMgr || !g_wrapper || !g_window) {
+        *static_cast<layer_shell_show_desktop_state *>(data) = state;
+        return;
+    }
+
+    state.ready = 1;
+    state.layer_in_workspace_surfaces = outMgr->workspaceSurfaces().contains(g_wrapper);
+    state.layer_visible_before = g_wrapper->isVisible();
+    state.window_visible_before = g_window->isVisible();
+
+    server->setShowDesktopState(ShowDesktop::State::Show);
+    state.layer_visible_during = g_wrapper->isVisible();
+    state.window_visible_during = g_window->isVisible();
+
+    server->setShowDesktopState(ShowDesktop::State::Normal);
+    state.layer_visible_after = g_wrapper->isVisible();
+    state.window_visible_after = g_window->isVisible();
+
+    *static_cast<layer_shell_show_desktop_state *>(data) = state;
 }

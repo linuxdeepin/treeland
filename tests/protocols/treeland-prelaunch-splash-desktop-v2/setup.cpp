@@ -3,7 +3,7 @@
 #include "core/rootsurfacecontainer.h"
 #include "core/waylandserver.h"
 #include "server-bridge.h"
-#include "surface/surfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 #include "surface/surfacewrapper.h"
 #include "treeland-prelaunch-splash-desktop-v2.h"
 #include "treelandconfig.hpp"
@@ -168,7 +168,7 @@ void protocol_test_setup(WaylandServer *server)
                          [server](auto *) { enablePrelaunchSplash(server); });
     }
 
-    QObject::connect(server->workspace(), &SurfaceContainer::surfaceAdded, server, [](auto *wrapper) {
+    QObject::connect(server->workspace(), &Workspace::surfaceAdded, server, [](auto *wrapper) {
         if (isTestSplash(wrapper))
             rememberSplash(wrapper);
     });
@@ -193,7 +193,7 @@ extern "C" void prelaunch_splash_desktop_wait_for_creation(void *data)
     guard.start(10000);
     const auto connection = QObject::connect(
         WaylandServer::instance()->workspace(),
-        &SurfaceContainer::surfaceAdded,
+        &Workspace::surfaceAdded,
         &eventLoop,
         [&eventLoop, created](SurfaceWrapper *wrapper) {
             if (isTestSplash(wrapper)) {

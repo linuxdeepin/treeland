@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 #pragma once
 
-#include "surface/surfacecontainer.h"
 #include "surface/surfacefilterproxymodel.h"
 #include "workspace/workspacemodel.h"
 
+#include <QObject>
 #include <QPointer>
 
 class TreelandUserConfig;
@@ -29,9 +29,10 @@ public:
                   int destinationChild) override;
 };
 
-class Workspace : public SurfaceContainer
+class Workspace : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(SurfaceListModel *surfacesModel READ surfacesModel CONSTANT FINAL)
     Q_PROPERTY(TreelandUserConfig *config READ config CONSTANT FINAL)
     Q_PROPERTY(int currentIndex READ currentIndex WRITE setCurrentIndex NOTIFY currentIndexChanged FINAL)
     Q_PROPERTY(WorkspaceModel *current READ current NOTIFY currentChanged FINAL)
@@ -44,7 +45,8 @@ class Workspace : public SurfaceContainer
     QML_UNCREATABLE("Created only in C++")
 
 public:
-    explicit Workspace(SurfaceContainer *parent, TreelandUserConfig *config);
+    explicit Workspace(TreelandUserConfig *config, QObject *parent = nullptr);
+    ~Workspace() override;
     TreelandUserConfig *config() const;
     void resetView();
     WallpaperManager *wallpaperManager() const;
@@ -56,11 +58,18 @@ public:
     Q_INVOKABLE int getRightWorkspaceId(int workspaceId);
 
     void addSurface(SurfaceWrapper *surface, int workspaceId);
-    void addSurface(SurfaceWrapper *surface) override;
+    void addSurface(SurfaceWrapper *surface);
+    const QList<SurfaceWrapper *> &surfaces() const;
+    SurfaceListModel *surfacesModel() const { return m_surfaces; }
     Q_INVOKABLE void moveModelTo(int workspaceId, int destinationIndex);
 
-    void removeSurface(SurfaceWrapper *surface) override;
+    void removeSurface(SurfaceWrapper *surface);
     int modelIndexOfSurface(SurfaceWrapper *surface) const;
+
+    // Whether this workspace belongs to the active session. Replaces the old
+    // QQuickItem::isEnabled() check used before workspaces became QObject.
+    bool isActive() const { return m_active; }
+    void setActive(bool active);
 
     Q_INVOKABLE int createModel(const QString &name = QLatin1String(""), bool visible = false);
     Q_INVOKABLE void removeModel(int index);
@@ -89,6 +98,7 @@ public:
 
     Q_INVOKABLE void startPreviewing(SurfaceWrapper *previewingItem);
     Q_INVOKABLE void stopPreviewing();
+    SurfaceWrapper *previewingSurface() const { return m_previewingItem.data(); }
 
     void pushActivedSurface(SurfaceWrapper *surface);
     void removeActivedSurface(SurfaceWrapper *surface);
@@ -99,7 +109,10 @@ public:
     void createSwitcher();
     void updateSurfaceOwnsOutput(SurfaceWrapper *surface);
 
+
 Q_SIGNALS:
+    void surfaceAdded(SurfaceWrapper *surface);
+    void surfaceRemoved(SurfaceWrapper *surface);
     void currentChanged();
     void currentFilterChanged();
     void currentIndexChanged();
@@ -120,8 +133,10 @@ private:
     WorkspaceListModel *m_models;
     WorkspaceModel *m_showOnAllWorkspaceModel;
     QPointer<QQuickItem> m_switcher;
+    bool m_active = false;
     SurfaceFilterProxyModel *m_currentFilter;
     WorkspaceAnimationController *m_animationController;
+    SurfaceListModel *m_surfaces;
     bool m_switcherEnabled = true;
     bool m_swipeActive = false;
     int m_swipeFrom = 0;

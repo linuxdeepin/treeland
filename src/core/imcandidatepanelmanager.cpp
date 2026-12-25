@@ -125,15 +125,10 @@ bool IMCandidatePanelManager::checkAndApplyIMCandidatePanel(SurfaceWrapper *wrap
 
 void IMCandidatePanelManager::applyIMCandidatePanel(SurfaceWrapper *wrapper)
 {
-    auto *popupContainer = m_shellHandler->popupContainer();
-
-    auto *currentContainer = wrapper->container();
-    if (currentContainer)
-        currentContainer->removeSurface(wrapper);
-
+    // Band-only: the wrapper stays in the flat root scene and workspace model;
+    // setIMCandidatePanel() promotes it to the Popup band.
     wrapper->setIMCandidatePanel(true);
-    popupContainer->addSurface(wrapper);
-    wrapper->setHasInitializeContainer(true);
+    wrapper->setInitialized(true);
     wrapper->setPositionAutomatic(false);
     wrapper->setXwaylandPositionFromSurface(false);
 

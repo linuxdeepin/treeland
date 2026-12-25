@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 
 #include "surfaceprotocolcontroller.h"
+#include "surfacepolicycoordinator.h"
 #include "session/sessionmanager.h"
 #include "waylandserver.h"
 #include "showdesktop/showdesktop.h"
@@ -293,7 +294,8 @@ void SurfaceProtocolController::onSurfaceWrapperAdded(SurfaceWrapper *wrapper)
                                      updateDecorationTitleBar);
         updateDecorationTitleBar();
 
-        wrapper->setHideByWorkspace(!m_server->surfaceBelongsToCurrentSession(wrapper));
+        if (auto *policy = m_server->policyCoordinator())
+            policy->refreshSurface(wrapper);
 #endif
     }
 
@@ -304,14 +306,10 @@ void SurfaceProtocolController::onSurfaceWrapperAdded(SurfaceWrapper *wrapper)
             m_regionWatchManagerInterfaceV1->addSurface(wrapper);
     }
 
-#ifndef DISABLE_DDM
     if (isLayer) {
-        connect(m_server, &WaylandServer::currentModeChanged, wrapper, [this, wrapper] {
-            wrapper->setHideByLockScreen(m_server->currentMode() == WaylandServer::CurrentMode::LockScreen);
-        });
-        wrapper->setHideByLockScreen(m_server->currentMode() == WaylandServer::CurrentMode::LockScreen);
+        if (auto *policy = m_server->policyCoordinator())
+            policy->refreshSurface(wrapper);
     }
-#endif
 
     if (!wrapper->skipDockPreView()) {
         addForeignToplevel(wrapper);
@@ -338,10 +336,7 @@ void SurfaceProtocolController::onSurfaceWrapperAboutToRemove(SurfaceWrapper *wr
     }
     // Ensure the wrapper is removed from active history early to avoid cascading on half-invalid entries
     if (wrapper && wrapper->workspaceId() != -1) {
-        auto ws = qobject_cast<Workspace *>(wrapper->container());
-        if (ws) {
-            Q_ASSERT(ws == wrapper->container());
+        if (auto *ws = m_server->shellHandler()->workspaceForSurface(wrapper))
             ws->removeActivedSurface(wrapper);
-        }
     }
 }

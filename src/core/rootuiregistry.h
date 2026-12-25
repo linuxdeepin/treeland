@@ -1,0 +1,80 @@
+// Copyright (C) 2026 UnionTech Software Technology Co., Ltd.
+// SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+
+#pragma once
+
+#include "core/stackingorder.h"
+
+#include <QList>
+#include <QPointer>
+#include <QRectF>
+#include <QString>
+
+#include <array>
+
+class QQuickItem;
+
+// Roles of non-window UI items hosted directly under RootSurfaceContainer.
+// Output::m_debugMenuBar (parent = contentItem, per-Output), m_dragSurfaceItem
+// (contentItem), WindowMenu/QQuickPopup (hosted by QQuickOverlay) and
+// SurfaceProxy are intentionally excluded.
+enum class RootUiRole
+{
+    LockScreenRoot,
+    LockScreenLoginView,
+    DockPreview,
+    WorkspaceSwitcher,
+    TaskSwitcher,
+    MultitaskView,
+    CaptureSourceSelector,
+    QuickOverlay,
+    EdgeTilePreview,
+};
+
+struct RootUiSpec
+{
+    RootUiRole role;
+    const char *name;
+    StackingLayer layer;
+    int subOffset;
+    bool dynamicZ;
+    const char *anchorNote;
+};
+
+const std::array<RootUiSpec, 9> &rootUiSpecs();
+const RootUiSpec &rootUiSpec(RootUiRole role);
+
+// Live instance registry backing both single-source-of-truth z assignment and
+// treeland-debug introspection.
+class RootUiRegistry
+{
+public:
+    struct Snapshot
+    {
+        QString role;
+        QString layerName;
+        int layer = static_cast<int>(StackingLayer::Unset);
+        int subOffset = 0;
+        int z = 0;
+        bool dynamic = false;
+        QString anchorNote;
+        bool visible = false;
+        QRectF geometry;
+        QString tag;
+    };
+
+    void registerItem(RootUiRole role, QQuickItem *item, const QString &tag = {});
+    int liveCount() const;
+    QList<Snapshot> snapshot() const;
+
+private:
+    void pruneEntries() const;
+    struct Entry
+    {
+        RootUiRole role;
+        QPointer<QQuickItem> item;
+        QString tag;
+    };
+
+    mutable QList<Entry> m_entries;
+};

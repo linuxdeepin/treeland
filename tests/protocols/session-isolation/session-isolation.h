@@ -14,6 +14,8 @@ struct isolation_state {
     int a_bottom_zone;
     int b_bottom_zone;
     int active_bottom_zone;
+    int a_valid_height_matches;
+    int b_valid_height_matches;
     int a_panel_at_bottom;
     int b_panel_at_bottom;
     int a_visible_windows;
@@ -35,6 +37,8 @@ struct isolation_state {
     int protocol_socket_ownership;
     int independent_desktops;
     int inactive_surfaces_stopped;
+    int workspace_query_isolated;
+    int workspace_active_consistent;
     int independent_managers;
     int independent_protocol_domains;
     int active_managers;

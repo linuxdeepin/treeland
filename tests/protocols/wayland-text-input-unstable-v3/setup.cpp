@@ -3,8 +3,7 @@
 #include "wayland-text-input-unstable-v3.h"
 #include "server-bridge.h"
 #include "core/waylandserver.h"
-#include "core/shellhandler.h"
-#include "surface/surfacecontainer.h"
+#include "core/rootsurfacecontainer.h"
 #include "surface/surfacewrapper.h"
 #include <wbackend.h>
 #include <wseat.h>
@@ -73,12 +72,11 @@ void text_input_v3_read_popup_state(void *data)
     state->y = 0;
 
     auto *server = WaylandServer::instance();
-    auto *shell = server ? server->shellHandler() : nullptr;
-    auto *popups = shell ? shell->popupContainer() : nullptr;
-    if (!popups)
+    auto *root = server ? server->rootSurfaceContainer() : nullptr;
+    if (!root)
         return;
 
-    for (auto *wrapper : popups->surfaces()) {
+    for (auto *wrapper : root->surfaces()) {
         if (wrapper && wrapper->type() == SurfaceWrapper::Type::InputPopup) {
             state->valid = 1;
             state->mapped = (wrapper->surface() && wrapper->surface()->mapped()) ? 1 : 0;

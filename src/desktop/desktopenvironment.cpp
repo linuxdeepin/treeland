@@ -34,24 +34,19 @@ DesktopEnvironment::DesktopEnvironment(TreelandUserConfig *config, Workspace *wo
         runtime->shellHandler()->wallpaperShell()
       }, this))
     , m_switcher(new SessionSwitcher(workspace, runtime->qmlEngine(), runtime, this))
-    , m_viewRoot(new QQuickItem(runtime->rootSurfaceContainer()))
 {
     m_workspace->setWallpaperManager(m_wallpaper);
-    m_viewRoot->setParent(this);
-    auto *engine = runtime->qmlEngine();
-    // C++ visual parents have no QML creation context unless explicitly set.
-    engine->setContextForObject(m_viewRoot, engine->rootContext());
-    QQmlEngine::setObjectOwnership(m_viewRoot, QQmlEngine::CppOwnership);
-    m_viewRoot->setZ(RootSurfaceContainer::NormalZOrder);
-    m_viewRoot->setVisible(false);
-    m_viewRoot->setEnabled(false);
     connect(runtime, &WaylandServer::activatedSurfaceChanged,
             this, &DesktopEnvironment::updateActivatedWindow);
 }
 
 DesktopEnvironment::~DesktopEnvironment()
 {
-    delete m_viewRoot;
+    if (m_dockPreview) {
+        m_dockPreview->setParentItem(nullptr);
+        delete m_dockPreview.data();
+        m_dockPreview = nullptr;
+    }
 }
 
 TreelandUserConfig *DesktopEnvironment::config() const { return m_config; }
@@ -66,7 +61,6 @@ SessionMultitaskView *DesktopEnvironment::multitaskView() const { return m_multi
 SessionOutputManager *DesktopEnvironment::outputs() const { return m_outputs; }
 ForeignToplevelManagerInterfaceV3 *DesktopEnvironment::windowManagement() const { return m_windowManagement; }
 SurfaceWrapper *DesktopEnvironment::activatedWindow() const { return m_activatedWindow; }
-QQuickItem *DesktopEnvironment::viewRoot() const { return m_viewRoot; }
 
 void DesktopEnvironment::attachMultitaskView(SessionMultitaskView *view)
 {
@@ -86,7 +80,15 @@ void DesktopEnvironment::attachWindowManagement(ForeignToplevelManagerInterfaceV
     Q_ASSERT(!m_windowManagement && manager);
     m_windowManagement = manager;
     // Views are permanently wired to this desktop's models and protocol.
-    m_dockPreview = m_runtime->qmlEngine()->createDockPreview(m_viewRoot, this);
+    // Desktop UI lives directly under root in its explicit band; per-session
+    // visibility is driven by activate()/deactivate(), not a container wrapper.
+    m_dockPreview = m_runtime->qmlEngine()->createDockPreview(
+        m_runtime->rootSurfaceContainer(), this);
+    m_dockPreview->setParent(this);
+    m_runtime->rootSurfaceContainer()->registerRootUiItem(RootUiRole::DockPreview,
+                                                          m_dockPreview,
+                                                          objectName());
+    m_dockPreview->setVisible(m_active);
     connect(manager, &ForeignToplevelManagerInterfaceV3::requestDockClose,
             this, &DesktopEnvironment::closeDockPreview);
     connect(manager, &ForeignToplevelManagerInterfaceV3::requestDockPreview,
@@ -97,8 +99,8 @@ void DesktopEnvironment::attachWindowManagement(ForeignToplevelManagerInterfaceV
 
 void DesktopEnvironment::activate()
 {
-    m_viewRoot->setEnabled(true);
-    m_viewRoot->setVisible(true);
+    m_active = true;
+    setUiVisible(true);
     m_switcher->activate();
     m_wallpaper->refresh();
     updateActivatedWindow();
@@ -106,10 +108,47 @@ void DesktopEnvironment::activate()
 
 void DesktopEnvironment::deactivate()
 {
+    m_active = false;
     m_switcher->deactivate();
     closeDockPreview();
-    m_viewRoot->setEnabled(false);
-    m_viewRoot->setVisible(false);
+    setUiVisible(false);
+}
+
+void DesktopEnvironment::setUiVisible(bool visible)
+{
+    // The dock preview has its own show/close lifecycle: it must not be forced
+    // visible on activate, only torn down on deactivate.
+    if (m_dockPreview)
+        m_dockPreview->setEnabled(visible);
+    for (QQuickItem *item : { m_taskSwitcherItem.data(), m_multitaskViewItem.data() }) {
+        if (!item)
+            continue;
+        item->setEnabled(visible);
+        if (!visible)
+            item->setVisible(false);
+    }
+}
+
+void DesktopEnvironment::setTaskSwitcherItem(QQuickItem *item)
+{
+    if (m_taskSwitcherItem == item)
+        return;
+    m_taskSwitcherItem = item;
+    if (item) {
+        item->setEnabled(m_active);
+        item->setVisible(m_active && item->isVisible());
+    }
+}
+
+void DesktopEnvironment::setMultitaskViewItem(QQuickItem *item)
+{
+    if (m_multitaskViewItem == item)
+        return;
+    m_multitaskViewItem = item;
+    if (item) {
+        item->setEnabled(m_active);
+        item->setVisible(m_active && item->isVisible());
+    }
 }
 
 void DesktopEnvironment::activateWindow(SurfaceWrapper *window, int reason)

@@ -175,6 +175,8 @@ void registerNamedMetatypes()
     qRegisterMetaType<LayerInfo>("LayerInfo");
     qRegisterMetaType<QList<LayerInfo>>("QList<LayerInfo>");
     qRegisterMetaType<TreelandInfo>("TreelandInfo");
+    qRegisterMetaType<RootUiItemInfo>("RootUiItemInfo");
+    qRegisterMetaType<QList<RootUiItemInfo>>("QList<RootUiItemInfo>");
     qRegisterMetaType<ClientInfo>("ClientInfo");
     qRegisterMetaType<QList<ClientInfo>>("QList<ClientInfo>");
     qRegisterMetaType<IdleInhibitor>("IdleInhibitor");
@@ -199,8 +201,9 @@ QJsonObject windowToJson(const WindowInfo &window)
         {"lastOutputsUpdateTotal", window.lastOutputsUpdateTotal()},
         {"lastOutputsUpdateComputed", window.lastOutputsUpdateComputed()},
         {"lastOutputsUpdateAutomatic", window.lastOutputsUpdateAutomatic()},
-        {"container", window.container()},
+        {"session", window.session()},
         {"workspace", window.workspace()},
+        {"layerName", window.layerName()},
         {"layer", window.layer()},
         {"z", window.z()},
         {"type", window.type()},
@@ -270,6 +273,30 @@ QJsonObject treelandInfoToJson(const TreelandInfo &info)
         {"currentMode", info.currentMode()},
         {"layers", layersToJson(info.layers())},
     };
+}
+
+QJsonObject rootUiItemToJson(const RootUiItemInfo &item)
+{
+    return rootUiItemFieldsToJson(RootUiItemFields {
+        .role = item.role(),
+        .layerName = item.layerName(),
+        .layer = item.layer(),
+        .subOffset = item.subOffset(),
+        .z = item.z(),
+        .dynamic = item.dynamic(),
+        .anchorNote = item.anchorNote(),
+        .visible = item.visible(),
+        .geometry = item.geometry(),
+        .tag = item.tag(),
+    });
+}
+
+QJsonArray rootUiItemsToJson(const QList<RootUiItemInfo> &items)
+{
+    QJsonArray result;
+    for (const auto &item : items)
+        result.append(rootUiItemToJson(item));
+    return result;
 }
 
 QJsonObject clientToJson(const ClientInfo &client)

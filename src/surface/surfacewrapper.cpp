@@ -9,6 +9,9 @@
 
 #include "common/treelandlogging.h"
 #include "core/qmlengine.h"
+#include "core/rootsurfacecontainer.h"
+#include "core/surfacepolicy.h"
+#include "core/surfacepolicycoordinator.h"
 #include "output/output.h"
 #include "placement/placement.h"
 #include "core/waylandserver.h"
@@ -63,7 +66,11 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_noTitleBar(true)
     , m_noCornerRadius(false)
     , m_alwaysOnBottom(false)
+    , m_showOnAllWorkspace(false)
+    , m_isXWaylandPopupLike(false)
     , m_skipSwitcher(false)
+    , m_skipSwitcherByIMCandidatePanel(false)
+    , m_skipMutiTaskViewByIMCandidatePanel(false)
     , m_skipDockPreView(true)
     , m_skipMutiTaskView(false)
     , m_isDdeShellSurface(false)
@@ -73,6 +80,7 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_hideByWorkspace(false)
     , m_hideByshowDesk(true)
     , m_hideByLockScreen(false)
+    , m_hiddenByLockScreen(false)
     , m_confirmHideByLockScreen(false)
     , m_blurPersonalization(false)
     , m_blurBackgroundEffect(false)
@@ -80,6 +88,7 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_attention(false)
     , m_isIMCandidatePanel(false)
     , m_isSnapMask(false)
+    , m_isCaptureMask(false)
     , m_resizable(false)
     , m_maximizable(false)
     , m_modal(false)
@@ -105,7 +114,11 @@ SurfaceWrapper::SurfaceWrapper(SurfaceWrapper *original, QQuickItem *parent)
     , m_noTitleBar(true)
     , m_noCornerRadius(false)
     , m_alwaysOnBottom(false)
+    , m_showOnAllWorkspace(false)
+    , m_isXWaylandPopupLike(false)
     , m_skipSwitcher(false)
+    , m_skipSwitcherByIMCandidatePanel(false)
+    , m_skipMutiTaskViewByIMCandidatePanel(false)
     , m_skipDockPreView(true)
     , m_skipMutiTaskView(false)
     , m_isDdeShellSurface(false)
@@ -115,6 +128,7 @@ SurfaceWrapper::SurfaceWrapper(SurfaceWrapper *original, QQuickItem *parent)
     , m_hideByWorkspace(false)
     , m_hideByshowDesk(true)
     , m_hideByLockScreen(false)
+    , m_hiddenByLockScreen(false)
     , m_confirmHideByLockScreen(false)
     , m_blurPersonalization(false)
     , m_blurBackgroundEffect(false)
@@ -122,6 +136,7 @@ SurfaceWrapper::SurfaceWrapper(SurfaceWrapper *original, QQuickItem *parent)
     , m_attention(false)
     , m_isIMCandidatePanel(false)
     , m_isSnapMask(false)
+    , m_isCaptureMask(false)
     , m_resizable(false)
     , m_maximizable(false)
     , m_modal(false)
@@ -189,7 +204,11 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_noTitleBar(true)
     , m_noCornerRadius(false)
     , m_alwaysOnBottom(false)
+    , m_showOnAllWorkspace(false)
+    , m_isXWaylandPopupLike(false)
     , m_skipSwitcher(false)
+    , m_skipSwitcherByIMCandidatePanel(false)
+    , m_skipMutiTaskViewByIMCandidatePanel(false)
     , m_skipDockPreView(false)
     , m_skipMutiTaskView(false)
     , m_isDdeShellSurface(false)
@@ -199,6 +218,7 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_hideByWorkspace(false)
     , m_hideByshowDesk(true)
     , m_hideByLockScreen(false)
+    , m_hiddenByLockScreen(false)
     , m_confirmHideByLockScreen(false)
     , m_blurPersonalization(false)
     , m_blurBackgroundEffect(false)
@@ -206,6 +226,7 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_attention(false)
     , m_isIMCandidatePanel(false)
     , m_isSnapMask(false)
+    , m_isCaptureMask(false)
     , m_resizable(false)
     , m_maximizable(false)
     , m_modal(false)
@@ -306,10 +327,8 @@ void SurfaceWrapper::invalidate()
     if (!m_skipDockPreView)
         setSkipDockPreView(true);
 
-    if (m_container) {
-        m_container->removeSurface(this);
-        m_container = nullptr;
-    }
+    if (auto *root = rootContainer())
+        root->removeSurface(this);
     if (m_ownsOutput) {
         m_ownsOutput->removeSurface(this);
         m_ownsOutput = nullptr;
@@ -318,8 +337,19 @@ void SurfaceWrapper::invalidate()
         m_parentSurface->removeSubSurface(this);
         m_parentSurface = nullptr;
     }
-    for (auto subS : std::as_const(m_subSurfaces)) {
+    QList<QPointer<SurfaceWrapper>> subSurfaces;
+    subSurfaces.reserve(m_subSurfaces.size());
+    for (auto *subS : std::as_const(m_subSurfaces))
+        subSurfaces.append(subS);
+    m_subSurfaces.clear();
+    for (const auto &guard : std::as_const(subSurfaces)) {
+        auto *subS = guard.data();
+        if (!subS)
+            continue;
         subS->m_parentSurface = nullptr;
+        if (subS->isAboutToRemove())
+            continue;
+        subS->updateStackingLayer();
         if (subS->m_type == Type::InputPopup)
             subS->updateVisible();
     }
@@ -327,7 +357,6 @@ void SurfaceWrapper::invalidate()
     updateHasActiveCapability(ActiveControlState::MappedOrSplash, false);
     updateFocusControlState(FocusControlState::Mapped, false);
 
-    m_subSurfaces.clear();
     m_shellSurface = nullptr;
     if (m_surfaceItem)
         m_surfaceItem->disconnect(this);
@@ -367,6 +396,14 @@ SurfaceWrapper::~SurfaceWrapper()
         delete m_coverContent;
         m_coverContent = nullptr;
     }
+    if (m_minimizeAnimation) {
+        delete m_minimizeAnimation;
+        m_minimizeAnimation = nullptr;
+    }
+    if (m_showDesktopAnimation) {
+        delete m_showDesktopAnimation;
+        m_showDesktopAnimation = nullptr;
+    }
     // Ensure we do not hold stale connections to shellSurface; QPointer may already be null.
     if (m_shellSurface) {
         QObject::disconnect(m_shellSurface, nullptr, this, nullptr);
@@ -381,6 +418,11 @@ void SurfaceWrapper::setup()
 
     updateActivateCapability();
     updateFocusCapability();
+
+    // Scene-level surfaces survive workspace switches even though they are
+    // created inside a workspace (layer shell, popups).
+    updateShowOnAllWorkspace();
+    updateXWaylandPopupLike();
 
     switch (m_type) {
     case Type::XdgToplevel:
@@ -704,10 +746,13 @@ void SurfaceWrapper::convertToNormalSurface(WToplevelSurface *shellSurface, Type
     // Assign new shell surface (QPointer auto-detects destruction)
     m_shellSurface = shellSurface;
     m_type = type;
+    updateShowOnAllWorkspace();
     Q_EMIT typeChanged();
 
     // Call setup() to initialize surfaceItem related features
     setup();
+    if (auto *server = WaylandServer::instance(); server && server->policyCoordinator())
+        server->policyCoordinator()->refreshSurface(this);
 }
 
 void SurfaceWrapper::setParent(QQuickItem *item)
@@ -860,7 +905,7 @@ void SurfaceWrapper::startPrelaunchSplashHideSequence()
     }
 
     const bool needImplicitSizeTransition = m_renderingEnabled && !m_sessionVisibilityChanging
-        && hasValidTargetImplicitSize && (container() != nullptr)
+        && hasValidTargetImplicitSize && (parentItem() != nullptr)
         && (!qFuzzyCompare(implicitWidth() + 1.0, targetImplicitSize.width() + 1.0)
             || !qFuzzyCompare(implicitHeight() + 1.0, targetImplicitSize.height() + 1.0));
 
@@ -882,7 +927,8 @@ void SurfaceWrapper::startPrelaunchSplashHideSequence()
         }
 
         m_geometryAnimation =
-            m_engine->createGeometryAnimation(this, fromGeometry, toGeometry, container());
+            m_engine->createGeometryAnimation(this, fromGeometry, toGeometry, rootContainer());
+        restackAuxiliaryItemAbove(m_geometryAnimation);
 
         bool ok = connect(m_geometryAnimation,
                           SIGNAL(ready()),
@@ -1408,10 +1454,9 @@ bool SurfaceWrapper::checkSetSurfaceState(State newSurfaceState, bool allowRetar
     if (m_isSnapMask && (newSurfaceState == State::Maximized || newSurfaceState == State::Tiling))
         return false;
 
-    if (!container()
-        || container()->filterSurfaceStateChange(this, newSurfaceState, m_surfaceState)) {
+    auto *root = rootContainer();
+    if (!root || root->filterSurfaceStateChange(this, newSurfaceState, m_surfaceState))
         return false;
-    }
 
     return true;
 }
@@ -1441,7 +1486,8 @@ void SurfaceWrapper::requestSurfaceState(State newSurfaceState, bool animate)
         return;
     }
 
-    container()->endInteractiveMoveResize(this);
+    if (auto *root = rootContainer())
+        root->endInteractiveMoveResize(this);
 
     // The exposed state changes immediately, but when animating the shell
     // surface is only notified at the animation's first frame: the animation
@@ -1671,6 +1717,29 @@ void SurfaceWrapper::setIMCandidatePanel(bool isIMCandidatePanel)
     if (m_isIMCandidatePanel == isIMCandidatePanel)
         return;
     m_isIMCandidatePanel = isIMCandidatePanel;
+    updateShowOnAllWorkspace();
+    if (isIMCandidatePanel) {
+        // Forced while promoted; remember what we forced so un-promotion only
+        // restores the flags we changed.
+        if (!m_skipSwitcher) {
+            m_skipSwitcherByIMCandidatePanel = true;
+            setSkipSwitcher(true);
+        }
+        if (!m_skipMutiTaskView) {
+            m_skipMutiTaskViewByIMCandidatePanel = true;
+            setSkipMutiTaskView(true);
+        }
+    } else {
+        if (m_skipSwitcherByIMCandidatePanel) {
+            m_skipSwitcherByIMCandidatePanel = false;
+            setSkipSwitcher(false);
+        }
+        if (m_skipMutiTaskViewByIMCandidatePanel) {
+            m_skipMutiTaskViewByIMCandidatePanel = false;
+            setSkipMutiTaskView(false);
+        }
+    }
+    applyStackingLayer();
     Q_EMIT isIMCandidatePanelChanged();
 }
 
@@ -1684,6 +1753,8 @@ void SurfaceWrapper::setSnapMask(bool snapMask)
     if (m_isSnapMask == snapMask)
         return;
     m_isSnapMask = snapMask;
+    updateShowOnAllWorkspace();
+    applyStackingLayer();
     Q_EMIT snapMaskChanged();
     updateSizeCapabilities();
 }
@@ -1797,7 +1868,7 @@ bool SurfaceWrapper::renderingEnabled() const { return m_renderingEnabled; }
 
 void SurfaceWrapper::syncRenderingState()
 {
-    setEnabled(m_renderingEnabled);
+    updateEffectiveEnabled();
     if (!m_surfaceItem)
         return;
     auto flags = m_surfaceItem->flags();
@@ -1847,15 +1918,27 @@ void SurfaceWrapper::suspendAnimations()
         deleteLater();
 }
 
+void SurfaceWrapper::setInputAllowed(bool allowed)
+{
+    if (m_inputAllowed == allowed)
+        return;
+    m_inputAllowed = allowed;
+    updateEffectiveEnabled();
+}
+
+void SurfaceWrapper::updateEffectiveEnabled()
+{
+    QQuickItem::setEnabled(computeSurfaceEffectiveEnabled(m_renderingEnabled, m_inputAllowed));
+}
+
 void SurfaceWrapper::setRenderingEnabled(bool enabled)
 {
     QScopedValueRollback<bool> visibilityChanging(m_sessionVisibilityChanging, true);
     const bool changed = m_renderingEnabled != enabled;
     m_renderingEnabled = enabled;
-    setEnabled(enabled);
+    syncRenderingState();
     if (!enabled)
         setVisible(false);
-    syncRenderingState();
     if (changed || !enabled)
         suspendAnimations();
     if (changed)
@@ -1863,58 +1946,33 @@ void SurfaceWrapper::setRenderingEnabled(bool enabled)
     updateVisible();
 }
 
-void SurfaceWrapper::updateVisible()
+bool SurfaceWrapper::expectedVisible() const
 {
-    if (m_wrapperAboutToRemove)
-        return;
-    const bool mapped = surface() && surface()->mapped();
     // A pure splash must not depend on its child's effective visibility:
     // hiding this wrapper also hides that child, preventing later restoration.
     const bool splash = m_prelaunchSplash
         && (m_type == Type::SplashScreen || m_prelaunchSplash->isVisible());
-    const bool hasInputPopupParent = (m_type != Type::InputPopup || m_parentSurface != nullptr);
-    bool isVisible = m_renderingEnabled && !m_hideByWorkspace && !isMinimized() && (mapped || splash)
-        && m_socketEnabled && m_hideByshowDesk && !m_confirmHideByLockScreen
-        && hasInputPopupParent;
-    setVisible(isVisible);
+    SurfaceVisibilityInputs in;
+    in.aboutToRemove = m_wrapperAboutToRemove;
+    in.renderingEnabled = m_renderingEnabled;
+    in.mapped = surface() && surface()->mapped();
+    in.splashVisible = splash;
+    in.minimized = isMinimized();
+    in.hiddenByWorkspace = m_hideByWorkspace;
+    in.showOnAllWorkspace = showOnAllWorkspace();
+    in.hideByShowDesk = m_hideByshowDesk;
+    in.socketEnabled = m_socketEnabled;
+    in.confirmHideByLockScreen = m_confirmHideByLockScreen;
+    in.hiddenByLockScreen = m_hiddenByLockScreen;
+    in.hasInputPopupParent = (m_type != Type::InputPopup || m_parentSurface != nullptr);
+    return computeSurfaceVisible(in);
 }
 
-void SurfaceWrapper::updateSubSurfaceStacking()
+void SurfaceWrapper::updateVisible()
 {
-    SurfaceWrapper *lastSurface = this;
-    for (auto surface : std::as_const(m_subSurfaces)) {
-        surface->stackAfter(lastSurface);
-        lastSurface = surface->stackLastSurface();
-    }
-}
-
-void SurfaceWrapper::ensureAboveParent()
-{
-    if (!m_parentSurface)
+    if (m_wrapperAboutToRemove)
         return;
-
-    if (!parentItem() || parentItem() != m_parentSurface->parentItem())
-        return;
-
-    const auto &children = parentItem()->childItems();
-    int childIndex = children.indexOf(this);
-    if (childIndex == -1)
-        return;
-
-    // Surface that should sit directly below this child: the previous sibling's
-    // top-most surface, or the parent itself if this is the first child.
-    const auto &siblings = m_parentSurface->m_subSurfaces;
-    int myPos = siblings.lastIndexOf(this);
-    SurfaceWrapper *below = (myPos > 0) ? siblings[myPos - 1]->stackLastSurface() : m_parentSurface;
-    int belowIndex = children.indexOf(below);
-    if (belowIndex == -1)
-        return;
-
-    if (childIndex > belowIndex)
-        return;
-
-    qCDebug(lcTlSurface) << "Reordering surface" << this << "above parent" << m_parentSurface;
-    m_parentSurface->updateSubSurfaceStacking();
+    setVisible(expectedVisible());
 }
 
 void SurfaceWrapper::updateClipRect()
@@ -1929,8 +1987,10 @@ void SurfaceWrapper::updateClipRect()
 void SurfaceWrapper::geometryChange(const QRectF &newGeo, const QRectF &oldGeometry)
 {
     QRectF newGeometry = newGeo;
-    if (m_container && m_container->filterSurfaceGeometryChanged(this, newGeometry, oldGeometry))
-        return;
+    if (auto *root = rootContainer()) {
+        if (root->filterSurfaceGeometryChanged(this, newGeometry, oldGeometry))
+            return;
+    }
 
     if (shouldUpdateNormalGeometry()) {
         setNormalGeometry(newGeometry);
@@ -1952,9 +2012,9 @@ void SurfaceWrapper::tryFlushPendingActivation()
     if (!m_pendingActivation)
         return;
 
-    if (!hasInitializeContainer()) {
+    if (!hasInitialized()) {
         connect(this,
-                &SurfaceWrapper::hasInitializeContainerChanged,
+                &SurfaceWrapper::initializedChanged,
                 this,
                 &SurfaceWrapper::tryFlushPendingActivation,
                 Qt::SingleShotConnection);
@@ -2093,7 +2153,7 @@ void SurfaceWrapper::beginWindowTransition(int direction,
     m_windowAnimation = m_engine->createWindowTransition(this,
                                                          fromGeometry,
                                                          toGeometry,
-                                                         container(),
+                                                         rootContainer(),
                                                          m_windowTransition->sourceSurface(),
                                                          direction);
 }
@@ -2108,7 +2168,7 @@ void SurfaceWrapper::createNewOrClose(uint direction)
     if (m_windowAnimation || m_windowTransitionPending)
         return;
 
-    if (m_container.isNull())
+    if (!rootContainer())
         return;
 
     if (direction == OPEN_ANIMATION && m_windowTransition->active()) {
@@ -2127,16 +2187,16 @@ void SurfaceWrapper::createNewOrClose(uint direction)
     case Type::XdgToplevel:
         [[fallthrough]];
     case Type::XWayland: {
-        m_windowAnimation = m_engine->createNewAnimation(this, container(), direction);
+        m_windowAnimation = m_engine->createNewAnimation(this, rootContainer(), direction);
         m_windowAnimation->setProperty("enableBlur", blur());
     } break;
     case Type::Layer: {
         auto *surface = qobject_cast<WLayerSurface *>(m_shellSurface);
         auto anchor = surface->getExclusiveZoneEdge();
         if (isLaunchpad()) {
-            m_windowAnimation = m_engine->createLaunchpadAnimation(this, direction, m_container);
+            m_windowAnimation = m_engine->createLaunchpadAnimation(this, direction, rootContainer());
         } else if (anchor != WLayerSurface::AnchorType::None) {
-            m_windowAnimation = m_engine->createLayerShellAnimation(this, container(), direction);
+            m_windowAnimation = m_engine->createLayerShellAnimation(this, rootContainer(), direction);
             m_windowAnimation->setProperty("position", QVariant::fromValue(anchor));
             m_windowAnimation->setProperty("enableBlur", blur());
         } else {
@@ -2318,8 +2378,9 @@ bool SurfaceWrapper::startStateChangeAnimation(const QRectF &targetGeometry)
         return false;
 
     m_geometryAnimation =
-        m_engine->createGeometryAnimation(this, geometry(), targetGeometry, container());
+        m_engine->createGeometryAnimation(this, geometry(), targetGeometry, rootContainer());
     m_geometryAnimation->setProperty("enableBlur", blur());
+    restackAuxiliaryItemAbove(m_geometryAnimation);
     bool ok = connect(m_geometryAnimation, SIGNAL(ready()), this, SLOT(onAnimationReady()));
     Q_ASSERT(ok);
     ok = connect(m_geometryAnimation, SIGNAL(finished()), this, SLOT(onAnimationFinished()));
@@ -2471,7 +2532,8 @@ void SurfaceWrapper::startMinimizeAnimation(const QRectF &iconGeometry, uint dir
         return;
 
     m_minimizeAnimation =
-        m_engine->createMinimizeAnimation(this, container(), iconGeometry, direction);
+        m_engine->createMinimizeAnimation(this, rootContainer(), iconGeometry, direction);
+    restackAuxiliaryItemAbove(m_minimizeAnimation);
 
     bool ok =
         connect(m_minimizeAnimation, SIGNAL(finished()), this, SLOT(onMinimizeAnimationFinished()));
@@ -2486,6 +2548,25 @@ void SurfaceWrapper::setHideByShowDesk(bool show)
         return;
 
     m_hideByshowDesk = show;
+    updateVisible();
+}
+
+bool SurfaceWrapper::isLockScreenExempt() const
+{
+    // Privileged overlay and layer-shell panels keep their own lock-screen
+    // visibility rules; everything else (including session-lock surfaces, which
+    // LockScreen::setVisible() toggles) is hidden by the pure flag.
+    return m_surfaceRole == SurfaceRole::PrivilegedOverlay
+        || m_type == Type::Layer;
+}
+
+void SurfaceWrapper::setHiddenByLockScreen(bool hide)
+{
+    if (isLockScreenExempt())
+        hide = false;
+    if (m_hiddenByLockScreen == hide)
+        return;
+    m_hiddenByLockScreen = hide;
     updateVisible();
 }
 
@@ -2534,7 +2615,8 @@ void SurfaceWrapper::startShowDesktopAnimation(bool show)
         return;
     }
 
-    m_showDesktopAnimation = m_engine->createShowDesktopAnimation(this, container(), show);
+    m_showDesktopAnimation = m_engine->createShowDesktopAnimation(this, rootContainer(), show);
+    restackAuxiliaryItemAbove(m_showDesktopAnimation);
     bool ok = connect(m_showDesktopAnimation,
                       SIGNAL(finished()),
                       this,
@@ -2783,8 +2865,8 @@ void SurfaceWrapper::minimize(bool onAnimation)
     }
 
     // End any interactive move/resize before minimizing.
-    if (container())
-        container()->endInteractiveMoveResize(this);
+    if (auto *root = rootContainer())
+        root->endInteractiveMoveResize(this);
 
     abortGeometryAnimation();
 
@@ -3166,24 +3248,6 @@ void SurfaceWrapper::closeSurface()
     m_shellSurface->close();
 }
 
-SurfaceWrapper *SurfaceWrapper::stackFirstSurface() const
-{
-    return m_subSurfaces.isEmpty() ? const_cast<SurfaceWrapper *>(this)
-                                   : m_subSurfaces.first()->stackFirstSurface();
-}
-
-SurfaceWrapper *SurfaceWrapper::stackLastSurface() const
-{
-    if (auto *parent = parentItem()) {
-        for (auto it = m_subSurfaces.crbegin(); it != m_subSurfaces.crend(); ++it) {
-            auto *surface = *it;
-            if (surface->parentItem() == parent)
-                return surface->stackLastSurface();
-        }
-    }
-    return const_cast<SurfaceWrapper *>(this);
-}
-
 bool SurfaceWrapper::hasChild(SurfaceWrapper *child) const
 {
     for (auto s : std::as_const(m_subSurfaces)) {
@@ -3196,92 +3260,59 @@ bool SurfaceWrapper::hasChild(SurfaceWrapper *child) const
 
 bool SurfaceWrapper::stackBefore(QQuickItem *item)
 {
-    if (!parentItem() || item->parentItem() != parentItem())
+    if (!parentItem() || !item || item->parentItem() != parentItem())
         return false;
     if (this == item)
         return false;
 
-    do {
-        auto s = qobject_cast<SurfaceWrapper *>(item);
-        if (s) {
-            if (s->hasChild(this))
-                return false;
-            if (hasChild(s)) {
-                QQuickItem::stackBefore(item);
-                break;
-            }
-            item = s->stackFirstSurface();
+    auto *sibling = qobject_cast<SurfaceWrapper *>(item);
+    if (sibling && sibling->hasChild(this))
+        return false;
 
-            if (m_parentSurface && m_parentSurface == s->m_parentSurface) {
-                QQuickItem::stackBefore(item);
+    auto *root = rootContainer();
+    if (root && sibling) {
+        if (!root->stackingOrder().insertBelow(this, sibling))
+            return false;
+        root->restackSurface(this);
+        return true;
+    }
 
-                int myIndex = m_parentSurface->m_subSurfaces.lastIndexOf(this);
-                int siblingIndex = m_parentSurface->m_subSurfaces.lastIndexOf(s);
-                Q_ASSERT(myIndex != -1 && siblingIndex != -1);
-                if (myIndex != siblingIndex - 1)
-                    m_parentSurface->m_subSurfaces.move(myIndex,
-                                                        myIndex < siblingIndex ? siblingIndex - 1
-                                                                               : siblingIndex);
-                break;
-            }
-        }
-
-        if (m_parentSurface) {
-            if (!m_parentSurface->stackBefore(item))
-                return false;
-        } else {
-            QQuickItem::stackBefore(item);
-        }
-    } while (false);
-
-    updateSubSurfaceStacking();
-    restackWindowAnimationAbove();
+    if (m_parentSurface) {
+        if (!m_parentSurface->stackBefore(item))
+            return false;
+    } else {
+        // Raw QtQuick fallback: no root / non-wrapper sibling.
+        QQuickItem::stackBefore(item);
+    }
     return true;
 }
 
 bool SurfaceWrapper::stackAfter(QQuickItem *item)
 {
-    if (!parentItem() || item->parentItem() != parentItem())
+    if (!parentItem() || !item || item->parentItem() != parentItem())
         return false;
     if (this == item)
         return false;
 
-    do {
-        auto s = qobject_cast<SurfaceWrapper *>(item);
-        if (s) {
-            if (hasChild(s))
-                return false;
-            if (s->hasChild(this)) {
-                QQuickItem::stackAfter(item);
-                break;
-            }
-            item = s->stackLastSurface();
+    auto *sibling = qobject_cast<SurfaceWrapper *>(item);
+    if (sibling && hasChild(sibling))
+        return false;
 
-            if (m_parentSurface && m_parentSurface == s->m_parentSurface) {
-                QQuickItem::stackAfter(item);
+    auto *root = rootContainer();
+    if (root && sibling) {
+        if (!root->stackingOrder().insertAbove(this, sibling))
+            return false;
+        root->restackSurface(this);
+        return true;
+    }
 
-                int myIndex = m_parentSurface->m_subSurfaces.lastIndexOf(this);
-                int siblingIndex = m_parentSurface->m_subSurfaces.lastIndexOf(s);
-                Q_ASSERT(myIndex != -1 && siblingIndex != -1);
-                if (myIndex != siblingIndex + 1)
-                    m_parentSurface->m_subSurfaces.move(myIndex,
-                                                        myIndex > siblingIndex ? siblingIndex + 1
-                                                                               : siblingIndex);
-
-                break;
-            }
-        }
-
-        if (m_parentSurface) {
-            if (!m_parentSurface->stackAfter(item))
-                return false;
-        } else {
-            QQuickItem::stackAfter(item);
-        }
-    } while (false);
-
-    updateSubSurfaceStacking();
-    restackWindowAnimationAbove();
+    if (m_parentSurface) {
+        if (!m_parentSurface->stackAfter(item))
+            return false;
+    } else {
+        // Raw QtQuick fallback: no root / non-wrapper sibling.
+        QQuickItem::stackAfter(item);
+    }
     return true;
 }
 
@@ -3290,13 +3321,18 @@ void SurfaceWrapper::stackToLast()
     if (!parentItem())
         return;
 
+    auto *root = rootContainer();
+    if (!root)
+        return;
+
+    RootSurfaceContainer::StackingUpdateBlocker blocker(root);
     if (m_parentSurface) {
         m_parentSurface->stackToLast();
-        stackAfter(m_parentSurface->stackLastSurface());
+        root->stackingOrder().raiseChild(this);
     } else {
-        auto last = parentItem()->childItems().last();
-        stackAfter(last);
+        root->stackingOrder().raise(this);
     }
+    root->restackSurface(this);
 }
 
 void SurfaceWrapper::stackToFirst()
@@ -3304,28 +3340,67 @@ void SurfaceWrapper::stackToFirst()
     if (!parentItem())
         return;
 
+    auto *root = rootContainer();
+    if (!root)
+        return;
+
+    RootSurfaceContainer::StackingUpdateBlocker blocker(root);
     if (m_parentSurface) {
         m_parentSurface->stackToFirst();
-        stackBefore(m_parentSurface->stackFirstSurface());
+        root->stackingOrder().lowerChild(this);
     } else {
-        auto first = parentItem()->childItems().first();
-        stackBefore(first);
+        root->stackingOrder().lower(this);
     }
+    root->restackSurface(this);
 }
 
 void SurfaceWrapper::restackWindowAnimationAbove()
 {
-    if (m_windowAnimation && parentItem() && m_windowAnimation->parentItem() == parentItem())
-        m_windowAnimation->stackAfter(this);
+    restackAuxiliaryItemAbove(m_windowAnimation);
+}
+
+void SurfaceWrapper::restackAuxiliaryItems()
+{
+    restackAuxiliaryItemAbove(m_windowAnimation);
+    restackAuxiliaryItemAbove(m_geometryAnimation);
+    restackAuxiliaryItemAbove(m_minimizeAnimation);
+    restackAuxiliaryItemAbove(m_showDesktopAnimation);
+    restackAuxiliaryItemBelow(m_coverContent);
+}
+
+bool SurfaceWrapper::hasAuxiliaryItems() const
+{
+    return m_windowAnimation || m_geometryAnimation || m_minimizeAnimation
+        || m_showDesktopAnimation || m_coverContent;
+}
+
+void SurfaceWrapper::restackAuxiliaryItemAbove(QQuickItem *item)
+{
+    if (!item || !parentItem() || item->parentItem() != parentItem())
+        return;
+    item->setZ(z());
+    item->QQuickItem::stackAfter(this);
+}
+
+void SurfaceWrapper::restackAuxiliaryItemBelow(QQuickItem *item)
+{
+    if (!item || !parentItem() || item->parentItem() != parentItem())
+        return;
+    item->setZ(z());
+    item->QQuickItem::stackBefore(this);
 }
 
 void SurfaceWrapper::addSubSurface(SurfaceWrapper *surface)
 {
     Q_ASSERT(!surface->m_parentSurface);
+    RootSurfaceContainer::StackingUpdateBlocker blocker(rootContainer());
     surface->m_parentSurface = this;
-    surface->updateStackingLayer();
     m_subSurfaces.append(surface);
-    surface->ensureAboveParent();
+    surface->updateStackingLayer();
+    if (auto *root = rootContainer()) {
+        root->stackingOrder().setParent(surface, this);
+        root->restackSurface(surface);
+    }
     if (surface->m_type == Type::InputPopup)
         surface->updateVisible();
 }
@@ -3333,9 +3408,14 @@ void SurfaceWrapper::addSubSurface(SurfaceWrapper *surface)
 void SurfaceWrapper::removeSubSurface(SurfaceWrapper *surface)
 {
     Q_ASSERT(surface->m_parentSurface == this);
+    RootSurfaceContainer::StackingUpdateBlocker blocker(rootContainer());
     surface->m_parentSurface = nullptr;
-    surface->updateStackingLayer();
+    if (auto *root = rootContainer()) {
+        root->stackingOrder().setParent(surface, nullptr);
+        root->markSurfaceStackingDirty(surface);
+    }
     m_subSurfaces.removeOne(surface);
+    surface->updateStackingLayer();
     if (surface->m_type == Type::InputPopup)
         surface->updateVisible();
 }
@@ -3345,17 +3425,11 @@ const QList<SurfaceWrapper *> &SurfaceWrapper::subSurfaces() const
     return m_subSurfaces;
 }
 
-SurfaceContainer *SurfaceWrapper::container() const
+RootSurfaceContainer *SurfaceWrapper::rootContainer() const
 {
-    return m_container;
-}
-
-void SurfaceWrapper::setContainer(SurfaceContainer *newContainer)
-{
-    if (m_container == newContainer)
-        return;
-    m_container = newContainer;
-    Q_EMIT containerChanged();
+    if (m_isProxy)
+        return nullptr;
+    return qobject_cast<RootSurfaceContainer *>(parentItem());
 }
 
 QQuickItem *SurfaceWrapper::titleBar() const
@@ -3506,12 +3580,8 @@ void SurfaceWrapper::setWorkspaceId(int newWorkspaceId)
     if (m_workspaceId == newWorkspaceId)
         return;
 
-    bool onAllWorkspaceHasChanged = (m_workspaceId == Workspace::ShowOnAllWorkspaceId)
-        != (newWorkspaceId == Workspace::ShowOnAllWorkspaceId);
     m_workspaceId = newWorkspaceId;
-
-    if (onAllWorkspaceHasChanged)
-        Q_EMIT showOnAllWorkspaceChanged();
+    updateShowOnAllWorkspace();
     Q_EMIT workspaceIdChanged();
 }
 
@@ -3551,12 +3621,56 @@ void SurfaceWrapper::setAlwaysOnBottom(bool alwaysOnBottom)
     updateStackingLayer();
 }
 
+bool SurfaceWrapper::computeShowOnAllWorkspace() const
+{
+    return m_workspaceId == Workspace::ShowOnAllWorkspaceId
+        || m_type == Type::Layer
+        || m_type == Type::XdgPopup
+        || m_type == Type::InputPopup
+        || m_isIMCandidatePanel
+        || m_isSnapMask
+        || m_isCaptureMask
+        || m_surfaceRole == SurfaceRole::PrivilegedOverlay;
+}
+
 bool SurfaceWrapper::showOnAllWorkspace() const
 {
-    if (m_type == Type::Layer || m_type == Type::XdgPopup || isInputPopupLike() || isSnapMask()
-        || surfaceRole() == SurfaceWrapper::SurfaceRole::PrivilegedOverlay) [[unlikely]]
-        return true;
-    return m_workspaceId == Workspace::ShowOnAllWorkspaceId;
+    return computeShowOnAllWorkspace();
+}
+
+void SurfaceWrapper::updateShowOnAllWorkspace()
+{
+    const bool nowOnAll = computeShowOnAllWorkspace();
+    if (m_showOnAllWorkspace == nowOnAll)
+        return;
+    m_showOnAllWorkspace = nowOnAll;
+    updateVisible();
+    Q_EMIT showOnAllWorkspaceChanged();
+}
+
+bool SurfaceWrapper::isXWaylandPopupLike() const
+{
+    return m_isXWaylandPopupLike;
+}
+
+void SurfaceWrapper::updateXWaylandPopupLike()
+{
+    bool popupLike = false;
+#ifndef DISABLE_XWAYLAND
+    if (m_type == Type::XWayland) {
+        auto *x11Surface = qobject_cast<WXWaylandSurface *>(m_shellSurface.data());
+        popupLike = x11Surface && x11Surface->isPopupLike();
+    }
+#endif
+    if (m_isXWaylandPopupLike == popupLike)
+        return;
+    const bool prevSkipSwitcher = skipSwitcher();
+    const bool prevSkipMultitask = skipMutiTaskView();
+    m_isXWaylandPopupLike = popupLike;
+    if (prevSkipSwitcher != skipSwitcher())
+        Q_EMIT skipSwitcherChanged();
+    if (prevSkipMultitask != skipMutiTaskView())
+        Q_EMIT skipMutiTaskViewChanged();
 }
 
 bool SurfaceWrapper::showOnWorkspace(int workspaceIndex) const
@@ -3655,8 +3769,9 @@ void SurfaceWrapper::setCoverEnabled(bool coverEnabled)
         m_coverContent->deleteLater();
         m_coverContent = nullptr;
     } else if (coverEnabled && !m_coverContent) {
-        m_coverContent = m_engine->createLaunchpadCover(this, m_ownsOutput, container());
+        m_coverContent = m_engine->createLaunchpadCover(this, m_ownsOutput, rootContainer());
         m_coverContent->setVisible(isVisible());
+        restackAuxiliaryItemBelow(m_coverContent);
     }
 
     Q_EMIT coverEnabledChanged();
@@ -3845,9 +3960,9 @@ void SurfaceWrapper::setXwaylandPositionFromSurface(bool value)
     m_xwaylandPositionFromSurface = value;
 }
 
-bool SurfaceWrapper::hasInitializeContainer() const
+bool SurfaceWrapper::hasInitialized() const
 {
-    return m_hasActiveCapability.testFlag(ActiveControlState::HasInitializeContainer);
+    return m_hasActiveCapability.testFlag(ActiveControlState::Initialized);
 }
 
 bool SurfaceWrapper::hasFocusCapability() const
@@ -3855,11 +3970,12 @@ bool SurfaceWrapper::hasFocusCapability() const
     return m_focusControlStates == FocusControlState::Full;
 }
 
-void SurfaceWrapper::setHasInitializeContainer(bool value)
+void SurfaceWrapper::setInitialized(bool value)
 {
-    Q_ASSERT(!value || m_container != nullptr);
-    updateHasActiveCapability(ActiveControlState::HasInitializeContainer, value);
-    Q_EMIT hasInitializeContainerChanged();
+    if (hasInitialized() == value)
+        return;
+    updateHasActiveCapability(ActiveControlState::Initialized, value);
+    Q_EMIT initializedChanged();
 
     if (m_prelaunchSplash && value) {
         // Start open animation when container initialized
@@ -3885,15 +4001,132 @@ void SurfaceWrapper::updateWindowTransitionAnimationSource()
                                        QVariant::fromValue(m_windowTransition->sourceSurface()));
 }
 
-int SurfaceWrapper::effectiveStackingZ() const
+StackingLayer SurfaceWrapper::sourceStackingLayer() const
 {
-    if (m_surfaceRole == SurfaceRole::Overlay)
-        return OVERLAYLAYER;
-    if (m_surfaceRole == SurfaceRole::PrivilegedOverlay)
-        return PRIVILEGEDOVERLAYLAYER;
-    if (m_explicitAlwaysOnTop)
-        return ALWAYSONTOPLAYER;
-    return m_explicitAlwaysOnBottom ? ALWAYSONBOTTOMLAYER : 0;
+    switch (m_type) {
+    case Type::XdgPopup:
+    case Type::InputPopup:
+        return StackingLayer::Popup;
+    case Type::LockScreen:
+        return StackingLayer::LockScreen;
+    case Type::Layer: {
+        auto *layerSurface = qobject_cast<WLayerSurface *>(m_shellSurface.data());
+        if (layerSurface) {
+            switch (layerSurface->layer()) {
+            case WLayerSurface::LayerType::Background:
+                return StackingLayer::Background;
+            case WLayerSurface::LayerType::Bottom:
+                return StackingLayer::Bottom;
+            case WLayerSurface::LayerType::Top:
+                return StackingLayer::LayerTop;
+            case WLayerSurface::LayerType::Overlay:
+                return StackingLayer::LayerOverlay;
+            }
+        }
+        break;
+    }
+#ifndef DISABLE_XWAYLAND
+    case Type::XWayland: {
+        auto *x11Surface = qobject_cast<WXWaylandSurface *>(m_shellSurface.data());
+        if (x11Surface && x11Surface->isPopupLike())
+            return StackingLayer::Popup;
+        break;
+    }
+#endif
+    default:
+        break;
+    }
+
+    return StackingLayer::Normal;
+}
+
+StackingLayer SurfaceWrapper::stackingLayer() const
+{
+    StackingLayerInputs in;
+    in.base = sourceStackingLayer();
+    in.isDesktop = isDesktop();
+    in.isLaunchpad = isLaunchpad() || isQuickLaunchpad();
+    in.privilegedOverlay = m_surfaceRole == SurfaceRole::PrivilegedOverlay;
+    in.snapMask = m_isSnapMask;
+    in.captureMask = m_isCaptureMask;
+    in.imCandidatePanel = m_isIMCandidatePanel;
+    in.overlayRole = m_surfaceRole == SurfaceRole::Overlay;
+    in.alwaysOnTop = m_surfaceRole == SurfaceRole::AlwaysOnTop || m_explicitAlwaysOnTop > 0;
+    in.alwaysOnBottom = m_explicitAlwaysOnBottom;
+    for (auto *p = m_parentSurface; p; p = p->m_parentSurface) {
+        if (p->m_surfaceRole == SurfaceRole::PrivilegedOverlay) {
+            in.parentPrivilegedOverlayRole = true;
+            break;
+        }
+        if (p->m_surfaceRole == SurfaceRole::Overlay)
+            in.parentOverlayRole = true;
+    }
+    if (m_parentSurface)
+        in.parent = m_parentSurface->stackingLayer();
+    return deriveStackingLayer(in);
+}
+
+void SurfaceWrapper::setCaptureMask(bool captureMask)
+{
+    if (m_isCaptureMask == captureMask)
+        return;
+    m_isCaptureMask = captureMask;
+    updateShowOnAllWorkspace();
+    applyStackingLayer();
+    Q_EMIT captureMaskChanged();
+    updateVisible();
+}
+
+bool SurfaceWrapper::isCaptureMask() const
+{
+    return m_isCaptureMask;
+}
+
+bool SurfaceWrapper::inCaptureMaskSubtree() const
+{
+    for (const SurfaceWrapper *node = this; node; node = node->m_parentSurface) {
+        if (node->m_isCaptureMask)
+            return true;
+    }
+    return false;
+}
+
+int SurfaceWrapper::expectedStackingZ(StackingLayer layer) const
+{
+    // Every descendant of a capture mask (including popups mapped after
+    // capture started) stays in the +10 sub-slot above the selector UI.
+    return stackingZ(layer,
+                     layer == StackingLayer::Capture && inCaptureMaskSubtree()
+                         ? CaptureMaskZOffset
+                         : 0);
+}
+
+void SurfaceWrapper::applyStackingLayer()
+{
+    const StackingLayer layer = stackingLayer();
+    const int zValue = expectedStackingZ(layer);
+    auto *root = rootContainer();
+    const bool layerUnchanged = root && root->stackingOrder().contains(this)
+        && root->stackingOrder().layer(this) == layer;
+    if (layerUnchanged && z() == zValue && m_appliedStackingLayer == layer)
+        return;
+
+    m_appliedStackingLayer = layer;
+    QQuickItem::setZ(zValue);
+    if (root) {
+        RootSurfaceContainer::StackingUpdateBlocker blocker(root);
+        if (root->surfaces().contains(this))
+            root->restackSurface(this);
+        propagateStackingLayerToSubSurfaces();
+        return;
+    }
+    propagateStackingLayerToSubSurfaces();
+}
+
+void SurfaceWrapper::propagateStackingLayerToSubSurfaces()
+{
+    for (const auto &sub : std::as_const(m_subSurfaces))
+        sub->updateStackingLayer();
 }
 
 void SurfaceWrapper::updateStackingLayer()
@@ -3909,15 +4142,19 @@ void SurfaceWrapper::updateStackingLayer()
     if (newExplicitAlwaysOnTop)
         newExplicitAlwaysOnBottom = false;
 
-    if (m_explicitAlwaysOnTop == newExplicitAlwaysOnTop
-        && m_explicitAlwaysOnBottom == newExplicitAlwaysOnBottom)
-        return;
-
+    const bool flagsChanged = m_explicitAlwaysOnTop != newExplicitAlwaysOnTop
+        || m_explicitAlwaysOnBottom != newExplicitAlwaysOnBottom;
     m_explicitAlwaysOnTop = newExplicitAlwaysOnTop;
     m_explicitAlwaysOnBottom = newExplicitAlwaysOnBottom;
-    setZ(effectiveStackingZ());
-    for (const auto &sub : std::as_const(m_subSurfaces))
-        sub->updateStackingLayer();
+
+    // The derived layer can change through the role, state, parent band, or
+    // capture mask sub-slot offset even when the explicit always-on-top flags did not.
+    const StackingLayer nextLayer = stackingLayer();
+    if (!flagsChanged && nextLayer == m_appliedStackingLayer
+        && z() == expectedStackingZ(nextLayer))
+        return;
+
+    applyStackingLayer();
 }
 
 #ifndef DISABLE_XWAYLAND
@@ -3934,7 +4171,7 @@ void SurfaceWrapper::onXWaylandRequestActivate()
     }
 
     WSeat *seat = xwaylandSurface->xwayland() ? xwaylandSurface->xwayland()->seat() : nullptr;
-    if (!surface() || !surface()->mapped() || !hasInitializeContainer()) {
+    if (!surface() || !surface()->mapped() || !hasInitialized()) {
         setPendingActivation(seat);
         if (surface() && surface()->mapped())
             tryFlushPendingActivation();
@@ -4016,25 +4253,35 @@ SurfaceWrapper *SurfaceWrapper::lowestXWaylandSurfaceAbove() const
     if (!parentItem())
         return nullptr;
 
-    const int z = effectiveStackingZ();
+    auto *root = rootContainer();
+    if (!root)
+        return nullptr;
+
+    const auto &order = root->stackingOrder();
+    const StackingLayer myLayer = stackingLayer();
     SurfaceWrapper *lowest = nullptr;
-    const auto children = parentItem()->childItems();
-    for (auto *item : children) {
-        auto *wrapper = qobject_cast<SurfaceWrapper *>(item);
+    int lowestRank = 0;
+    for (QObject *obj : order.ordered()) {
+        auto *wrapper = qobject_cast<SurfaceWrapper *>(obj);
         if (!wrapper || wrapper == this || wrapper->m_isProxy || wrapper->m_type != Type::XWayland
             || !wrapper->surface() || !wrapper->surface()->mapped()) {
             continue;
         }
+        if (wrapper->parentItem() != parentItem())
+            continue;
 
-        // Children are ordered bottom to top within a layer, so the first
-        // match of the lowest higher layer is the lowest one painted above.
-        const int wrapperZ = wrapper->effectiveStackingZ();
-        if (wrapperZ <= z || (lowest && wrapperZ >= lowest->effectiveStackingZ()))
+        const StackingLayer wrapperLayer = wrapper->stackingLayer();
+        const int wrapperRank = StackingOrder::rank(wrapperLayer);
+        if (wrapperRank <= StackingOrder::rank(myLayer))
+            continue;
+        if (lowest && wrapperRank >= lowestRank)
             continue;
 
         auto *xwaylandSurface = qobject_cast<WXWaylandSurface *>(wrapper->m_shellSurface.data());
-        if (xwaylandSurface && !xwaylandSurface->isBypassManager())
+        if (xwaylandSurface && !xwaylandSurface->isBypassManager()) {
             lowest = wrapper;
+            lowestRank = wrapperRank;
+        }
     }
 
     return lowest;
@@ -4128,7 +4375,7 @@ bool SurfaceWrapper::hasCapability(WToplevelSurface::Capability cap) const
 
 bool SurfaceWrapper::skipSwitcher() const
 {
-    return m_skipSwitcher;
+    return m_skipSwitcher || m_isXWaylandPopupLike;
 }
 
 void SurfaceWrapper::setSkipSwitcher(bool skip)
@@ -4162,7 +4409,7 @@ void SurfaceWrapper::setSkipDockPreView(bool skip)
 
 bool SurfaceWrapper::skipMutiTaskView() const
 {
-    return m_skipMutiTaskView;
+    return m_skipMutiTaskView || m_isXWaylandPopupLike;
 }
 
 void SurfaceWrapper::setSkipMutiTaskView(bool skip)
@@ -4200,18 +4447,11 @@ void SurfaceWrapper::setSurfaceRole(SurfaceRole role)
 
     const bool wasAlwaysOnTop = alwaysOnTop();
     m_surfaceRole = role;
+    // Privileged overlay is exempt from workspace hiding (scene-level window).
+    updateShowOnAllWorkspace();
     updateStackingLayer();
-
-    if (role == SurfaceRole::Overlay || role == SurfaceRole::PrivilegedOverlay) {
-        const int overlayZ = effectiveStackingZ();
-        setZ(overlayZ);
-        for (const auto &sub : std::as_const(m_subSurfaces))
-            sub->setZ(overlayZ);
-    } else if (role == SurfaceRole::Normal) {
-        setZ(effectiveStackingZ());
-        for (const auto &sub : std::as_const(m_subSurfaces))
-            sub->setZ(sub->effectiveStackingZ());
-    }
+    if (auto *server = WaylandServer::instance(); server && server->policyCoordinator())
+        server->policyCoordinator()->refreshSurface(this);
 
     if (wasAlwaysOnTop != alwaysOnTop())
         Q_EMIT alwaysOnTopChanged(alwaysOnTop());

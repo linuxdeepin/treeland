@@ -155,8 +155,6 @@ qt_add_qml_module(libtreeland
         dconfig/effectlevel.h
         dconfig/userconfigbackend.cpp
         dconfig/userconfigbackend.h
-        core/layersurfacecontainer.cpp
-        core/layersurfacecontainer.h
         core/qmlengine.cpp
         core/qmlengine.h
         core/rootsurfacecontainer.cpp
@@ -165,6 +163,13 @@ qt_add_qml_module(libtreeland
         core/imcandidatepanelmanager.h
         core/shellhandler.cpp
         core/shellhandler.h
+        core/stackingorder.cpp
+        core/stackingorder.h
+        core/rootuiregistry.cpp
+        core/rootuiregistry.h
+        core/surfacepolicy.h
+        core/surfacepolicycoordinator.cpp
+        core/surfacepolicycoordinator.h
         core/treelandinit.cpp
         core/waylandserver.cpp
         core/waylandserver.h
@@ -271,12 +276,15 @@ qt_add_qml_module(libtreeland
         session/sessionoutputchannel.h
         session/sessionoutputmanager.cpp
         session/sessionoutputmanager.h
+        session/layershellarrange.h
+        session/layershellarrangecoordinator.cpp
+        session/layershellarrangecoordinator.h
         surface/framegeometry.cpp
         surface/framegeometry.h
         surface/frameinputmask.cpp
         surface/frameinputmask.h
-        surface/surfacecontainer.cpp
-        surface/surfacecontainer.h
+        surface/surfacelistmodel.cpp
+        surface/surfacelistmodel.h
         surface/seatsurfacemanager.cpp
         surface/seatsurfacemanager.h
         surface/surfacefilterproxymodel.cpp

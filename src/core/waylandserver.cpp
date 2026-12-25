@@ -7,6 +7,8 @@
 #include "lockscreen/lockscreenmanager.h"
 #include "showdesktop/showdesktop.h"
 #include "surfaceprotocolcontroller.h"
+#include "surfacepolicycoordinator.h"
+#include "session/layershellarrangecoordinator.h"
 #include "focuscontroller.h"
 #include "input/compositorinputfilter.h"
 #include "input/gesturemanager.h"
@@ -57,7 +59,7 @@
 #include "session/session.h"
 #include "session/sessionoutputmanager.h"
 #include "session/sessionswitcher.h"
-#include "surface/surfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 #include "surface/surfacewrapper.h"
 #include "treelandconfig.hpp"
 #include "treelanduserconfig.hpp"
@@ -139,6 +141,8 @@ WaylandServer::WaylandServer(QObject *parent)
     m_lockScreenManager = new LockScreenManager(this);
     connect(m_lockScreenManager, &LockScreenManager::lockScreenAvailableChanged,
             this, &WaylandServer::lockScreenAvailableChanged);
+    m_policyCoordinator = new SurfacePolicyCoordinator(this);
+    m_layerShellArrangeCoordinator = new LayerShellArrangeCoordinator(this);
     m_surfaceProtocols = new SurfaceProtocolController(this);
 
     // Follow the remoteDebug master switch (off by default in release builds,
@@ -184,11 +188,14 @@ WaylandServer::WaylandServer(QObject *parent)
 WaylandServer::~WaylandServer()
 {
     Q_ASSERT(m_instance == this);
+    if (m_policyCoordinator)
+        m_policyCoordinator->shutdown();
+    if (m_layerShellArrangeCoordinator)
+        m_layerShellArrangeCoordinator->shutdown();
     teardown();
 
     m_captureManager->teardown();
     m_idleManager->teardown();
-    m_instance = nullptr;
     if (m_renderWindow) {
         m_renderWindow->disconnect();
     }
@@ -197,18 +204,25 @@ WaylandServer::~WaylandServer()
         backend()->disconnect();
     }
 
-    // destroy before m_rootSurfaceContainer
-    delete m_shellHandler;
+    // Tear the surface scene down while WaylandServer::instance() and the shell
+    // handler are still alive: each wrapper's invalidate() unregisters itself
+    // from root and from its workspace. Only after every wrapper is gone may the
+    // shell handler (workspaces) and the server instance disappear.
+    // Tear down the lock screen before root: its UI items are root children
+    // and must detach while root is still alive.
+    delete std::exchange(m_lockScreenManager, nullptr);
     if (m_rootSurfaceContainer) {
-        for (auto s : std::as_const(m_rootSurfaceContainer->surfaces())) {
-            if (auto c = s->container())
-                c->removeSurface(s);
+        const auto surfaces = m_rootSurfaceContainer->surfaces();
+        for (SurfaceWrapper *surface : surfaces) {
+            if (surface)
+                surface->invalidate();
         }
         delete m_rootSurfaceContainer;
         m_rootSurfaceContainer = nullptr;
     }
+    delete std::exchange(m_shellHandler, nullptr);
+    m_instance = nullptr;
     DConfigManager::instance()->stopWatchingActiveUserConfig();
-    delete std::exchange(m_lockScreenManager, nullptr);
     delete m_surfaceProtocols;
     delete m_dragController;
     delete m_captureManager;
@@ -362,21 +376,6 @@ void WaylandServer::tryInitRemoteSource()
     }
 }
 
-void WaylandServer::setWorkspaceVisible(bool visible)
-{
-    for (auto *surface : std::as_const(m_rootSurfaceContainer->surfaces())) {
-        if (surface->type() == SurfaceWrapper::Type::Layer) {
-            surface->setHideByLockScreen(m_currentMode == CurrentMode::LockScreen);
-        }
-    }
-
-    // Client workspace visibility is immediate; wallpaper rendering is separate.
-    m_workspaceScaleAnimation->stop();
-    m_workspaceOpacityAnimation->stop();
-    m_shellHandler->workspace()->setScale(1.0);
-    m_shellHandler->workspace()->setOpacity(visible ? 1.0 : 0.0);
-}
-
 QmlEngine *WaylandServer::qmlEngine() const
 {
     return qobject_cast<QmlEngine *>(::qmlEngine(this));
@@ -467,7 +466,7 @@ Session *WaylandServer::activeSession() const
 
 Workspace *WaylandServer::workspace() const
 {
-    return m_shellHandler->workspace();
+    return m_shellHandler ? m_shellHandler->workspace() : nullptr;
 }
 
 bool WaylandServer::surfaceBelongsToCurrentSession(SurfaceWrapper *wrapper)
@@ -488,14 +487,6 @@ void WaylandServer::onWorkspaceChanged()
     if (m_currentMode == CurrentMode::Multitaskview)
         setCurrentMode(CurrentMode::Normal);
     deleteTaskSwitch();
-    m_workspaceScaleAnimation->stop();
-    m_workspaceOpacityAnimation->stop();
-    if (m_currentMode != CurrentMode::LockScreen) {
-        workspace()->setOpacity(1.0);
-        workspace()->setScale(1.0);
-    }
-    m_workspaceScaleAnimation->setTargetObject(workspace());
-    m_workspaceOpacityAnimation->setTargetObject(workspace());
     Q_EMIT workspaceChanged();
 }
 
@@ -781,15 +772,6 @@ void WaylandServer::init(Treeland::Treeland *treeland, uint initialUid)
             this, &WaylandServer::applyCurrentUserConfig);
     connect(m_shellHandler, &ShellHandler::workspaceChanged, this, &WaylandServer::onWorkspaceChanged);
     connect(m_shellHandler, &ShellHandler::workspaceAdded, this, &WaylandServer::workspaceAdded);
-
-    m_workspaceScaleAnimation = new QPropertyAnimation(m_shellHandler->workspace(), "scale", this);
-    m_workspaceOpacityAnimation =
-        new QPropertyAnimation(m_shellHandler->workspace(), "opacity", this);
-
-    m_workspaceScaleAnimation->setDuration(1000);
-    m_workspaceOpacityAnimation->setDuration(1000);
-    m_workspaceScaleAnimation->setEasingCurve(QEasingCurve::OutExpo);
-    m_workspaceOpacityAnimation->setEasingCurve(QEasingCurve::OutExpo);
 
     connect(m_renderWindow,
             &QQuickWindow::activeFocusItemChanged,
@@ -1089,9 +1071,13 @@ void WaylandServer::prepareLockScreenTransition(bool isShutdownView)
     if (isShutdownView) {
         return;
     }
-    setCurrentMode(CurrentMode::LockScreen);
+    const bool wasVisible = m_workspaceVisible;
+    m_workspaceVisible = false;
+    if (m_currentMode != CurrentMode::LockScreen)
+        setCurrentMode(CurrentMode::LockScreen);
+    else if (wasVisible && m_policyCoordinator)
+        m_policyCoordinator->refreshAll();
     cancelShowDesktop();
-    setWorkspaceVisible(false);
 }
 
 WSeat *WaylandServer::seat() const
@@ -1348,13 +1334,21 @@ void WaylandServer::showSwitchUser()
     m_lockScreenManager->showSwitchUser();
 }
 
-void WaylandServer::finishLockScreenTransition()
+void WaylandServer::endLockScreenMode()
 {
-    setCurrentMode(CurrentMode::Normal);
-    setWorkspaceVisible(true);
+    const bool wasVisible = m_workspaceVisible;
+    m_workspaceVisible = true;
+    if (m_currentMode != CurrentMode::Normal)
+        setCurrentMode(CurrentMode::Normal);
+    else if (!wasVisible && m_policyCoordinator)
+        m_policyCoordinator->refreshAll();
 #ifdef EXT_SESSION_LOCK_V1
     setNoAnimation(false);
 #endif
+}
+
+void WaylandServer::restorePostLockFocus()
+{
     if (auto *surface = activatedSurface()) {
         if (surface->hasFocusCapability())
             requestKeyboardFocus(surface, Qt::NoFocusReason);

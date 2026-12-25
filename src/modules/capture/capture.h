@@ -5,7 +5,7 @@
 
 #include "modules/capture/impl/capturev1impl.h"
 #include "modules/item-selector/itemselector.h"
-#include "surface/surfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 
 #include <wglobal.h>
 #include <woutput.h>
@@ -361,7 +361,7 @@ private:
 };
 class ToolBarModel;
 
-class CaptureSourceSelector : public SurfaceContainer
+class CaptureSourceSelector : public QQuickItem
 {
     Q_OBJECT
     Q_PROPERTY(CaptureManagerV1* captureManager READ captureManager WRITE setCaptureManager NOTIFY captureManagerChanged REQUIRED FINAL)
@@ -436,15 +436,13 @@ private:
 
     QPointer<QQuickItem> m_internalContentItem{};
     QPointer<ItemSelector> m_itemSelector{};
-    QPointer<SurfaceContainer> m_canvasContainer{};
-    CaptureSource *m_selectedSource{ nullptr };
+    QPointer<CaptureSource> m_selectedSource{};
     QPointer<CaptureManagerV1> m_captureManager{ nullptr };
     QRectF m_selectionRegion{};
     QPointF m_selectionAnchor{};
     bool m_itemSelectionMode{ true };
     SelectionMode m_selectionMode = SelectionMode::SelectRegion;
     bool m_doNotFinish{ false };
-    QPointer<SurfaceContainer> m_savedContainer{};
     QPointer<SurfaceWrapper> m_canvas{};
     ToolBarModel *m_toolBarModel{ nullptr };
 };

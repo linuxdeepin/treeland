@@ -25,6 +25,7 @@
 #include <winputdevice.h>
 #include <QKeyEvent>
 #include "session/sessionoutputmanager.h"
+#include "output/outputmanager.h"
 #include "session/sessionswitcher.h"
 #include "input/inputmanager.h"
 #include "wallpaper/wallpapermanager.h"
@@ -205,6 +206,10 @@ extern "C" void isolation_read(void *data)
         state->a_bottom_zone = a->exclusiveZone().bottom();
         state->b_bottom_zone = b->exclusiveZone().bottom();
         state->active_bottom_zone = output->exclusiveZone().bottom();
+        state->a_valid_height_matches =
+            qAbs(a->validGeometry().height() - (a->geometry().height() - a->exclusiveZone().bottom())) < 1;
+        state->b_valid_height_matches =
+            qAbs(b->validGeometry().height() - (b->geometry().height() - b->exclusiveZone().bottom())) < 1;
         const auto aLayers = a->layerSurfaces();
         const auto bLayers = b->layerSurfaces();
         state->a_panel_at_bottom = aLayers.size() == 1
@@ -242,6 +247,27 @@ extern "C" void isolation_read(void *data)
     state->a_windows = countClientWindows(sessionA.get(), false);
     state->b_windows = countClientWindows(sessionB.get(), false);
     state->independent_workspaces = sessionA->workspace() != sessionB->workspace();
+    // Workspace::isActive() drives switcher/preview logic instead of the old
+    // QQuickItem::isEnabled(); it must follow the owning session's active state.
+    state->workspace_active_consistent = sessionA->workspace()->isActive() == sessionA->isActive()
+        && sessionB->workspace()->isActive() == sessionB->isActive()
+        && sessionA->workspace()->isActive() != sessionB->workspace()->isActive();
+    // Both sessions use workspace ids starting at 0; the active-session query
+    // must not mix in the inactive session's window on the same workspace id.
+    if (WaylandServer::instance()->rootSurfaceContainer()) {
+        const auto active = WaylandServer::instance()->outputHardware()->workspaceSurfaces();
+        int own = 0;
+        int foreign = 0;
+        for (auto *surface : active) {
+            if (!surface)
+                continue;
+            if (surface->desktop() == sessionA->desktop())
+                ++own;
+            else
+                ++foreign;
+        }
+        state->workspace_query_isolated = own > 0 && foreign == 0;
+    }
     state->a_current_workspace = sessionA->workspace()->currentIndex();
     state->b_current_workspace = sessionB->workspace()->currentIndex();
     state->preview_surfaces = previewSurfaces;
@@ -297,7 +323,6 @@ extern "C" void isolation_read(void *data)
     auto *bDesktop = sessionB->desktop();
     state->independent_desktops = sessionA->scene() != sessionB->scene()
         && aDesktop && bDesktop && aDesktop != bDesktop
-        && aDesktop->viewRoot() != bDesktop->viewRoot()
         && sessionA->windowConfigStore() != sessionB->windowConfigStore()
         && sessionA->windowConfigStore()->parent() == sessionA.get()
         && sessionB->windowConfigStore()->parent() == sessionB.get()

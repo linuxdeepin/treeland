@@ -37,11 +37,42 @@ struct session_lock_server_state {
 	int wrapper_y;
 	int wrapper_width;
 	int wrapper_height;
+	int wrapper_visible; /* wrapper is currently visible (not hidden by lock screen) */
+	int wrapper_z; /* wrapper root z */
+	int lock_ui_top_z; /* highest LockScreen-band non-wrapper UI z */
+	int lock_ui_login_z; /* LoginView host z, 0 when absent */
+	int window_valid;    /* a mapped ordinary window wrapper was seen */
+	int window_hidden;   /* that window is hidden while the lock screen is up */
+	int lock_surface_count; /* number of Type::LockScreen wrappers */
+	int lock_screen_ui_visible; /* LockScreen UI layer currently visible */
+};
+
+struct session_lock_policy_check {
+	int atomic_mode_invariant_ok; /* LockScreen=>!wsVisible, Normal=>wsVisible */
+	int lock_refresh_delta; /* refreshAll() calls between stage 3 snapshot and stage 6 */
+	int lock_surface_enabled_ok; /* lockWrapper->isEnabled() */
+	int panel_disabled_before_refresh; /* !panel.isEnabled() */
+	int panel_disabled_after_scene_refresh; /* stays !isEnabled() after SessionScene::refresh */
+	int opaque_false_add_refreshes_policy; /* !m_opaque addSurface applies opacity+lock+input */
+	int can_activate_lock_ok; /* canActivateSurface(lockWrapper) == true */
+	int can_activate_panel_blocked; /* canActivateSurface(panel) == false */
+	int request_focus_panel_blocked; /* requestKeyboardFocus(panel) does not steal focus */
+};
+
+struct session_lock_unlock_policy_check {
+	int atomic_mode_invariant_ok; /* LockScreen=>!wsVisible, Normal=>wsVisible */
+	int unlock_refresh_delta; /* refreshAll() calls across unlock, expected == 1 */
+	int window_visible_after_unlock; /* real mapped XdgToplevel visible && enabled */
+	int hidden_ws_show_on_all_restored; /* revoking showOnAll re-hides on hidden workspace */
 };
 
 /* Defined in setup.cpp; runs on the compositor thread via
  * invoke_on_server_thread() and fills *data with the lock state. */
 void session_lock_read_server_state(void *data);
+void session_lock_read_window_state(void *data);
+void session_lock_begin_policy_snapshot(void *data);
+void session_lock_verify_policy_runtime(void *data);
+void session_lock_verify_unlock_policy(void *data);
 
 #ifdef __cplusplus
 }

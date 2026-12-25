@@ -5,7 +5,6 @@
 #include "core/waylandserver.h"
 #include "core/rootsurfacecontainer.h"
 #include "core/shellhandler.h"
-#include "core/layersurfacecontainer.h"
 #include "output/outputmanager.h"
 #include "seat/seatmanager.h"
 #include "surface/surfacewrapper.h"
@@ -41,10 +40,10 @@ void ShowDesktop::setState(State state)
     }
 
     if (state == State::Show) {
-        // Find the desktop background surface first
+        // Find the desktop background surface first: it is the layer-shell
+        // surface in the BackgroundDesktop band.
         SurfaceWrapper *desktopSurface = nullptr;
-        const auto &backgroundSurfaces = m_server->shellHandler()->backgroundContainer()->surfaces();
-        for (SurfaceWrapper *w : backgroundSurfaces) {
+        for (SurfaceWrapper *w : std::as_const(m_server->rootContainer()->surfaces())) {
             if (w->isDesktop()) {
                 desktopSurface = w;
                 break;

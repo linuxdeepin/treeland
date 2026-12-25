@@ -1289,19 +1289,39 @@ bool OutputManager::testOutputState(const WAYLIB_SERVER_NAMESPACE::WOutputState 
 QList<SurfaceWrapper *> OutputManager::workspaceSurfaces(Output *filterOutput) const
 {
     QList<SurfaceWrapper *> surfaces;
-    auto *workspace = WaylandServer::instance()->workspace();
-    WAYLIB_SERVER_NAMESPACE::WOutputRenderWindow::paintOrderItemList(
-        workspace,
-        [&surfaces, filterOutput, workspace](QQuickItem *item) -> bool {
-            auto *surfaceWrapper = qobject_cast<SurfaceWrapper *>(item);
-            if (surfaceWrapper
-                && surfaceWrapper->showOnWorkspace(workspace->current()->id())
-                && (!filterOutput || surfaceWrapper->ownsOutput() == filterOutput)) {
-                surfaces.append(surfaceWrapper);
-                return true;
-            }
-            return false;
-        });
+    auto *server = WaylandServer::instance();
+    auto *workspace = server->workspace();
+    if (!workspace)
+        return surfaces;
+    auto *activeDesktop = server->desktop();
+    const auto order = m_rootContainer->stackingOrder().ordered();
+    for (QObject *obj : order) {
+        auto *surfaceWrapper = qobject_cast<SurfaceWrapper *>(obj);
+        if (!surfaceWrapper)
+            continue;
+        // Workspace ids restart at 0 for every session, so filter by desktop as
+        // well: another session's workspace 0 must not join this query.
+        if (surfaceWrapper->desktop() != activeDesktop)
+            continue;
+        // Scene-level surfaces (layer-shell, popups, lock screen) set
+        // showOnAllWorkspace() so they survive workspace switches, so membership
+        // in workspace->surfacesModel() is what distinguishes real workspace
+        // windows (matching the pre-flatten walk over Workspace's children).
+        if (!workspace->surfacesModel()->hasSurface(surfaceWrapper))
+            continue;
+        if (surfaceWrapper->isIMCandidatePanel()
+            || surfaceWrapper->isSnapMask()
+            || surfaceWrapper->isCaptureMask()
+            || surfaceWrapper->isXWaylandPopupLike()
+            || surfaceWrapper->surfaceRole() == SurfaceWrapper::SurfaceRole::PrivilegedOverlay) {
+            continue;
+        }
+        if (!surfaceWrapper->showOnWorkspace(workspace->current()->id()))
+            continue;
+        if (filterOutput && surfaceWrapper->ownsOutput() != filterOutput)
+            continue;
+        surfaces.append(surfaceWrapper);
+    }
     return surfaces;
 }
 
@@ -1724,7 +1744,7 @@ Output *OutputManager::convertMirrorToNormal(int index)
         output->deactivate();
     }
 
-    // Leaving the container drops the layout entry and creating the normal
+    // Removing the output from RootSurfaceContainer drops the layout entry and creating the normal
     // output puts it back at an automatic position. Restore the configured one
     // before the state is saved, otherwise copy mode would rewrite the
     // arrangement the user made for that output.
@@ -1904,7 +1924,7 @@ void OutputManager::applyOutputGroups()
     }
 
     // A mirror can never be the primary output. The pointer is guarded because
-    // the loops above replace output objects and the container may still hold
+    // the loops above replace output objects and RootSurfaceContainer may still hold
     // the one it removed.
     QPointer<Output> primary = m_rootContainer->primaryOutput();
     if (!primary || !m_outputs.contains(primary) || !primary->isSource()) {
