@@ -79,13 +79,10 @@ Item {
         anchors.fill: parent
     }
 
-    ShaderEffect {
-        anchors.fill: parent
-
-        property real progress: root.progress
-        property variant windowTexture: windowSource
-        property variant iconTexture: iconSource
-        fragmentShader: "qrc:/shaders/window_transition.frag.qsb"
+    CrossFade {
+        fromSource: iconSource
+        toSource: windowSource
+        progress: root.progress
     }
 
     ParallelAnimation {

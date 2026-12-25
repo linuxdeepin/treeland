@@ -4,7 +4,9 @@
 #pragma once
 
 #include <QObject>
+#include <QPointer>
 #include <QTimer>
+#include <optional>
 #include <qcoreevent.h>
 #include "shortcutcontroller.h"
 
@@ -14,6 +16,7 @@ class SessionMultitaskView;
 class WaylandServer;
 class CompositorInputFilter;
 class ShortcutManagerV3;
+class SurfaceWrapper;
 
 class ShortcutRunner : public QObject
 {
@@ -39,6 +42,18 @@ private:
     void resetQuickSwitch();
     void stepTaskSwitcher(bool isSameApp, bool isPrev);
     void performQuickSwitch();
+    void updateMaximizeSwipe(ShortcutAction action, const QString &name, qreal progress);
+    void finishMaximizeSwipe(ShortcutAction action, const QString &name, bool triggered);
+    void invalidateMaximizeSwipe();
+    void resetMaximizeSwipe();
+
+    struct MaximizeSwipe {
+        QString name;
+        QPointer<SurfaceWrapper> surface;
+        bool preview = false;
+        qreal progress = 0;
+    };
+    std::optional<MaximizeSwipe> m_maximizeSwipe;
 
     Workspace *const m_workspace;
     SessionSwitcher *const m_switcher;
