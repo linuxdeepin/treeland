@@ -6,11 +6,70 @@
 # by default (Debian packages use $DATADIR/zsh/vendor-completions); for a
 # build-tree copy, add tools/treeland-debug/completions to $fpath.
 #
-# The word lists mirror debugCommandNames()/firstArgumentCandidates() in
+# The word lists mirror debugCommandNames()/fixedArgumentCandidates() in
 # tools/treeland-debug/debughelpers.cpp; testCompletionScriptsMatchCommandTable()
 # compares them and fails when one side was changed without the other. The `log`
 # category list is not spelled out here: it is read from
 # treeland-debug-categories.txt next to this file, the same list the REPL embeds.
+
+# The fixed words that may follow the words already typed, one rule per line as
+# `<path>|<words>`. The path starts at the command verb; `*` stands for exactly
+# one free-form argument and a trailing `**` for any number of them. Mirrors
+# fixedArgumentCandidates() in debughelpers.cpp.
+_treeland_debug_fixed_table='
+event|motion button scroll key
+event button|left right middle
+event button *|press release click
+event key *|press release tap
+screenshot|output window
+screenshot output **|--compose --layer
+damage|highlight tracking record stop
+damage highlight|on off color outline-color fade
+damage tracking|on off
+debug|on off status
+log|reset show
+listen|--port --host
+login *|--password-stdin
+'
+
+# Prints the fixed words that may follow the given typed words (the command verb
+# first, then every complete argument), or nothing when the next word is
+# free-form. Mirrors fixedArgumentCandidates() in debughelpers.cpp.
+_treeland_debug_fixed_args()
+{
+    local -a words rule lines
+    words=("$@")
+    lines=(${(f)_treeland_debug_fixed_table})
+    local line path candidates i count tail match
+    for line in $lines; do
+        [[ -n $line ]] || continue
+        path=${line%%|*}
+        candidates=${line#*|}
+        rule=(${=path})
+        count=$#rule
+        tail=0
+        if (( count > 0 )) && [[ ${rule[count]} == '**' ]]; then
+            tail=1
+            count=$((count - 1))
+        fi
+        if (( tail == 0 && $#words != count )) || (( $#words < count )); then
+            continue
+        fi
+        match=1
+        for ((i = 1; i <= count; ++i)); do
+            if [[ ${rule[i]} == '*' || ${rule[i]} == "${words[i]}" ]]; then
+                continue
+            fi
+            match=0
+            break
+        done
+        if (( match )); then
+            print -r -- "$candidates"
+            return 0
+        fi
+    done
+    return 0
+}
 
 _treeland_debug()
 {
@@ -36,6 +95,8 @@ _treeland_debug()
         'move-cursor:Move the cursor'
         'event:Inject an input event'
         'screenshot:Capture an output or a window'
+        'damage:Control the damage overlay and frame recording'
+        'buffernodes:Dump the backdrop blitter texture cache'
         'top:Live window table'
         'events:Live input event stream'
         'watch:Watch one window'
@@ -65,6 +126,11 @@ _treeland_debug()
     local first_argument=$words[2]
     local log_argument=$words[3]
     local position=$CURRENT
+    local -a typed_words
+    local typed_index
+    for ((typed_index = 2; typed_index < position; ++typed_index)); do
+        typed_words+=("$words[typed_index]")
+    done
 
     _arguments -C \
         '1:command:->command' \
@@ -99,10 +165,7 @@ _treeland_debug()
         ;;
     args)
         # `log` takes reset, a category or the start of a single rule; past the
-        # category (CURRENT 4) it takes a level, and after reset nothing. The rule
-        # words are added before the branch below so that its `_values` line stays a
-        # single line per command, which testCompletionScriptsMatchCommandTable()
-        # reads back.
+        # category (CURRENT 4) it takes a level, and after reset nothing.
         if [[ $first_argument == log ]]; then
             case $log_argument in
             reset) return 0 ;;
@@ -114,16 +177,16 @@ _treeland_debug()
             fi
             local -a rules
             rules=(${(f)"$(_treeland_debug_rule_candidates)"})
+            compadd -- reset show ${=log_categories}
             (( $#rules )) && compadd -- $rules
+            return 0
         fi
-        case $first_argument in
-        event) _values 'event' motion button scroll key ;;
-        screenshot) _values 'screenshot target' output window ;;
-        debug) _values 'debug action' on off status ;;
-        log) compadd -- reset show ${=log_categories} ;;
-        listen) _arguments '--port[port to bind]:port' '--host[address to bind]:address' ;;
-        *) _files ;;
-        esac
+        local fixed=$(_treeland_debug_fixed_args "${typed_words[@]}")
+        if [[ -n $fixed ]]; then
+            compadd -- ${=fixed}
+            return 0
+        fi
+        _files
         ;;
     esac
 }
