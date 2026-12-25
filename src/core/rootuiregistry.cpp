@@ -95,7 +95,8 @@ const RootUiSpec &rootUiSpec(RootUiRole role)
         if (spec.role == role)
             return spec;
     }
-    Q_UNREACHABLE();
+    Q_ASSERT_X(false, "rootUiSpec", "Unknown RootUiRole");
+    return kRootUiSpecs.front();
 }
 
 void RootUiRegistry::registerItem(RootUiRole role, QQuickItem *item, const QString &tag)

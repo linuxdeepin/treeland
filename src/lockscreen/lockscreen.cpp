@@ -194,10 +194,18 @@ void LockScreen::addOutput(Output *output)
 
     qCDebug(lcTlShell) << "Adding output to lock screen:" << output;
 
-    connect(outputItem, &WOutputItem::geometryChanged, this, &LockScreen::repositionLoginView);
+    connect(outputItem,
+            &WOutputItem::geometryChanged,
+            this,
+            &LockScreen::repositionLoginView,
+            Qt::UniqueConnection);
 
 #if EXT_SESSION_LOCK_V1
-    connect(outputItem, &WOutputItem::geometryChanged, this, &LockScreen::onOutputGeometryChanged);
+    connect(outputItem,
+            &WOutputItem::geometryChanged,
+            this,
+            &LockScreen::onOutputGeometryChanged,
+            Qt::UniqueConnection);
     m_lockSurfaces.emplace(outputItem, nullptr);
     if (m_sessionLock && isVisible())
         createFallbackItem(outputItem);
@@ -322,6 +330,9 @@ void LockScreen::createLoginView()
     auto *item = m_impl->createLockView(m_loginViewHost);
     if (!item) {
         qCWarning(lcTlShell) << "Failed to create global login view";
+        m_loginViewHost->setParentItem(nullptr);
+        m_loginViewHost->deleteLater();
+        m_loginViewHost = nullptr;
         return;
     }
 
@@ -335,12 +346,14 @@ void LockScreen::createLoginView()
 
 void LockScreen::destroyLoginView()
 {
-    if (!m_loginView) {
+    if (!m_loginView && !m_loginViewHost) {
         return;
     }
     qCDebug(lcTlShell) << "Destroying global login view for lock screen";
-    m_loginView->deleteLater();
-    m_loginView = nullptr;
+    if (m_loginView) {
+        m_loginView->deleteLater();
+        m_loginView = nullptr;
+    }
     if (m_loginViewHost) {
         m_loginViewHost->setParentItem(nullptr);
         m_loginViewHost->deleteLater();
@@ -458,12 +471,13 @@ void LockScreen::onLockSurfaceRemoved(WSessionLockSurface *surface)
 
     auto outputItem = output->outputItem();
 
-    if (m_lockSurfaces[outputItem]) {
+    const auto it = m_lockSurfaces.find(outputItem);
+    if (it != m_lockSurfaces.end() && it->second) {
         if (isLocked()) {
             // display a solid color for output
             createFallbackItem(outputItem);
         }
-        m_lockSurfaces[outputItem].reset();
+        it->second.reset();
     }
 }
 

@@ -222,9 +222,9 @@ void Workspace::removeSurface(SurfaceWrapper *surface)
         }
     }
 
+    removeActivedSurface(surface);
     if (from)
         from->removeSurface(surface);
-    removeActivedSurface(surface);
     m_surfaces->removeSurface(surface);
     surface->setInitialized(false);
 }
@@ -687,7 +687,7 @@ void Workspace::removeActivedSurface(SurfaceWrapper *surface)
     removedAny = m_showOnAllWorkspaceModel->removeActivedSurface(surface) || removedAny;
 
     if (!removedAny && workspaceId != -1) {
-        qCWarning(lcTlWorkspace)
+        qCDebug(lcTlWorkspace)
             << "removeActivedSurface: surface was not present in any activation history"
             << surface << "workspace id" << workspaceId;
     }
