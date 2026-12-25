@@ -14,7 +14,7 @@ Item {
 
     property real ratio: surface.width / surface.height
     property ListView sourceView: ListView.view
-    property real contanReftWidth: Math.round((sourceView.fullheight - sourceView.titleheight - sourceView.vMargin) * ratio) + 2 * (sourceView.vSpacing + sourceView.borderMargin)
+    property real contanReftWidth: Math.round((sourceView.fullheight - sourceView.titleheight - sourceView.vMargin) * ratio) + sourceView.thumbnailSpacing
     property bool widthLimit: contanReftWidth > sourceView.delegateMaxWidth
     readonly property real cardRadius: (sourceView && sourceView.enableDelegateRadius
                                         && GraphicsInfo.api !== GraphicsInfo.Software)
@@ -27,7 +27,7 @@ Item {
         id: contentItem
         anchors.centerIn: parent
         height: sourceView.thumbnailheight
-        width: parent.width - 2 * (sourceView.vSpacing + sourceView.borderMargin)
+        width: parent.width - sourceView.thumbnailSpacing
 
         ColumnLayout {
             anchors.fill: parent
