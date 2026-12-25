@@ -1864,9 +1864,9 @@ private:
 
 static void forceOutputFrame(WOutputRenderWindow *window, WOutputViewport *viewport)
 {
-    // render() only commits while the output is dirty or needs a frame; an
-    // idle output would skip the requested frame. Mark full damage so this
-    // frame is rendered and committed immediately.
+    // Explicit render draws and commits a frame. Mark full damage so the
+    // captured buffer is completely refreshed instead of depending on the
+    // previous frame's contents and buffer-age damage.
     if (auto *renderer = viewport->bufferRenderer())
         renderer->markFullDamage();
     window->render(viewport, true);

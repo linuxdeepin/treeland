@@ -56,7 +56,7 @@ wlr_buffer *WOutputBufferRenderer::render(uint32_t format, RenderFlags flags,
     if (!viewport || targetSize.isEmpty())
         return nullptr;
 
-    if (!isDirty() && lastBuffer()) {
+    if (!isDirty() && lastBuffer() && !flags.testFlag(RenderFlag::ForceRender)) {
         auto *d = static_cast<WBufferRendererPrivate *>(QQuickItemPrivate::get(this));
         // Reuse the last buffer as this cycle's current buffer. It carries no
         // new flush damage, so commit sends a full-damage hint for it.

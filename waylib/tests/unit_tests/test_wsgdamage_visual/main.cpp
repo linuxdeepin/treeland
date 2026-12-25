@@ -364,12 +364,13 @@ private:
 
     QRect sceneOutputRect() const
     {
-        auto *bufferRenderer = WOutputViewportPrivate::get(m_viewport)->bufferRenderer;
-        if (!bufferRenderer || bufferRenderer->devicePixelRatio() <= 0)
+        if (!m_viewport)
             return m_scene ? m_scene->boundingRect().toAlignedRect() : QRect();
-        const QSizeF logicalSize = QSizeF(bufferRenderer->pixelSize())
-            / bufferRenderer->devicePixelRatio();
-        return QRectF(QPointF(), logicalSize).toAlignedRect();
+        bool invertible = false;
+        const QMatrix4x4 fromSource = m_viewport->renderMatrix().inverted(&invertible);
+        if (!invertible)
+            return {};
+        return fromSource.mapRect(m_viewport->effectiveSourceRect()).toAlignedRect();
     }
 
     QQuickItem *popupPanel() const
