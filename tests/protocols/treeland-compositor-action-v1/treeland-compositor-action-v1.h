@@ -13,6 +13,14 @@ int protocol_test_run(const char *socket_name);
 
 struct treeland_compositor_action_v1;
 
+struct compositor_focus_state {
+    uint32_t surface_id;
+    int found;
+    int focused;
+    int active;
+    int no_active_window;
+};
+
 #define TEST_MSG_MAX 256
 
 struct test_result {

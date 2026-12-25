@@ -4,10 +4,13 @@
 #pragma once
 
 #include <QObject>
+#include <QList>
+#include <QPointer>
 
 class WaylandServer;
 class OutputManager;
 class SurfaceWrapper;
+class SeatSurfaceManager;
 
 class ShowDesktop : public QObject
 {
@@ -31,6 +34,13 @@ Q_SIGNALS:
     void stateChanged();
 
 private:
+    struct SavedFocus {
+        QPointer<SeatSurfaceManager> seatContainer;
+        QPointer<SurfaceWrapper> activatedSurface;
+        QPointer<SurfaceWrapper> keyboardFocus;
+    };
+
+    QList<SavedFocus> m_savedFocus;
     WaylandServer *m_server = nullptr;
     OutputManager *m_outputManager = nullptr;
     State m_showDesktop = State::Normal;
