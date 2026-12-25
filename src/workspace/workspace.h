@@ -105,6 +105,8 @@ Q_SIGNALS:
     void currentIndexChanged();
     void countChanged();
     void workspaceAdded();
+    void workspaceRemoved(int index);
+    void workspaceMoved(int from, int to);
 
 private:
     int nextWorkspaceId() const;
