@@ -120,6 +120,12 @@ void LockScreen::addOutput(Output *output)
 {
     qCDebug(lcTlShell) << "Adding output to lock screen:" << output;
 
+    // Mirror outputs render a copy of their source screen and must not build
+    // a greeter: a mirror is not in the layout, so it would land at (0,0).
+    if (!output->isSource()) {
+        return;
+    }
+
     SurfaceContainer::addOutput(output);
     auto outputItem = output->outputItem();
     connect(outputItem, &WOutputItem::geometryChanged, this, &LockScreen::repositionLoginView);
