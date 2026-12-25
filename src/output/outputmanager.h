@@ -90,7 +90,12 @@ public:
     const QList<Output *> &outputs() const;
     void requestAdditionalOutputs();
     void applyMode(Mode mode);
-    void wakePoweredOffOutputs();
+    // Returns true when at least one powered-off output was woken by this call.
+    bool wakePoweredOffOutputs();
+    // True when at least one output is actually showing frames: enabled and
+    // with a frame committed since it was last enabled (see Output::isLit()).
+    // While every screen is dark, input events only wake the screens.
+    bool hasLitOutput() const;
 
     void backendStarted();
 
