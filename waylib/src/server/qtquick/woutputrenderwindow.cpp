@@ -268,8 +268,9 @@ public:
     bool updateLayerGeometry(LayerData *layer);
     wlr_buffer *renderLayer(LayerData *layer, bool *dontEndRenderAndReturnNeedsEndRender);
 
-    WOutputBufferRenderer *afterRender();
-    WOutputBufferRenderer *compositeLayers(const QList<LayerData*> layers);
+    WOutputBufferRenderer *afterRender(bool forceRender);
+    WOutputBufferRenderer *compositeLayers(const QList<LayerData*> layers,
+                                           bool forceRender);
     bool commit(WOutputBufferRenderer *renderer);
     bool tryToHardwareCursor(const LayerData *layer);
 
@@ -473,7 +474,7 @@ public:
     void requestInspectScene();
     void inspectSceneAndScheduleFrames(OutputHelper *currentFrameOutput = nullptr);
     void render(OutputHelper *helper, bool doCommit);
-    void doRender(OutputHelper *helper, bool doCommit);
+    void doRender(OutputHelper *helper, bool doCommit, bool forceRender = false);
 
     inline void pushRenderer(WBufferRenderer *renderer) {
         rendererList.push(renderer);
@@ -958,7 +959,7 @@ struct Q_DECL_HIDDEN QScopedPointerWlArrayDeleter {
 };
 typedef QScopedPointer<wl_array, QScopedPointerWlArrayDeleter> wl_array_pointer;
 
-WOutputBufferRenderer *OutputHelper::afterRender()
+WOutputBufferRenderer *OutputHelper::afterRender(bool forceRender)
 {
     if (m_highlight)
         m_highlight->sync();
@@ -1140,10 +1141,11 @@ WOutputBufferRenderer *OutputHelper::afterRender()
         return bufferRenderer();
     }
 
-    return compositeLayers(needsCompositeLayers);
+    return compositeLayers(needsCompositeLayers, forceRender);
 }
 
-WOutputBufferRenderer *OutputHelper::compositeLayers(const QList<LayerData*> layers)
+WOutputBufferRenderer *OutputHelper::compositeLayers(const QList<LayerData*> layers,
+                                                     bool forceRender)
 {
     Q_ASSERT(!layers.isEmpty());
 
@@ -1211,7 +1213,10 @@ WOutputBufferRenderer *OutputHelper::compositeLayers(const QList<LayerData*> lay
                                                    m_output->targetRect());
 
     const bool ok = render(m_layerCompositor,
-                           this->output()->render_format, {},
+                           this->output()->render_format,
+                           forceRender ? WOutputBufferRenderer::RenderFlags(
+                                             WOutputBufferRenderer::ForceRender)
+                                       : WOutputBufferRenderer::RenderFlags(),
                            WGlobal::ColorLoadPolicy::Preserve);
 
     if (ok) {
@@ -1780,7 +1785,7 @@ void WOutputRenderWindowPrivate::render(OutputHelper *helper, bool doCommit)
     }
 }
 
-void WOutputRenderWindowPrivate::doRender(OutputHelper *helper, bool doCommit)
+void WOutputRenderWindowPrivate::doRender(OutputHelper *helper, bool doCommit, bool forceRender)
 {
     Q_ASSERT(helper);
     Q_ASSERT(rendererList.isEmpty());
@@ -1802,7 +1807,9 @@ void WOutputRenderWindowPrivate::doRender(OutputHelper *helper, bool doCommit)
     const auto &format = helper->output()->render_format;
 
     auto *primaryRenderer = helper->bufferRenderer();
-    helper->render(primaryRenderer, format, {},
+    helper->render(primaryRenderer, format,
+                   forceRender ? WOutputBufferRenderer::RenderFlags(WOutputBufferRenderer::ForceRender)
+                               : WOutputBufferRenderer::RenderFlags(),
                    helper->outputViewport()->colorLoadPolicy());
 
     // A reused buffer has empty flush/render regions; do not feed the
@@ -1813,7 +1820,7 @@ void WOutputRenderWindowPrivate::doRender(OutputHelper *helper, bool doCommit)
         helper->addHighlightFrame(primaryRenderer);
     }
 
-    WOutputBufferRenderer *bufferRenderer = helper->afterRender();
+    WOutputBufferRenderer *bufferRenderer = helper->afterRender(forceRender);
     rendererList.clear();
 
     Q_EMIT q->afterRendering();
@@ -2341,9 +2348,11 @@ void WOutputRenderWindow::render(WOutputViewport *output, bool doCommit)
         return;
 
     auto outputHelper = d->outputs.at(index);
+    // Explicit renders must process pending scene graph work (for example
+    // grabToImage) and draw a frame even when the scene is idle.
+    d->sceneGraphNeedsSync = true;
     d->inspectSceneAndScheduleFrames(outputHelper);
-    const bool dirty = outputHelper->isDirty();
-    d->doRender(outputHelper, doCommit && (dirty || outputHelper->needsFrame()));
+    d->doRender(outputHelper, doCommit, true);
 
     if (d->pendingSceneInspectRequestAfterRender)
         d->requestInspectScene();

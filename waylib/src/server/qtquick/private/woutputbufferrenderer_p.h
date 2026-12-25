@@ -22,6 +22,7 @@ public:
         DontConfigureSwapchain = 1,
         DontTestSwapchain = 2,
         UseCursorFormats = 4,
+        ForceRender = 8,
     };
     Q_DECLARE_FLAGS(RenderFlags, RenderFlag)
 
