@@ -139,6 +139,8 @@ set(SOURCES
 
     qtquick/wsurfaceitem.cpp
     qtquick/woutputhelper.cpp
+    qtquick/wabstractrenderwindow.cpp
+    qtquick/woutputcursorrenderwindow.cpp
     qtquick/woutputrenderwindow.cpp
     qtquick/woutputviewport.cpp
     qtquick/woutputitem.cpp
@@ -276,6 +278,8 @@ set(HEADERS
     qtquick/woutputhelper.h
     qtquick/woutputlayoutitem.h
     qtquick/wquickoutputlayout.h
+    qtquick/wabstractrenderwindow.h
+    qtquick/woutputcursorrenderwindow.h
     qtquick/woutputrenderwindow.h
     qtquick/woutputviewport.h
     qtquick/wbufferrenderer.h
@@ -365,6 +369,7 @@ set(PRIVATE_HEADERS
     kernel/private/wsurface_p.h
     kernel/private/wsubsurface_p.h
     kernel/private/wprivateaccessor_p.h
+    qtquick/private/wabstractrenderwindow_p.h
     qtquick/private/woutputviewport_p.h
     qtquick/private/wquickcoordmapper_p.h
     qtquick/private/woutputitem_p.h

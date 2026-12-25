@@ -12,6 +12,7 @@
 #include <QString>
 #include <QStringList>
 
+#include "cursorrenderpolicy.h"
 #include "modules/output-group/outputgroupmanagerinterfacev1.h"
 
 #include <woutputmanagerv1.h>
@@ -209,6 +210,7 @@ private:
     QPointer<Session> m_session;
     quint64 m_sessionGeneration = 0;
     WAYLIB_SERVER_NAMESPACE::WOutputRenderWindow *m_renderWindow = nullptr;
+    CursorRenderPolicy m_cursorRenderPolicy;
     WAYLIB_SERVER_NAMESPACE::WBackend *m_backend = nullptr;
     WAYLIB_SERVER_NAMESPACE::WXdgOutputManager *m_xwaylandOutputManager = nullptr;
     OutputGroupManagerInterfaceV1 *m_outputGroupManager = nullptr;

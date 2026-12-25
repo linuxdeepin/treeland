@@ -221,6 +221,7 @@ qt_add_qml_module(libtreeland
         modules/resource/treelandremotesource.h
         modules/resource/treelanddebugsocket.cpp
         modules/resource/treelanddebugsocket.h
+        output/cursorrenderpolicy.h
         output/output.cpp
         output/output.h
         output/backlight.h

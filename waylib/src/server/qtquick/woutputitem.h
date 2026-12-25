@@ -25,6 +25,7 @@ class WAYLIB_SERVER_EXPORT WOutputItem : public WQuickObserver, public WObject
     Q_PROPERTY(qreal devicePixelRatio READ devicePixelRatio WRITE setDevicePixelRatio NOTIFY devicePixelRatioChanged)
     Q_PROPERTY(QQmlComponent* cursorDelegate READ cursorDelegate WRITE setCursorDelegate NOTIFY cursorDelegateChanged)
     Q_PROPERTY(QList<QQuickItem*> cursorItems READ cursorItems NOTIFY cursorItemsChanged)
+    Q_PROPERTY(bool hardwareCursorEnabled READ hardwareCursorEnabled WRITE setHardwareCursorEnabled NOTIFY hardwareCursorEnabledChanged)
     QML_NAMED_ELEMENT(OutputItem)
 
 public:
@@ -46,6 +47,12 @@ public:
     void setCursorDelegate(QQmlComponent *delegate);
 
     QList<QQuickItem*> cursorItems() const;
+    bool hardwareCursorEnabled() const;
+    void setHardwareCursorEnabled(bool enabled);
+    bool requiresSoftwareCursor() const;
+    void setHardwareCursorBlocked(bool blocked);
+    void syncCursorLocks();
+    bool takeCursorFrame();
 
 Q_SIGNALS:
     void outputChanged();
@@ -54,9 +61,13 @@ Q_SIGNALS:
     void seatChanged();
     void cursorDelegateChanged();
     void cursorItemsChanged();
+    void hardwareCursorEnabledChanged();
+    void requiresSoftwareCursorChanged();
     void geometryChanged();
 
 private:
+    void updateCursorImage();
+    void updateCursorPosition();
     void classBegin() override;
     void componentComplete() override;
     void releaseResources() override;

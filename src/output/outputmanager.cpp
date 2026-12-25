@@ -1102,7 +1102,7 @@ const QList<Output *> &OutputManager::outputs() const
 
 Output *OutputManager::createNormalOutput(WAYLIB_SERVER_NAMESPACE::WOutput *output)
 {
-    Output *result = Output::create(output, ::qmlEngine(m_renderWindow), parent());
+    Output *result = Output::create(output, ::qmlEngine(m_renderWindow), m_cursorRenderPolicy, parent());
     // Session protocols publish isActive() as head.enabled, so desktop membership
     // is a configuration change. The native enabled flag is not: DPMS flips it
     // without taking the output out of the desktop.

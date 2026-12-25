@@ -14,12 +14,16 @@ OutputItem {
     property bool forceSoftwareCursor: false
 
     devicePixelRatio: output?.scale ?? devicePixelRatio
+    hardwareCursorEnabled: !forceSoftwareCursor && !screenViewport.disableHardwareLayers
+                           && !screenViewport.offscreen && !rotationAnimator.running
 
     cursorDelegate: Cursor {
         id: cursorItem
 
         required property QtObject outputCursor
-        readonly property point rawPosition: parent.mapFromGlobal(cursor.position.x, cursor.position.y)
+        readonly property point rawPosition: outputCursor.hardware || !visible
+                                             ? Qt.point(0, 0)
+                                             : parent.mapFromGlobal(cursor.position.x, cursor.position.y)
         readonly property real effectiveScale: rootOutputItem.devicePixelRatio || 1.0
 
         // Align cursor position to pixel grid to prevent blur on fractional DPR displays
@@ -34,12 +38,13 @@ OutputItem {
 
         cursor: outputCursor.cursor
         output: outputCursor.output.output
-        x: position.x - hotSpot.x
-        y: position.y - hotSpot.y
+        // Hardware motion must not dirty the main window's item tree.
+        x: outputCursor.hardware || !visible ? 0 : position.x - hotSpot.x
+        y: outputCursor.hardware || !visible ? 0 : position.y - hotSpot.y
         visible: valid && outputCursor.visible
-        OutputLayer.enabled: !outputCursor.output.forceSoftwareCursor
+        OutputLayer.enabled: visible && !outputCursor.hardware && !rootOutputItem.forceSoftwareCursor
         OutputLayer.keepLayer: true
-        OutputLayer.outputs: [screenViewport]
+        OutputLayer.outputs: outputCursor.hardware ? [] : [screenViewport]
         OutputLayer.flags: OutputLayer.Cursor
         OutputLayer.cursorHotSpot: hotSpot
 

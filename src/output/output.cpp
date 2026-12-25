@@ -3,6 +3,7 @@
 
 #include <wscopedvalue.h>
 #include "output.h"
+#include "cursorrenderpolicy.h"
 #include "desktop/desktopenvironment.h"
 #include "session/sessionoutputmanager.h"
 
@@ -58,7 +59,8 @@ QString Output::getOutputId()
     return native ? getOutputId(native->handle()) : QString();
 }
 
-Output *Output::create(WOutput *output, QQmlEngine *engine, QObject *parent)
+Output *Output::create(WOutput *output, QQmlEngine *engine, CursorRenderPolicy &cursorPolicy,
+                       QObject *parent)
 {
     auto *config = WaylandServer::instance()->globalConfig();
     auto *o = new Output(output, parent);
@@ -80,6 +82,7 @@ Output *Output::create(WOutput *output, QQmlEngine *engine, QObject *parent)
 
     auto contentItem = WaylandServer::instance()->window()->contentItem();
     outputItem->setParentItem(contentItem);
+    cursorPolicy.addOutput(outputItem);
     outputItem->setOutput(output);
     o->setOutputItem(outputItem);
 

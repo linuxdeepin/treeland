@@ -5,6 +5,8 @@
 #include <wpointer.h>
 #include "wayliblogging.h"
 #include "woutputrenderwindow.h"
+#include "woutputcursorrenderwindow.h"
+#include "wsurface.h"
 #include "woutputitem.h"
 #include "wcursorimage.h"
 #include "wsgtextureprovider.h"
@@ -156,7 +158,9 @@ public:
     QPointer<WOutput> output;
     WCursorImage *cursorImage = nullptr;
 
+    QPointer<WSurface> hardwareSurface;
     QPointer<WSurfaceItemContent> cursorSurfaceItem;
+    QMetaObject::Connection surfaceCommit;
 
     QString xcursorThemeName;
     QSize cursorSize = QSize(24, 24);
@@ -203,6 +207,25 @@ void WQuickCursorPrivate::setSurface(WSurface *surface)
 {
     W_Q(WQuickCursor);
 
+    QObject::disconnect(surfaceCommit);
+    // The plane samples the client buffer directly. WSurfaceItemContent
+    // requires a main render window and would also schedule scene updates.
+    if (qobject_cast<WOutputCursorRenderWindow *>(window)) {
+        if (hardwareSurface != surface && q->isVisible())
+            leaveOutput(output);
+        const bool changed = hardwareSurface != surface;
+        hardwareSurface = surface;
+        if (surface) {
+            if (changed && q->isVisible())
+                enterOutput(output);
+            surfaceCommit = QObject::connect(surface, &WSurface::commit, q, [this, q] {
+                updateImplicitSize();
+                Q_EMIT q->cursorImageChanged();
+            });
+            updateImplicitSize();
+        }
+        return;
+    }
     if (surface) {
         if (!cursorSurfaceItem) {
             cursorSurfaceItem = new WSurfaceItemContent(q);
@@ -222,6 +245,8 @@ void WQuickCursorPrivate::setSurface(WSurface *surface)
         }
 
         cursorSurfaceItem->setSurface(surface);
+        surfaceCommit = QObject::connect(surface, &WSurface::commit,
+                                         q, &WQuickCursor::cursorImageChanged);
         if (textureProvider)
             textureProvider->setProxy(cursorSurfaceItem->wTextureProvider());
         Q_ASSERT(!q->flags().testFlag(QQuickItem::ItemHasContents));
@@ -244,9 +269,7 @@ void WQuickCursorPrivate::enterOutput(WOutput *output)
 {
     if (!output)
         return;
-    if (!cursorSurfaceItem)
-        return;
-    auto surface = cursorSurfaceItem->surface();
+    auto *surface = q_func()->cursorSurface();
     if (!surface)
         return;
     surface->enterOutput(output);
@@ -256,9 +279,7 @@ void WQuickCursorPrivate::leaveOutput(WOutput *output)
 {
     if (!output)
         return;
-    if (!cursorSurfaceItem)
-        return;
-    auto surface = cursorSurfaceItem->surface();
+    auto *surface = q_func()->cursorSurface();
     if (!surface)
         return;
     surface->leaveOutput(output);
@@ -267,15 +288,17 @@ void WQuickCursorPrivate::leaveOutput(WOutput *output)
 void WQuickCursorPrivate::updateXCursorManager()
 {
     cursorImage->setCursorTheme(xcursorThemeName.toLatin1(), getCursorSize());
-    cursorImage->setScale(window ? window->effectiveDevicePixelRatio() : 1.0);
+    cursorImage->setScale(output ? output->scale()
+                                 : (window ? window->effectiveDevicePixelRatio() : 1.0));
 }
 
 void WQuickCursorPrivate::onImageChanged()
 {
     updateImplicitSize();
 
-    if (!cursorSurfaceItem) {
+    if (!cursorSurfaceItem && !hardwareSurface) {
         setHotSpot(cursorImage->hotSpot());
+        Q_EMIT q_func()->cursorImageChanged();
         q_func()->update();
     }
 }
@@ -309,13 +332,17 @@ void WQuickCursorPrivate::updateCursor()
     }
 
     Q_EMIT q_func()->validChanged();
+    Q_EMIT q_func()->cursorImageChanged();
 }
 
 void WQuickCursorPrivate::updateImplicitSize()
 {
     W_Q(WQuickCursor);
 
-    if (cursorSurfaceItem) {
+    if (hardwareSurface) {
+        const QSize size = hardwareSurface->size();
+        q->setImplicitSize(size.width(), size.height());
+    } else if (cursorSurfaceItem) {
         q->setImplicitSize(cursorSurfaceItem->implicitWidth(),
                            cursorSurfaceItem->implicitHeight());
     } else if (const QImage &i = cursorImage->image(); !i.isNull()) {
@@ -341,6 +368,8 @@ WQuickCursor::WQuickCursor(QQuickItem *parent)
 
 WQuickCursor::~WQuickCursor()
 {
+    if (isVisible())
+        d_func()->leaveOutput(d_func()->output);
     // `d->window` will become nullptr in ~QQuickItem
     // cleanTextureProvider in ~WQuickCursorPrivate is too late
     d_func()->cleanTextureProvider();
@@ -393,7 +422,7 @@ bool WQuickCursor::valid() const
     if (!d->cursor || !d->cursorImage)
         return false;
 
-    return d->cursorSurfaceItem
+    return d->hardwareSurface || d->cursorSurfaceItem
            ||  !WGlobal::isInvalidCursor(d->cursorImage->cursor());
 }
 
@@ -411,8 +440,8 @@ void WQuickCursor::setCursor(WCursor *cursor)
         return;
 
     if (d->cursor) {
-        Q_ASSERT(d->cursor->eventWindow() == window());
-        d->cursor->setEventWindow(nullptr);
+        if (window() && d->cursor->eventWindow() == window())
+            d->cursor->setEventWindow(nullptr);
         bool ok = QObject::disconnect(d->cursor, nullptr, this, nullptr);
         Q_ASSERT(ok);
     }
@@ -430,9 +459,8 @@ void WQuickCursor::setCursor(WCursor *cursor)
         Q_ASSERT(ok);
 
         if (isComponentComplete()) {
-            Q_ASSERT(!d->cursor->eventWindow()
-                     || d->cursor->eventWindow() == window());
-            d->cursor->setEventWindow(window());
+            if (qobject_cast<WOutputRenderWindow *>(window()))
+                d->cursor->setEventWindow(window());
             d->updateXCursorManager();
             d->updateCursor();
         }
@@ -481,6 +509,9 @@ QPointF WQuickCursor::hotSpot() const
 {
     W_DC(WQuickCursor);
 
+    if (d->hardwareSurface && d->hardwareSurface->size().width() > 0)
+        return QPointF(d->hotSpot - d->hardwareSurface->bufferOffset())
+            * (width() / d->hardwareSurface->size().width());
     if (d->cursorSurfaceItem) {
         return QPointF(d->hotSpot) * (width() / d->cursorSurfaceItem->implicitWidth());
     } else if (d->cursorImage && !d->cursorImage->image().isNull()) {
@@ -488,6 +519,18 @@ QPointF WQuickCursor::hotSpot() const
     }
 
     return {};
+}
+
+QImage WQuickCursor::cursorImage() const
+{
+    W_DC(WQuickCursor);
+    return cursorSurface() ? QImage() : d->cursorImage->image();
+}
+
+WSurface *WQuickCursor::cursorSurface() const
+{
+    W_DC(WQuickCursor);
+    return d->cursorSurfaceItem ? d->cursorSurfaceItem->surface() : d->hardwareSurface.data();
 }
 
 WOutput *WQuickCursor::output() const
@@ -507,7 +550,13 @@ void WQuickCursor::setOutput(WOutput *newOutput)
         d->leaveOutput(d->output);
     }
 
+    if (d->output)
+        disconnect(d->output, SIGNAL(scaleChanged()), this, SLOT(updateXCursorManager()));
     d->output = newOutput;
+    if (newOutput)
+        connect(newOutput, SIGNAL(scaleChanged()), this, SLOT(updateXCursorManager()));
+    if (isComponentComplete())
+        d->updateXCursorManager();
     Q_EMIT outputChanged();
 }
 
@@ -523,9 +572,8 @@ void WQuickCursor::componentComplete()
     W_D(WQuickCursor);
 
     if (d->cursor) {
-        Q_ASSERT(!d->cursor->eventWindow()
-                 || d->cursor->eventWindow() == window());
-        d->cursor->setEventWindow(window());
+        if (qobject_cast<WOutputRenderWindow *>(window()))
+            d->cursor->setEventWindow(window());
         d->updateXCursorManager();
         d->updateCursor();
     }
@@ -537,7 +585,7 @@ void WQuickCursor::itemChange(ItemChange change, const ItemChangeData &data)
 {
     W_D(WQuickCursor);
     if (change == ItemSceneChange) {
-        if (d->cursor)
+        if (d->cursor && qobject_cast<WOutputRenderWindow *>(data.window))
             d->cursor->setEventWindow(data.window);
     } else if (change == ItemDevicePixelRatioHasChanged) {
         d->updateXCursorManager();

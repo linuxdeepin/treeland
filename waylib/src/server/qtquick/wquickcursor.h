@@ -70,6 +70,8 @@ public:
     void setSourceSize(const QSize &size);
 
     QPointF hotSpot() const;
+    QImage cursorImage() const;
+    WSurface *cursorSurface() const;
 
     WOutput *output() const;
     void setOutput(WOutput *newOutput);
@@ -81,6 +83,7 @@ Q_SIGNALS:
     void sourceSizeChanged();
     void currentRenderWindowChanged();
     void hotSpotChanged();
+    void cursorImageChanged();
     void outputChanged();
 
 private Q_SLOTS:

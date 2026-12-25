@@ -23,6 +23,7 @@ Q_MOC_INCLUDE(<woutputitem.h>)
 Q_MOC_INCLUDE("outputconfig.hpp")
 
 struct wlr_output;
+class CursorRenderPolicy;
 
 WAYLIB_SERVER_BEGIN_NAMESPACE
 class WOutput;
@@ -80,7 +81,8 @@ public:
                      // unknown reason; settings remain unchanged
     };
 
-    static Output *create(WOutput *output, QQmlEngine *engine, QObject *parent = nullptr);
+    static Output *create(WOutput *output, QQmlEngine *engine, CursorRenderPolicy &cursorPolicy,
+                          QObject *parent = nullptr);
     static Output *createCopy(WOutput *output,
                               Output *proxy,
                               QQmlEngine *engine,

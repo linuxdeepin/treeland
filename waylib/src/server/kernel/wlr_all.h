@@ -135,6 +135,7 @@ extern "C" {
 #include <wlr/util/edges.h>
 #include <wlr/util/log.h>
 #include <wlr/util/region.h>
+#include <wlr/util/transform.h>
 #include <wlr/xcursor.h>
 
 // "namespace" is a C++ keyword; wlr_layer_surface_v1 uses it as a field name.
