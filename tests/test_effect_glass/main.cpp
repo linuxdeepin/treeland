@@ -88,7 +88,14 @@ private:
             return {};
 
         QSignalSpy spy(result.data(), &QQuickItemGrabResult::ready);
-        spy.wait(5000);
+        // grabToImage() only requests a frame, it never drives one. Render the
+        // output ourselves, like the other rendering tests do, so the grab's
+        // sync/render jobs actually run.
+        auto *vp = m_window ? m_window->findChild<WOutputViewport *>(QStringLiteral("outputViewport")) : nullptr;
+        if (vp)
+            vp->render(true);
+        if (spy.count() == 0)
+            spy.wait(5000);
         return result->image();
     }
 

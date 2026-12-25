@@ -14,6 +14,17 @@ event、生产对象状态或渲染读回中取得可观察结果。CTest 负责
 Accounts fixture 使用 NSS 中实际存在的账户：默认优先 UID 1000，不存在时使用运行账户。
 `TREELAND_PROTOCOL_TEST_USE_RUNNING_ACCOUNT=1` 始终选择运行账户。UID、用户名、GID 和
 home 保持一致，因为真实 DConfig 服务还会独立检查目标 UID 是否存在，不能仅在 Accounts mock 中虚构用户。
+账户解析统一在 `TestEnvironment::protocolTestAccount()`，Accounts mock 与下面的 bootstrap 会话共用同一结果。
+
+bootstrap 桌面会话的用户名始终保持字面量 `dde`（greeter、ddm 与 scene 代码用它识别登录前哨兵会话）。
+若 NSS 中没有 `dde` 账户（打包容器即如此），只把该会话的 uid 替换为 `protocolTestAccount()` 的 uid；
+若它恰好等于运行账户 uid 则改用 `nobody`，以免与测试自己创建的会话冲突。生产路径仍通过
+`getpwnam("dde")` 解析，不受影响。
+
+`TestEnvironment::startServices()` 还会确保每个测试进程有私有的 `XDG_RUNTIME_DIR`：继承值缺失或不可写时，
+在 `TMPDIR` 或 `/tmp` 下创建 0700 的临时目录并注入环境变量，避免容器内多个测试共享
+`/tmp/runtime-root` 争抢 `wayland-0.lock`。该目录由 `TestEnvironment::exitProcess()` 在退出前删除。
+Xwayland 的 X11 socket 仍固定在 `/tmp/.X11-unix`，因此 Debian 打包时串行运行 ctest。
 
 ## 总体数据流
 
@@ -74,12 +85,13 @@ sequenceDiagram
     M->>H: queued callback 读取 wrapper/seat/output/QML 状态
     H-->>C: POD 结果
     C->>C: 断言真实生产结果后退出
-    M->>M: join pthread，_Exit(result)
+    M->>M: join pthread，exitProcess(result)
 ```
 
-入口的 `_Exit(result)` 是有意的：Treeland 的进程级 QML singleton 关闭顺序不属于
-单协议语义，直接析构会触发与测试无关的 compositor shutdown 路径。所有测试由独立进程运行，
-所以这不会污染下一条测试。
+入口的 `TestEnvironment::exitProcess(result)`（内部执行 `std::_Exit(result)`）是有意的：
+Treeland 的进程级 QML singleton 关闭顺序不属于单协议语义，直接析构会触发与测试无关的
+compositor shutdown 路径。退出前它只清理测试进程自己创建的私有 `XDG_RUNTIME_DIR`。
+所有测试由独立进程运行，所以这不会污染下一条测试。
 
 ## 临时 CI 服务模拟
 

@@ -39,7 +39,7 @@ ctest --preset ci
 
 - 日常开发优先用 `ci` preset：它对齐 CI 的 `-Wall -Wextra -Werror` 编译选项，能在本地提前发现会导致 CI 失败的告警。`CMakePresets.json` 里其他 preset：`default`、`clang`、`ci-clang`。
 - `WITH_SUBMODULE_WAYLIB=ON|OFF` 选择使用子模块 waylib 还是系统 waylib，默认偏好 `ON`。
-- 协议测试在 `BUILD_TESTING=ON`（默认值）时构建，用 `ctest --test-dir build -L protocols` 运行。`BUILD_TESTING=OFF` 时 `tests/` 整棵树都不配置；`debian/rules` 固定传 `-DBUILD_TESTING=OFF`，并用空的 `override_dh_auto_test` 跳过测试步骤（`cmake+ninja` 构建系统不探测目标，会无条件执行 `ninja test`），所以 deb 构建既不编译也不运行测试。**单测只在 CI 里跑**：deepin CI 用 `apt-get build-dep --build-profiles=pkg.treeland.check .` 装齐测试依赖（`debian/control` 中 4 个测试专用依赖挂在该 profile 上），再 `cmake -DBUILD_TESTING=ON` + `ctest`；Arch CI 跑 `ctest --preset ci`。`TREELAND_ENABLE_GPU_PROTOCOL_TESTS`（DMA-BUF 渲染器）默认 `OFF`；需要 `/dev/uinput` 或 `dde-seatd` 的用例始终会构建，运行时自动 skip。
+- 协议测试在 `BUILD_TESTING=ON`（默认值）时构建，用 `ctest --test-dir build -L protocols` 运行。`BUILD_TESTING=OFF` 时 `tests/` 整棵树都不配置。**单测在 deb 打包时也会跑**：`debian/rules` 只显式打开 `BUILD_TREELAND_EXAMPLES=ON`，其余用上游默认值，于是 `dh_auto_test` 的 `ninja test` 串行执行整套 ctest（`CTEST_OUTPUT_ON_FAILURE=1`；串行是因为协议套件每条用例都要起一个完整 compositor，并发会让 `test_treeland_output_group_manager_v1` 偶发失败）；`DEB_BUILD_OPTIONS=nocheck` 仍可照常跳过。所以 `debian/control` 的 `Build-Depends` 必须无条件包含测试依赖（`dbus-daemon`、`dde-dconfig-daemon`、chameleon 样式模块等），`apt-get build-dep` 不带任何 build profile 即可装齐。CI 侧：deepin CI 在容器里跑 `dpkg-buildpackage -uc -us -b`（因而同样会跑测试），Arch CI 配置构建后跑 `ctest --preset ci`。`TREELAND_ENABLE_GPU_PROTOCOL_TESTS`（DMA-BUF 渲染器）默认 `OFF`；需要 `/dev/uinput` 或 `dde-seatd` 的用例始终会构建，运行时自动 skip。
 
 Debug 构建（`-DCMAKE_BUILD_TYPE=Debug`）、安装到 `/usr`、全部配置选项与常见问题见 `.agents/skills/treeland-build/SKILL.md`。
 

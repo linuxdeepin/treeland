@@ -8,6 +8,10 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: linuxdeepin/deepin:crimson
+      # dh_auto_test now runs the full ctest suite serially in this container.
+      # Every protocol test boots a compositor that mmaps shared memory: the
+      # serial run peaks at ~39 MB, but running the suite in parallel under the
+      # default 64m size made tests die with SIGBUS. Keep ample headroom.
       options: --shm-size=256m
     steps:
       - uses: actions/checkout@v4
@@ -150,11 +154,12 @@ jobs:
           awk '/^Build-Depends:/{f=1} f && !/^Build-Depends:/ && !/^[ \t]/{exit} f{print}' \
             debian/control
 
-          # Install all treeland build dependencies, including the test-only ones
-          # attached to the pkg.treeland.check profile.
-          apt-get build-dep -y --build-profiles=pkg.treeland.check .
+          # Install all treeland build dependencies. debian/control no longer
+          # tags any of them with a build profile, so the plain form installs
+          # the test dependencies too -- the deb build now runs the suite.
+          apt-get build-dep -y .
 
-      - name: Build treeland (compile only, no packaging)
+      - name: Build treeland and run its test suite (no packaging)
         run: |
           set -eux
 
@@ -183,7 +188,7 @@ jobs:
           fi
 
           dpkg-buildpackage -uc -us -b
-          echo "✅ treeland built successfully (build only, no package artifacts)!"
+          echo "✅ treeland built and tested successfully (build only, no package artifacts)!"
 
       - name: Collect deb artifacts
         run: |

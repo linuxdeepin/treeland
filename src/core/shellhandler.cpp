@@ -63,6 +63,8 @@
 #include <functional>
 #include <optional>
 
+#include <unistd.h>
+
 WAYLIB_SERVER_USE_NAMESPACE
 
 const QLatin1String PRIVILEGED_OVERLAY_TAG("org.deepin.treeland.privileged-overlay");
@@ -694,8 +696,30 @@ void ShellHandler::onXdgPopupSurfaceRemoved(WXdgPopupSurface *surface)
 }
 
 #ifndef DISABLE_XWAYLAND
+static bool isXwmNoFocusWindow(WXWaylandSurface *surface)
+{
+    const auto *handle = surface->handle();
+    if (!handle || !handle->override_redirect || handle->pid != getpid())
+        return false;
+    // xwm_create_no_focus_window() creates a 1x1 override-redirect sentinel at
+    // (-100, -100) on the compositor's own XWM connection and never sets any
+    // title or class on it. Match exactly that window so other internal or
+    // client surfaces keep the normal path.
+    if (handle->x != -100 || handle->y != -100
+        || handle->width != 1 || handle->height != 1)
+        return false;
+    return surface->title().isEmpty() && surface->appId().isEmpty();
+}
+
 void ShellHandler::onXWaylandSurfaceAdded(WXWaylandSurface *surface)
 {
+    // The XWM no_focus_window is a focus sentinel, not a client window: it
+    // must not take part in app-id resolution or get a SurfaceWrapper.
+    if (isXwmNoFocusWindow(surface)) {
+        qCDebug(lcTlShell) << "Ignoring XWM no_focus_window:"
+                           << surface << "window_id=" << surface->handle()->window_id;
+        return;
+    }
     QObject::connect(surface, &WXWaylandSurface::associated,
                          this,
                          [this, surface = QPointer<WXWaylandSurface>(surface)] {
