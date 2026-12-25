@@ -5,7 +5,7 @@
 # $DATADIR/bash-completion/completions/treeland-debug; for a build-tree copy,
 # `source tools/treeland-debug/completions/treeland-debug`.
 #
-# The word lists mirror debugCommandNames()/firstArgumentCandidates() in
+# The word lists mirror debugCommandNames()/fixedArgumentCandidates() in
 # tools/treeland-debug/debughelpers.cpp; testCompletionScriptsMatchCommandTable()
 # compares them and fails when one side was changed without the other. The `log`
 # category list is not spelled out here: it is read from
@@ -15,19 +15,65 @@
 # offered for a command line that rejects them (the REPL completes those itself).
 _treeland_debug_commands='tree cursor windows window clients idle shortcuts log scene
     activate close minimize maximize fullscreen move resize workspace move-cursor
-    event screenshot top events watch login unlock no-auth listen debug help shell'
+    event screenshot damage buffernodes top events watch login unlock no-auth listen
+    debug help shell'
 
-# The fixed first argument of the commands that have one; every other command
-# takes a window id, a coordinate or a path, which the shell already completes.
-_treeland_debug_first_arg()
+# The fixed words that may follow the words already typed, one rule per line as
+# `<path>|<words>`. The path starts at the command verb; `*` stands for exactly
+# one free-form argument and a trailing `**` for any number of them. Mirrors
+# fixedArgumentCandidates() in debughelpers.cpp.
+_treeland_debug_fixed_table='
+event|motion button scroll key
+event button|left right middle
+event button *|press release click
+event key *|press release tap
+screenshot|output window
+screenshot output **|--compose --layer
+damage|highlight tracking record stop
+damage highlight|on off color outline-color fade
+damage tracking|on off
+debug|on off status
+log|reset show
+listen|--port --host
+login *|--password-stdin
+'
+
+# Prints the fixed words that may follow the given typed words (the command verb
+# first, then every complete argument), or nothing when the next word is
+# free-form. Mirrors fixedArgumentCandidates() in debughelpers.cpp.
+_treeland_debug_fixed_args()
 {
-    case $1 in
-    event) echo 'motion button scroll key' ;;
-    screenshot) echo 'output window' ;;
-    debug) echo 'on off status' ;;
-    log) echo 'reset show' ;;
-    listen) echo '--port --host' ;;
-    esac
+    local -a words=("$@")
+    local line path candidates i count tail match
+    local -a rule
+    while IFS='|' read -r path candidates; do
+        [ -n "$path" ] || continue
+        read -r -a rule <<<"$path"
+        count=${#rule[@]}
+        tail=0
+        if [ "$count" -gt 0 ] && [ "${rule[count - 1]}" = '**' ]; then
+            tail=1
+            count=$((count - 1))
+        fi
+        if [ "$tail" -eq 0 ] && [ "${#words[@]}" -ne "$count" ]; then
+            continue
+        fi
+        if [ "${#words[@]}" -lt "$count" ]; then
+            continue
+        fi
+        match=1
+        for ((i = 0; i < count; ++i)); do
+            if [ "${rule[i]}" = '*' ] || [ "${rule[i]}" = "${words[i]}" ]; then
+                continue
+            fi
+            match=0
+            break
+        done
+        if [ "$match" -eq 1 ]; then
+            echo "$candidates"
+            return 0
+        fi
+    done <<<"$_treeland_debug_fixed_table"
 }
 
 # The level names `log <category> <level>` accepts (warn is warning).
@@ -73,12 +119,14 @@ _treeland_debug()
     local cur=${COMP_WORDS[COMP_CWORD]}
     if [ "$COMP_CWORD" -le 1 ]; then
         COMPREPLY=($(compgen -W "$_treeland_debug_commands" -- "$cur"))
-    elif [ "${COMP_WORDS[1]}" = log ]; then
+        return
+    fi
+    if [ "${COMP_WORDS[1]}" = log ]; then
         # `log` takes reset, a category or the start of a single rule, and after a
         # category a level. After reset comes a rule expression, which has no list
         # to offer.
         if [ "$COMP_CWORD" -eq 2 ]; then
-            COMPREPLY=($(compgen -W "$(_treeland_debug_first_arg log) $(_treeland_debug_categories)" -- "$cur"))
+            COMPREPLY=($(compgen -W "$(_treeland_debug_fixed_args log) $(_treeland_debug_categories)" -- "$cur"))
             COMPREPLY+=($(_treeland_debug_rule_candidates "$cur"))
         else
             case ${COMP_WORDS[2]} in
@@ -87,9 +135,10 @@ _treeland_debug()
             *) COMPREPLY=($(compgen -W "$_treeland_debug_levels" -- "$cur")) ;;
             esac
         fi
-    else
-        COMPREPLY=($(compgen -W "$(_treeland_debug_first_arg "${COMP_WORDS[1]}")" -- "$cur"))
+        return
     fi
+    local -a typed=("${COMP_WORDS[@]:1:COMP_CWORD-1}")
+    COMPREPLY=($(compgen -W "$(_treeland_debug_fixed_args "${typed[@]}")" -- "$cur"))
 }
 
 complete -o default -F _treeland_debug treeland-debug

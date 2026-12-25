@@ -430,6 +430,8 @@ QStringList debugCommandNames()
         QStringLiteral("move-cursor"),
         QStringLiteral("event"),
         QStringLiteral("screenshot"),
+        QStringLiteral("damage"),
+        QStringLiteral("buffernodes"),
         QStringLiteral("top"),
         QStringLiteral("events"),
         QStringLiteral("watch"),
@@ -447,49 +449,105 @@ QStringList debugCommandNames()
     };
 }
 
+// The words that may follow @p typedWords: the command verb plus every argument
+// already on the line, without the word being completed ({"damage"} for
+// `damage <TAB>`, {"damage", "highlight"} for `damage highlight <TAB>`). The
+// result is empty when the next word is free-form - a window id, a coordinate, a
+// path, a key name, a color or a duration - or when the command takes no further
+// argument. The shell completion scripts spell these words out too, so
+// testCompletionScriptsMatchCommandTable() compares them with this function.
+QStringList fixedArgumentCandidates(const QStringList &typedWords)
+{
+    if (typedWords.isEmpty())
+        return {};
+    const QString &command = typedWords.first();
+    if (typedWords.size() == 1) {
+        if (command == QLatin1String("event"))
+            return { QStringLiteral("motion"), QStringLiteral("button"),
+                     QStringLiteral("scroll"), QStringLiteral("key") };
+        if (command == QLatin1String("screenshot"))
+            return { QStringLiteral("output"), QStringLiteral("window") };
+        if (command == QLatin1String("damage"))
+            return { QStringLiteral("highlight"), QStringLiteral("tracking"),
+                     QStringLiteral("record"), QStringLiteral("stop") };
+        if (command == QLatin1String("debug"))
+            return { QStringLiteral("on"), QStringLiteral("off"), QStringLiteral("status") };
+        if (command == QLatin1String("log"))
+            return { QStringLiteral("reset"), QStringLiteral("show") };
+        if (command == QLatin1String("listen"))
+            return { QStringLiteral("--port"), QStringLiteral("--host") };
+        return {};
+    }
+    const QString &second = typedWords.at(1);
+    if (command == QLatin1String("event")) {
+        // `event button <btn> [action]` and `event key <key> [action]`: the
+        // button/key name is free-form, so the action words follow whatever was
+        // typed for it.
+        if (second == QLatin1String("button")) {
+            if (typedWords.size() == 2)
+                return { QStringLiteral("left"), QStringLiteral("right"),
+                         QStringLiteral("middle") };
+            if (typedWords.size() == 3)
+                return { QStringLiteral("press"), QStringLiteral("release"),
+                         QStringLiteral("click") };
+        } else if (second == QLatin1String("key") && typedWords.size() == 3) {
+            return { QStringLiteral("press"), QStringLiteral("release"),
+                     QStringLiteral("tap") };
+        }
+        return {};
+    }
+    if (command == QLatin1String("screenshot") && second == QLatin1String("output"))
+        return { QStringLiteral("--compose"), QStringLiteral("--layer") };
+    if (command == QLatin1String("log")) {
+        if (second == QLatin1String("show")) {
+            if (typedWords.size() == 2)
+                return logCategoryCandidates();
+            return {};
+        }
+        if (second == QLatin1String("reset"))
+            return {};
+        if (typedWords.size() == 2)
+            return logLevelCandidates();
+        return {};
+    }
+    if (command == QLatin1String("login") && typedWords.size() == 2)
+        return { QStringLiteral("--password-stdin") };
+    if (command == QLatin1String("damage")) {
+        if (typedWords.size() == 2 && second == QLatin1String("highlight"))
+            return { QStringLiteral("on"), QStringLiteral("off"),
+                     QStringLiteral("color"), QStringLiteral("outline-color"),
+                     QStringLiteral("fade") };
+        if (typedWords.size() == 2 && second == QLatin1String("tracking"))
+            return { QStringLiteral("on"), QStringLiteral("off") };
+    }
+    return {};
+}
+
 // The commands whose first argument is a fixed set of words. Every other command
 // takes a window id, a coordinate or a path, which completion cannot guess.
 QStringList firstArgumentCandidates(const QString &command)
 {
-    if (command == QLatin1String("event"))
-        return { QStringLiteral("motion"), QStringLiteral("button"),
-                 QStringLiteral("scroll"), QStringLiteral("key") };
-    if (command == QLatin1String("screenshot"))
-        return { QStringLiteral("output"), QStringLiteral("window") };
-    if (command == QLatin1String("debug"))
-        return { QStringLiteral("on"), QStringLiteral("off"), QStringLiteral("status") };
-    if (command == QLatin1String("log"))
-        return { QStringLiteral("reset"), QStringLiteral("show") };
-    if (command == QLatin1String("listen"))
-        return { QStringLiteral("--port"), QStringLiteral("--host") };
-    return {};
+    return fixedArgumentCandidates({ command });
 }
 
 QStringList completionCandidates(const QStringList &words)
 {
     const QString prefix = words.isEmpty() ? QString() : words.last();
-    // Word 0 is the command and word 1 its first argument; anything deeper is a
-    // window id, a coordinate or a path, which has nothing to offer - `log` is
-    // the one command with a second word of its own (the level).
+    // Word 0 is the command and the rest are its arguments; fixedArgumentCandidates()
+    // knows every fixed word on that path, and `log` adds its categories and
+    // rules on top of its own first words.
     QStringList source;
     if (words.size() <= 1) {
         source = debugCommandNames();
-    } else if (words.size() == 2) {
-        source = firstArgumentCandidates(words.first());
-        if (words.first() == QLatin1String("log")) {
+    } else {
+        const QStringList typed = words.mid(0, words.size() - 1);
+        source = fixedArgumentCandidates(typed);
+        if (typed.size() == 1 && typed.first() == QLatin1String("log")) {
             source += logCategoryCandidates();
             // A single rule such as `log treeland.input.debug=true` is one word, so
             // the type and the value are completed inside it, not as the next word.
             source += logRuleCandidates(prefix);
         }
-    } else if (words.size() == 3 && words.first() == QLatin1String("log")
-               && words.at(1) == QLatin1String("show")) {
-        // `log show <category>` — offer categories as the second argument.
-        source = logCategoryCandidates();
-    } else if (words.size() == 3 && words.first() == QLatin1String("log")
-               && words.at(1) != QLatin1String("reset") && words.at(1) != QLatin1String("show")) {
-        // `log <category> ` takes a level; after `reset` comes no argument at all.
-        source = logLevelCandidates();
     }
     QStringList result;
     for (const QString &candidate : source) {

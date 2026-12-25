@@ -249,18 +249,24 @@ QString mergeLogRules(const QString &current, const QString &added);
 // (tests/test_treeland_debug) fails until they agree.
 QStringList debugCommandNames();
 
+// The fixed words that may follow @p typedWords: the command verb plus every
+// argument already typed, without the word being completed. Empty when the next
+// word is free-form (window id, coordinate, key name, path, color, duration) or
+// the command takes no further argument. `log` adds its category list on top,
+// see logCategoryCandidates(). The shell completion scripts spell these words out,
+// so testCompletionScriptsMatchCommandTable() compares them with this function.
+QStringList fixedArgumentCandidates(const QStringList &typedWords);
+
 // The fixed first argument of the commands that have one (a category list, a
-// level or a window id is free-form and left alone). `log` adds its category
-// list on top, see logCategoryCandidates(). The shell completion scripts spell
-// these words out, so testCompletionScriptsMatchCommandTable() compares them with
-// this function.
+// level or a window id is free-form and left alone). Equivalent to
+// fixedArgumentCandidates({ command }).
 QStringList firstArgumentCandidates(const QString &command);
 
 // Completes the last word of a REPL line. @p words holds every word already
 // typed, the partial one included ("event " passes {"event", ""}). Only the
-// verb and a command's fixed arguments are completed; deeper arguments stay
-// free-form because they are window ids, key names, paths or logging rules - the
-// one exception is a single `log` rule, whose type and value are completed inside
+// verb and a command's fixed words are completed; free-form arguments stay alone
+// because they are window ids, key names, paths or logging rules - the one
+// exception is a single `log` rule, whose type and value are completed inside
 // the word being typed.
 QStringList completionCandidates(const QStringList &words);
 
