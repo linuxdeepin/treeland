@@ -4,11 +4,31 @@
 # Fish completion for treeland-debug. Installed as
 # $DATADIR/fish/vendor_completions.d/treeland-debug.fish.
 #
-# The word lists mirror debugCommandNames()/firstArgumentCandidates() in
+# The word lists mirror debugCommandNames()/fixedArgumentCandidates() in
 # tools/treeland-debug/debughelpers.cpp; testCompletionScriptsMatchCommandTable()
 # compares them and fails when one side was changed without the other. The `log`
 # category list is not spelled out here: it is read from
 # treeland-debug-categories.txt next to this file, the same list the REPL embeds.
+
+# The fixed words that may follow the words already typed, one rule per line as
+# `<path>|<words>`. The path starts at the command verb; `*` stands for exactly
+# one free-form argument and a trailing `**` for any number of them. Mirrors
+# fixedArgumentCandidates() in debughelpers.cpp.
+set -g _treeland_debug_fixed_table '
+event|motion button scroll key
+event button|left right middle
+event button *|press release click
+event key *|press release tap
+screenshot|output window
+screenshot output **|--compose --layer
+damage|highlight tracking record stop
+damage highlight|on off color outline-color fade
+damage tracking|on off
+debug|on off status
+log|reset show
+listen|--port --host
+login *|--password-stdin
+'
 
 complete -c treeland-debug -n '__fish_use_subcommand' -a tree -d 'Print the complete window tree'
 complete -c treeland-debug -n '__fish_use_subcommand' -a cursor -d 'Print the cursor position'
@@ -30,6 +50,8 @@ complete -c treeland-debug -n '__fish_use_subcommand' -a workspace -d 'Move a wi
 complete -c treeland-debug -n '__fish_use_subcommand' -a move-cursor -d 'Move the cursor'
 complete -c treeland-debug -n '__fish_use_subcommand' -a event -d 'Inject an input event'
 complete -c treeland-debug -n '__fish_use_subcommand' -a screenshot -d 'Capture an output or a window'
+complete -c treeland-debug -n '__fish_use_subcommand' -a damage -d 'Control the damage overlay and frame recording'
+complete -c treeland-debug -n '__fish_use_subcommand' -a buffernodes -d 'Dump the backdrop blitter texture cache'
 complete -c treeland-debug -n '__fish_use_subcommand' -a top -d 'Live window table'
 complete -c treeland-debug -n '__fish_use_subcommand' -a events -d 'Live input event stream'
 complete -c treeland-debug -n '__fish_use_subcommand' -a watch -d 'Watch one window'
@@ -41,10 +63,10 @@ complete -c treeland-debug -n '__fish_use_subcommand' -a debug -d 'Read or write
 complete -c treeland-debug -n '__fish_use_subcommand' -a help -d 'Show the command reference'
 complete -c treeland-debug -n '__fish_use_subcommand' -a shell -d 'Start the interactive REPL'
 
-# The fixed first argument of the commands that have one.
-complete -c treeland-debug -n '__fish_seen_subcommand_from event' -a 'motion button scroll key'
-complete -c treeland-debug -n '__fish_seen_subcommand_from screenshot' -a 'output window'
-complete -c treeland-debug -n '__fish_seen_subcommand_from debug' -a 'on off status'
+# The fixed words of a path, resolved from the table above at completion time.
+# `log` and `listen` keep their own lines below for categories, single rules,
+# levels and options; the helper leaves those two to them.
+complete -c treeland-debug -a '(__treeland_debug_fixed_args)'
 # `log` takes reset, a category or the start of a single rule, and after a
 # category a level. `-f` keeps fish from offering the files of the current
 # directory on top of those words. reset stays on offer past the first argument
@@ -119,4 +141,48 @@ function __treeland_debug_log_levels
             return
     end
     echo error warning warn info debug
+end
+
+# Prints the fixed words that may follow the given typed words (the command verb
+# first, then every complete argument), or nothing when the next word is
+# free-form. Mirrors fixedArgumentCandidates() in debughelpers.cpp.
+function __treeland_debug_fixed_args
+    set -l typed (commandline -opc)
+    if test (count $typed) -ge 1
+        set -e typed[1]
+    end
+    if test (count $typed) -ge 1; and contains -- $typed[1] log listen
+        return
+    end
+    for line in (string split \n -- $_treeland_debug_fixed_table)
+        set -l parts (string split -m 1 '|' -- $line)
+        test (count $parts) -eq 2; or continue
+        set -l rule (string split ' ' -- $parts[1])
+        set -l candidates $parts[2]
+        set -l count (count $rule)
+        set -l tail 0
+        if test $count -gt 0; and test "$rule[$count]" = '**'
+            set tail 1
+            set count (math $count - 1)
+        end
+        if test $tail -eq 0; and test (count $typed) -ne $count
+            continue
+        end
+        if test (count $typed) -lt $count
+            continue
+        end
+        set -l match 1
+        for i in (seq $count)
+            set -l part $rule[$i]
+            if test "$part" = '*'; or test "$part" = "$typed[$i]"
+                continue
+            end
+            set match 0
+            break
+        end
+        if test $match -eq 1
+            string split ' ' -- $candidates
+            return
+        end
+    end
 end

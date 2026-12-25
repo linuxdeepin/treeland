@@ -40,14 +40,27 @@ command line. Debian packaging installs the zsh files to
 | zsh | `$DATADIR/zsh/site-functions/_treeland-debug` |
 | fish | `$DATADIR/fish/vendor_completions.d/treeland-debug.fish` |
 
-They complete the command verbs, the fixed first argument of `event`,
-`screenshot`, `debug` and `listen`, and `log`: after `log` they offer `reset` and
-the compositor logging categories, after a category the level words, and inside a
-single rule the type and then the value -- `log treeland.input.d` finishes as
-`treeland.input.debug=`, and the `=t` after it as `=true`. Every other argument
-is a window id, a coordinate or a path, which the shell already completes. A build-tree copy can
-be used directly -- `source tools/treeland-debug/completions/treeland-debug` in
-bash, or add `tools/treeland-debug/completions` to `$fpath` in zsh.
+They complete the command verbs and every fixed word `parseCommand()` accepts
+after them, keeping the list in one `_treeland_debug_fixed_table` per script so
+the three stay easy to compare:
+
+- `event motion|button|scroll|key`: after `button` the buttons `left|right|middle`
+  and then `press|release|click`; after `key` (and its key name) `press|release|tap`.
+- `screenshot output`: `--compose` and `--layer`; `window` takes a window id and a path.
+- `damage highlight`: `on|off`, `color`, `outline-color`, `fade`;
+  `damage tracking`: `on|off`; `damage` itself offers `highlight`, `tracking`,
+  `record` and `stop`; `buffernodes` takes a directory path.
+- `debug`: `on|off|status`; `listen`: `--port` and `--host`.
+- `login`: `--password-stdin` after the user name.
+- `log`: `reset` and the compositor logging categories; after a category the level
+  words; inside a single rule the type and then the value --
+  `log treeland.input.d` finishes as `treeland.input.debug=`, and the `=t` after
+  it as `=true`.
+
+Every other argument is a window id, a coordinate or a path, which the shell
+already completes. A build-tree copy can be used directly --
+`source tools/treeland-debug/completions/treeland-debug` in bash, or add
+`tools/treeland-debug/completions` to `$fpath` in zsh.
 
 The `log` categories are not spelled out in the four places that complete them:
 `completions/treeland-debug-categories.txt` is installed next to each script and
@@ -66,8 +79,9 @@ the REPL, because shell mode completes on its own (see
 
 The three files are written by hand, so `tests/test_treeland_debug` reads them
 back and compares them with the command table (`testCompletionScriptsMatchCommandTable`).
-Adding or renaming a command, or changing its first argument, without editing
-them fails that test -- the completion cannot go stale unnoticed. For `log` the
+Adding or renaming a command, or changing its fixed arguments at any depth, without
+editing the scripts and `fixedArgumentCandidates()` in `debughelpers.cpp` fails
+that test -- the completion cannot go stale unnoticed. For `log` the
 same test checks what can be checked from the text alone: that each script points
 at the category file rather than carrying a copy, that the level words
 `parseLogLevel()` accepts are all spelled out, and that the zsh script does not
@@ -688,9 +702,9 @@ treeland> exit
 REPL tells you to run it as a one-shot command instead of escalating a polkit
 prompt from inside the shell.
 
-Tab completes the command verb and the fixed first argument of `event`,
-`screenshot`, `debug` and `listen`; a keypress is read one at a time, so the
-completion arrives before the line ends. Up/Down recall earlier lines, Ctrl+C
+Tab completes the command verb and the fixed words of `event`, `screenshot`,
+`damage`, `debug`, `listen` and `login` at any depth; a keypress is read one at a
+time, so the completion arrives before the line ends. Up/Down recall earlier lines, Ctrl+C
 discards the line at the prompt (and still interrupts a live view), Ctrl+D ends
 the session. A piped stdin (`echo windows | treeland-debug shell`) has no Tab to
 act on, so it keeps reading plain lines.
@@ -861,6 +875,7 @@ environment variable is required.
 | `damage highlight color <#aarrggbb\|#rrggbb\|name>` | Solid fill for the **flush** damage: scene content that changed and must be repainted. Default red `#80ff0000`. |
 | `damage highlight outline-color <color>` | Hollow 2px outline for the **render** damage: what the GPU actually repaints, i.e. flush damage plus buffer-age compensation. Default blue `#800000ff`. |
 | `damage highlight fade <ms>` | How long a damage rectangle stays visible (default 500 ms). |
+| `damage tracking on\|off` | Enable or disable damage tracking for this session. |
 | `damage record <output> <directory>` | Record every committed frame from one output as PNG, with sidecar JSON containing the frame sequence, timestamp, buffer size, damage regions in buffer-pixel coordinates, and capture error (if any). |
 | `damage stop` | Stop an active recording from another `treeland-debug` process. |
 
@@ -969,7 +984,7 @@ and `exit`. This is the *shell* mode; running a single command on the command
 line is the *non-shell* mode. Like an ssh login banner, it names the socket the
 session reads as soon as it starts, so a shell attached to another instance does
 not look like your own desktop. Tab completes the command verb and its fixed
-first argument, Up/Down recall earlier lines, and Ctrl+C discards the line at
+words at any depth, Up/Down recall earlier lines, and Ctrl+C discards the line at
 the prompt.
 
 ### HTTP / WebSocket server mode
