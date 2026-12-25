@@ -1971,17 +1971,21 @@ void WOutputRenderWindow::attach(WOutputViewport *output)
         // On hot-unplug WBackend deletes WOutput from the native destroy
         // callback; ~WOutput::teardown() drops this owner group before
         // wlr_output_finish asserts empty frame/needs_frame lists.
-        // Only render the output whose frame event fired. detach() drops
-        // this helper's listener, so the callback never runs on a helper
-        // that is already scheduled for deletion.
-        woutput->listeners(owner)->add(&wlrOut->events.frame, newOutput, [d, newOutput] {
-            // Maybe trigger by animator
-            if (newOutput->sceneNeedsInspectWhenFrame) {
-                newOutput->sceneNeedsInspectWhenFrame = false;
-                d->inspectSceneAndScheduleFrames(newOutput);
-            }
+        // One frame listener per WOutput; an output can briefly have more
+        // than one viewport helper during replacement, so render every
+        // helper currently attached to this output.
+        woutput->listeners(owner)->add(&wlrOut->events.frame, this, [d, wlrOut] {
+            for (auto *helper : std::as_const(d->outputs)) {
+                if (helper->output() != wlrOut)
+                    continue;
+                // Maybe trigger by animator
+                if (helper->sceneNeedsInspectWhenFrame) {
+                    helper->sceneNeedsInspectWhenFrame = false;
+                    d->inspectSceneAndScheduleFrames(helper);
+                }
 
-            d->render(newOutput, true);
+                d->render(helper, true);
+            }
         });
         woutput->listeners(owner)->add(&wlrOut->events.needs_frame, woutput,
                                        &WOutput::scheduleFrame);
