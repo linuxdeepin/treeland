@@ -1725,7 +1725,7 @@ void Output::setOutputColor(qreal brightness,
 
     if (m_backlight) {
         qreal backlightBrightness = m_backlight->setBrightness(brightness);
-        backlightApplied = qFuzzyCompare(backlightBrightness, brightness);
+        backlightApplied = qAbs(backlightBrightness - brightness) <= m_backlight->stepSize();
         if (backlightBrightness != 0)
             brightnessCorrection = qBound(0.0, brightness / backlightBrightness, 1.0);
     } else {
@@ -1740,8 +1740,10 @@ void Output::setOutputColor(qreal brightness,
         if (resultCallback)
             resultCallback(backlightApplied ? CommitColorResult::Success
                                             : CommitColorResult::Failed);
-        qCWarning(lcTlOutput) << " Output " << outputName
-                             << " does not support gamma LUT! Brightness and color temperature adjustments through gamma will have no effect.";
+        if (!backlightApplied) {
+            qCWarning(lcTlOutput) << " Output " << outputName
+                                 << " does not support gamma LUT! Brightness and color temperature adjustments through gamma will have no effect.";
+        }
         return;
     }
 
