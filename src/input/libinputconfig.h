@@ -26,4 +26,7 @@ bool configDwtEnabled(libinput_device *device, enum libinput_config_dwt_state en
 bool configDwtpEnabled(libinput_device *device, enum libinput_config_dwtp_state enable);
 bool configCalibrationMatrix(libinput_device *device, float mat[]);
 
+bool isValidMouseScrollMethod(uint32_t method);
+bool isValidMouseScrollButton(uint32_t button);
+
 libinput_device *libinput_device_handle(wlr_input_device *handle);
