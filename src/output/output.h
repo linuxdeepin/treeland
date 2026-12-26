@@ -129,7 +129,8 @@ public:
     // an output switched off this way stays in the layout, keeps its wl_output and
     // is simply dark: isActive() && !isEnabled() is exactly that state.
     // No-op when the flag already has the requested value; false on commit failure.
-    bool setPoweredOn(bool on);
+    // MODE replaces the mode the output had when it was powered off.
+    bool setPoweredOn(bool on, wlr_output_mode *mode = nullptr);
 
     void addSurface(SurfaceWrapper *surface) override;
     void removeSurface(SurfaceWrapper *surface) override;

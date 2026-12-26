@@ -97,6 +97,16 @@ wlr_output_mode *closestOutputMode(WAYLIB_SERVER_NAMESPACE::WOutput *output,
     return closestMode;
 }
 
+bool offersMode(const wlr_output *output, const wlr_output_mode *wanted)
+{
+    const wlr_output_mode *mode = nullptr;
+    wl_list_for_each(mode, &output->modes, link) {
+        if (mode == wanted)
+            return true;
+    }
+    return false;
+}
+
 void populateOutputState(WAYLIB_SERVER_NAMESPACE::WOutput *native,
                          wlr_output_state *state,
                          int width,
@@ -196,6 +206,9 @@ OutputManager::OutputManager(RootSurfaceContainer *rootContainer,
     connect(m_config, &TreelandConfig::primaryOutputIdChanged,
             this, &OutputManager::onPrimaryOutputConfigChanged);
     connect(this, &OutputManager::modeChanged, this, &OutputManager::configurationChanged);
+    // A review has to wait while another change of the output is in flight.
+    connect(this, &OutputManager::configurationChanged,
+            this, &OutputManager::reviewChangedModeLists, Qt::QueuedConnection);
 
     m_placementTracker = std::make_unique<PlacementTracker>(m_rootContainer, this, this);
 }
@@ -960,7 +973,7 @@ void OutputManager::wakePoweredOffOutputs()
 
         // Power only: the output stays active, so no activeChanged is emitted and
         // the layout, the surfaces and the published protocol state are untouched.
-        output->setPoweredOn(true);
+        powerOn(output);
     }
 }
 
@@ -979,6 +992,8 @@ void OutputManager::outputRemoved(WOutput *output)
 
     PlacementInhibitor placementInhibitor(this);
 
+    m_changedModeLists.remove(output);
+    m_defaultModes.remove(output);
     output->removeListeners(&m_outputStateListenerOwner);
     auto index = indexOf(output);
     Q_ASSERT(index >= 0);
@@ -1558,16 +1573,185 @@ void OutputManager::applyMode(Mode mode)
 void OutputManager::allowNonDrmOutputAutoChangeMode(
     WAYLIB_SERVER_NAMESPACE::WOutput *output)
 {
+    if (!m_defaultModes.contains(output))
+        m_defaultModes.insert(output, modeValues(wlr_output_preferred_mode(output->handle())));
+
     output->listeners(&m_outputStateListenerOwner)->add(
         &output->handle()->events.request_state,
         this,
-        [output](wlr_output_event_request_state *newState) {
+        [this, output](wlr_output_event_request_state *newState) {
             if (newState->state->committed & WLR_OUTPUT_STATE_MODE) {
+                // An output with a list of modes (DRM) reports a change of that
+                // list. The requested mode is only the new preferred one, and
+                // whether to use it depends on the mode in use.
+                if (!wl_list_empty(&output->handle()->modes)) {
+                    m_changedModeLists.insert(output);
+                    reviewChangedModeLists();
+                    // Clients need the new list even if the mode stays.
+                    Q_EMIT configurationChanged();
+                    return;
+                }
                 if (!wlr_output_commit_state(output->handle(), newState->state)) {
                     qCCritical(lcTlCore, "commit failed on output %s", output->handle()->name);
                 }
             }
         });
+}
+
+OutputManager::ModeValues OutputManager::modeValues(const wlr_output_mode *mode)
+{
+    return mode ? ModeValues { mode->width, mode->height, mode->refresh } : ModeValues {};
+}
+
+wlr_output_mode *OutputManager::takeModeForChangedList(WAYLIB_SERVER_NAMESPACE::WOutput *output)
+{
+    if (!m_changedModeLists.remove(output))
+        return nullptr;
+
+    auto *handle = output->handle();
+    auto *preferred = wlr_output_preferred_mode(handle);
+    const auto oldDefault = std::exchange(m_defaultModes[output], modeValues(preferred));
+
+    auto *current = handle->current_mode;
+    // A custom mode never was on the list.
+    if (!current || !preferred)
+        return nullptr;
+
+    const bool offered = offersMode(handle, current);
+    // An output in its default mode stays in its default mode.
+    if (modeValues(current) == oldDefault)
+        return offered && modeValues(current) == modeValues(preferred) ? nullptr : preferred;
+    // Any other mode was chosen by the user: keep it, or what comes closest
+    // to it when the output does not have it anymore.
+    if (offered)
+        return nullptr;
+    return closestOutputMode(output, current->width, current->height, current->refresh);
+}
+
+void OutputManager::reviewChangedModeLists()
+{
+    if (m_changedModeLists.isEmpty() || m_pendingOutputConfig.config || !m_initialOutputScanFinished)
+        return;
+
+    const auto outputs = m_changedModeLists;
+    for (auto *native : outputs) {
+        auto *output = outputFor(native);
+        // Without a picture there is nothing to change yet: powerOn() picks the
+        // mode, and an output coming back to the desktop is reviewed then.
+        if (!output || !output->isActive() || !output->isEnabled())
+            continue;
+        // A mode change is on its way to the output already. Review its result.
+        if (const auto extra = output->extraState();
+            extra && (extra->committed & WLR_OUTPUT_STATE_MODE))
+            continue;
+
+        auto *mode = takeModeForChangedList(native);
+        if (!mode)
+            continue;
+        qCInfo(lcTlOutput) << "Mode list of" << native->name() << "changed, switching from"
+                           << native->size() << "to" << QSize(mode->width, mode->height)
+                           << "@" << mode->refresh;
+        if (!stageMode(output, mode))
+            qCWarning(lcTlOutput) << "Failed to stage the new mode of" << native->name();
+    }
+}
+
+OutputManager::LayoutBoxes OutputManager::layoutBoxes() const
+{
+    LayoutBoxes boxes;
+    auto *layout = m_rootContainer->outputLayout();
+    if (!layout)
+        return boxes;
+    for (auto *output : layout->outputs()) {
+        wlr_box box;
+        wlr_output_layout_get_box(layout->handle(), output->handle(), &box);
+        if (!wlr_box_empty(&box))
+            boxes.insert(output, QRect(box.x, box.y, box.width, box.height));
+    }
+    return boxes;
+}
+
+bool OutputManager::stageMode(Output *output, wlr_output_mode *mode)
+{
+    auto *helper = m_renderWindow->getOutputHelper(output->screenViewport());
+    if (!helper)
+        return false;
+    auto extra = output->extraState();
+    if (!extra)
+        extra = WOutputHelper::ExtraState();
+    wlr_output_state_set_mode(extra.get(), mode);
+
+    const auto before = layoutBoxes();
+    // Windows are placed again once the output has its new size.
+    auto inhibitor = std::make_shared<PlacementInhibitor>(this);
+    if (!output->setExtraState(extra))
+        return false;
+    helper->scheduleCommitJob([self = QPointer<OutputManager>(this),
+                               output = QPointer<Output>(output), extra, before, inhibitor](
+                                  bool ok, WOutputHelper::ExtraState committed,
+                                  const wlr_output_state *) {
+        if (ok && self && output && output->output() && committed == extra)
+            self->finishModeChange(output, before);
+        inhibitor->release();
+    }, WOutputHelper::AfterCommitStage);
+    output->applyPendingGeometry();
+    return true;
+}
+
+void OutputManager::finishModeChange(Output *output, const LayoutBoxes &before)
+{
+    auto *native = output->output();
+    auto *layout = m_rootContainer->outputLayout();
+
+    // Nobody sends a new arrangement along with this change. Keep the outputs
+    // to the right and below where they were relative to the changed edge.
+    const auto now = layoutBoxes();
+    if (layout && before.contains(native) && now.contains(native)) {
+        const QRect oldBox = before.value(native);
+        const QSize growth = now.value(native).size() - oldBox.size();
+        for (auto it = before.cbegin(); it != before.cend(); ++it) {
+            if (it.key() == native || !now.contains(it.key()))
+                continue;
+            QPoint position = it->topLeft();
+            if (position.x() >= oldBox.x() + oldBox.width())
+                position.rx() += growth.width();
+            if (position.y() >= oldBox.y() + oldBox.height())
+                position.ry() += growth.height();
+            if (position == it->topLeft() || position == now.value(it.key()).topLeft())
+                continue;
+            layout->move(it.key(), position);
+            auto *neighbor = outputFor(it.key());
+            auto *config = neighbor ? neighbor->config() : nullptr;
+            if (configurationReady(config) && hasSavedOutputState(config)) {
+                config->setX(position.x());
+                config->setY(position.y());
+            }
+        }
+    }
+
+    // Without a saved state the output starts in its default mode anyway, and
+    // a mode alone would be taken for a complete one.
+    auto *config = output->config();
+    const auto *mode = native->handle()->current_mode;
+    if (mode && configurationReady(config) && hasSavedOutputState(config)) {
+        config->setWidth(mode->width);
+        config->setHeight(mode->height);
+        config->setRefresh(mode->refresh);
+    }
+}
+
+bool OutputManager::powerOn(Output *output)
+{
+    if (output->isEnabled())
+        return true;
+    // If the output refuses the new mode, the next attempt uses the old one.
+    auto *mode = takeModeForChangedList(output->output());
+    const auto before = mode ? layoutBoxes() : LayoutBoxes {};
+    if (!output->setPoweredOn(true, mode))
+        return false;
+    if (mode)
+        finishModeChange(output, before);
+    return true;
 }
 
 Output *OutputManager::outputAtCursor() const
@@ -2121,7 +2305,7 @@ void OutputManager::setPowerMode(wlr_output_power_v1_set_mode_event *event)
         // Powering an output treeland keeps out of the desktop would light a screen
         // nothing renders to, so only a member of the desktop may be woken.
         if (output->isActive())
-            output->setPoweredOn(true);
+            powerOn(output);
         break;
     }
 }
