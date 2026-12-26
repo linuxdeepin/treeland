@@ -5,6 +5,7 @@
 #include "common/treelandlogging.h"
 
 #include <wlr_all.h>
+#include <linux/input-event-codes.h>
 
 #include <QLoggingCategory>
 
@@ -271,6 +272,25 @@ bool configScrollButtonLock(libinput_device *device,
         libinput_device_config_scroll_set_button_lock(device, lock);
 
     return ensureStatus(status);
+}
+
+bool isValidMouseScrollMethod(uint32_t method)
+{
+    switch (method) {
+    case LIBINPUT_CONFIG_SCROLL_NO_SCROLL:
+    case LIBINPUT_CONFIG_SCROLL_2FG:
+    case LIBINPUT_CONFIG_SCROLL_EDGE:
+    case LIBINPUT_CONFIG_SCROLL_ON_BUTTON_DOWN:
+    case LIBINPUT_CONFIG_SCROLL_CIRCULAR:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool isValidMouseScrollButton(uint32_t button)
+{
+    return button == 0 || (button >= BTN_MISC && button <= BTN_TASK);
 }
 
 bool configDwtEnabled(libinput_device *device, enum libinput_config_dwt_state enable)

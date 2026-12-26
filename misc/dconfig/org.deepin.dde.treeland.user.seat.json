@@ -68,6 +68,39 @@
             "permissions": "readwrite",
             "visibility": "public"
         },
+        "mouseScrollMethod": {
+            "value": 0,
+            "serial": 0,
+            "flags": ["user-public"],
+            "name": "Mouse Scroll Method",
+            "name[zh_CN]": "鼠标滚动方式",
+            "description": "Scroll method applied to mice on this seat. Valid values: 0 (NoScroll, do not convert pointer motion into scrolling; wheel scrolling still works), 1 (TwoFinger), 2 (Edge), 4 (OnButtonDown, scroll while the configured mouse button is held), 8 (Circular). Mice that do not support the selected method are left unchanged. Changes take effect immediately.",
+            "description[zh_CN]": "应用于此 seat 上鼠标的滚动方式。可选值：0（NoScroll，不将指针移动转换为滚动；滚轮滚动仍然可用）、1（TwoFinger，双指滚动）、2（Edge，边缘滚动）、4（OnButtonDown，按住配置的鼠标按键时滚动）、8（Circular，环形滚动）。不支持所选方式的鼠标保持不变。修改立即生效。",
+            "permissions": "readwrite",
+            "visibility": "public"
+        },
+        "mouseScrollButton": {
+            "value": 274,
+            "serial": 0,
+            "flags": ["user-public"],
+            "name": "Mouse Scroll Button",
+            "name[zh_CN]": "鼠标滚动按键",
+            "description": "Linux input button code used for OnButtonDown scrolling (scroll method 4). Valid values are 0 (button scrolling disabled), or 256 through 279 (BTN_0 through BTN_TASK). 274 is BTN_MIDDLE, the default middle mouse button. Only mice that have the configured button apply it. Changes take effect immediately.",
+            "description[zh_CN]": "用于按住滚动（滚动方式 4）的 Linux 输入按键码。可选值：0（禁用按键滚动），或 256 到 279（BTN_0 到 BTN_TASK）。274 为 BTN_MIDDLE，即默认的鼠标中键。仅具有所配置按键的鼠标会应用该设置。修改立即生效。",
+            "permissions": "readwrite",
+            "visibility": "public"
+        },
+        "mouseScrollButtonLock": {
+            "value": false,
+            "serial": 0,
+            "flags": ["user-public"],
+            "name": "Mouse Scroll Button Lock",
+            "name[zh_CN]": "鼠标滚动按键锁定",
+            "description": "Whether OnButtonDown scrolling (scroll method 4) locks after the configured mouse button is pressed and released. When disabled, the button must be held to scroll. When enabled, pressing and releasing the button toggles button scrolling until the next press and release. Applies only when both OnButtonDown and a nonzero mouse scroll button are configured. Changes take effect immediately.",
+            "description[zh_CN]": "按住滚动（滚动方式 4）是否在按下并释放配置的鼠标按键后锁定。禁用时，必须一直按住按键才能滚动。启用时，按下并释放按键会切换按键滚动状态，直到下次按下并释放。仅当配置了按住滚动方式和非零鼠标滚动按键时生效。修改立即生效。",
+            "permissions": "readwrite",
+            "visibility": "public"
+        },
         "touchpadAccelSpeed": {
             "value": 0.333333,
             "serial": 0,

@@ -9,6 +9,17 @@
       <arg type="s" direction="out" name="result"/>
       <arg type="ay" direction="out" name="auth"/>
     </method>
+    <method name="GetMouseScrollSettings">
+      <arg type="s" direction="in" name="seat"/>
+      <arg type="a{sv}" direction="out" name="settings"/>
+    </method>
+    <method name="SetMouseScrollSettings">
+      <arg type="s" direction="in" name="seat"/>
+      <arg type="u" direction="in" name="method"/>
+      <arg type="u" direction="in" name="button"/>
+      <arg type="b" direction="in" name="buttonLock"/>
+      <arg type="b" direction="out" name="result"/>
+    </method>
     <signal name="SessionChanged">
     </signal>
     <signal name="XWaylandAuthChanged">

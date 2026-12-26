@@ -11,10 +11,13 @@
 #include "greeter/greeterproxy.h"
 #include "greeter/loginstatequery.h"
 #endif
+#include "input/libinputconfig.h"
 #include "interfaces/multitaskviewinterface.h"
 #include "interfaces/plugininterface.h"
 #include "core/waylandserver.h"
+#include "seat/seatmanager.h"
 #include "session/session.h"
+#include "seatuserconfig.hpp"
 #include "treelanduserconfig.hpp"
 #include "utils/cmdline.h"
 #include "utils/scriptrunner.h"
@@ -38,6 +41,7 @@
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
+#include <QDBusReply>
 #include <QDBusServiceWatcher>
 #include <QDebug>
 #include <QLocalSocket>
@@ -50,6 +54,7 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -319,6 +324,17 @@ class Compositor1Adaptor: public QDBusAbstractAdaptor
                 "      <arg direction=\"out\" type=\"ay\" name=\"auth\"/>\n"
                 "    </method>\n"
 #endif
+                "    <method name=\"GetMouseScrollSettings\">\n"
+                "      <arg direction=\"in\" type=\"s\" name=\"seat\"/>\n"
+                "      <arg direction=\"out\" type=\"a{sv}\" name=\"settings\"/>\n"
+                "    </method>\n"
+                "    <method name=\"SetMouseScrollSettings\">\n"
+                "      <arg direction=\"in\" type=\"s\" name=\"seat\"/>\n"
+                "      <arg direction=\"in\" type=\"u\" name=\"method\"/>\n"
+                "      <arg direction=\"in\" type=\"u\" name=\"button\"/>\n"
+                "      <arg direction=\"in\" type=\"b\" name=\"buttonLock\"/>\n"
+                "      <arg direction=\"out\" type=\"b\" name=\"result\"/>\n"
+                "    </method>\n"
                 "    <signal name=\"SessionChanged\"/>\n"
                 "    <signal name=\"XWaylandAuthChanged\"/>\n"
                 "  </interface>\n"
@@ -346,6 +362,19 @@ public Q_SLOTS: // METHODS
         parent()->XWaylandName();
     }
 #endif
+
+    QVariantMap GetMouseScrollSettings(const QString &seat)
+    {
+        return parent()->GetMouseScrollSettings(seat);
+    }
+
+    bool SetMouseScrollSettings(const QString &seat,
+                                uint method,
+                                uint button,
+                                bool buttonLock)
+    {
+        return parent()->SetMouseScrollSettings(seat, method, button, buttonLock);
+    }
 
 Q_SIGNALS: // SIGNALS
     void SessionChanged();
@@ -623,6 +652,115 @@ bool Treeland::ActivateWayland(QDBusUnixFileDescriptor _fd)
 
     qCDebug(lcTlDBus) << "Registered Wayland socket for user" << user
                       << "session" << session->id() << "owner" << owner;
+    return true;
+}
+
+SeatUserDConfig *Treeland::mouseScrollConfigForSeat(const QString &seatName)
+{
+    Q_D(Treeland);
+    if (!d->server) {
+        qCWarning(lcTlDBus) << "Cannot access mouse scroll settings before server initialization";
+        return nullptr;
+    }
+
+    auto *session = d->server->activeSession();
+    if (!session) {
+        qCWarning(lcTlDBus) << "Cannot access mouse scroll settings without an active session";
+        return nullptr;
+    }
+
+    if (calledFromDBus()) {
+        auto *interface = connection().interface();
+        const auto uid = interface ? interface->serviceUid(message().service()) : QDBusReply<uint>();
+        if (!uid.isValid()) {
+            qCWarning(lcTlDBus) << "Cannot resolve mouse scroll settings caller"
+                                << message().service() << uid.error();
+            return nullptr;
+        }
+        if (uid.value() != 0 && uid.value() != session->uid()) {
+            qCWarning(lcTlDBus)
+                << "Rejecting mouse scroll settings request from UID" << uid.value()
+                << "for active session UID" << session->uid();
+            return nullptr;
+        }
+    }
+
+    auto *seatManager = d->server->seatManager();
+    if (!seatManager || !seatManager->getSeat(seatName)) {
+        qCWarning(lcTlDBus) << "Cannot access mouse scroll settings for unknown active seat"
+                            << seatName;
+        return nullptr;
+    }
+
+    auto *config = DConfigManager::instance()->userSeatConfig(session->uid(), seatName);
+    if (!config || !configurationReady(config)) {
+        qCWarning(lcTlDBus) << "Mouse scroll settings are not ready for active seat"
+                            << seatName << "UID" << session->uid();
+        return nullptr;
+    }
+
+    return config;
+}
+
+QVariantMap Treeland::GetMouseScrollSettings(const QString &seatName)
+{
+    auto *config = mouseScrollConfigForSeat(seatName);
+    if (!config)
+        return {};
+
+    const qlonglong configuredMethod = config->mouseScrollMethod();
+    const qlonglong configuredButton = config->mouseScrollButton();
+    if (configuredMethod < 0
+        || configuredMethod > std::numeric_limits<uint32_t>::max()
+        || !isValidMouseScrollMethod(static_cast<uint32_t>(configuredMethod))
+        || configuredButton < 0
+        || configuredButton > std::numeric_limits<uint32_t>::max()
+        || !isValidMouseScrollButton(static_cast<uint32_t>(configuredButton))) {
+        qCWarning(lcTlDBus) << "Invalid stored mouse scroll settings for active seat"
+                            << seatName << configuredMethod << configuredButton;
+        return {};
+    }
+
+    QVariantMap settings;
+    settings.insert(QStringLiteral("mouseScrollMethod"),
+                    QVariant::fromValue(static_cast<uint>(configuredMethod)));
+    settings.insert(QStringLiteral("mouseScrollButton"),
+                    QVariant::fromValue(static_cast<uint>(configuredButton)));
+    settings.insert(QStringLiteral("mouseScrollButtonLock"),
+                    config->mouseScrollButtonLock());
+    return settings;
+}
+
+bool Treeland::SetMouseScrollSettings(const QString &seatName,
+                                     uint method,
+                                     uint button,
+                                     bool buttonLock)
+{
+    if (!isValidMouseScrollMethod(method)) {
+        qCWarning(lcTlDBus) << "Rejecting invalid mouse scroll method" << method;
+        return false;
+    }
+    if (!isValidMouseScrollButton(button)) {
+        qCWarning(lcTlDBus) << "Rejecting invalid mouse scroll button" << button;
+        return false;
+    }
+
+    auto *config = mouseScrollConfigForSeat(seatName);
+    if (!config)
+        return false;
+
+    if (config->isInitializeFailed()) {
+        qCWarning(lcTlDBus)
+            << "Seat DConfig initialization failed; applying mouse scroll settings in memory only"
+            << seatName;
+    }
+
+    config->setMouseScrollMethod(method);
+    config->setMouseScrollButton(button);
+    config->setMouseScrollButtonLock(buttonLock);
+    qCDebug(lcTlDBus) << "Updated mouse scroll settings for active seat" << seatName
+                      << "method" << method << "button" << button
+                      << "buttonLock" << buttonLock;
     return true;
 }
 
