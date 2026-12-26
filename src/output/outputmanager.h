@@ -6,8 +6,10 @@
 #include <QObject>
 #include <QPointer>
 #include <QPoint>
+#include <QHash>
 #include <QList>
 #include <QMap>
+#include <QRect>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -198,6 +200,26 @@ private:
     Output *findOutputByName(const QString &name) const;
     Output *findOutputById(const QString &id) const;
     void allowNonDrmOutputAutoChangeMode(WAYLIB_SERVER_NAMESPACE::WOutput *output);
+
+    // An output can change its mode list while it stays connected. These pick
+    // the mode it uses afterwards, see takeModeForChangedList().
+    struct ModeValues {
+        int width = 0;
+        int height = 0;
+        int refresh = 0;
+        bool operator==(const ModeValues &) const = default;
+    };
+    // Layout boxes of all outputs in the layout.
+    using LayoutBoxes = QHash<WAYLIB_SERVER_NAMESPACE::WOutput *, QRect>;
+    static ModeValues modeValues(const wlr_output_mode *mode);
+    LayoutBoxes layoutBoxes() const;
+    void reviewChangedModeLists();
+    // The mode OUTPUT has to change to, or null to keep the one it has.
+    // Settles the pending review of its mode list.
+    wlr_output_mode *takeModeForChangedList(WAYLIB_SERVER_NAMESPACE::WOutput *output);
+    bool stageMode(Output *output, wlr_output_mode *mode);
+    void finishModeChange(Output *output, const LayoutBoxes &before);
+    bool powerOn(Output *output);
     void enableAllOutputs();
     void restoreExtensionModeFromConfig();
     void finishInitialOutputScanIfReady();
@@ -233,6 +255,10 @@ private:
     QHash<QString, OutputGroupMemberInfo> m_groupMembership;
     QString m_mirrorDelegatedPrimaryId;
     QList<Output *> m_outputs;
+    // Outputs whose mode list changed and whose mode was not reviewed yet, and
+    // the preferred mode each output had at its last review.
+    QSet<WAYLIB_SERVER_NAMESPACE::WOutput *> m_changedModeLists;
+    QHash<WAYLIB_SERVER_NAMESPACE::WOutput *, ModeValues> m_defaultModes;
     QList<WAYLIB_SERVER_NAMESPACE::WOutput *> m_initialOutputs;
     QMap<WAYLIB_SERVER_NAMESPACE::WOutput *, OutputConfig *> m_pendingOutputs;
     bool m_backendStartFinished = false;
