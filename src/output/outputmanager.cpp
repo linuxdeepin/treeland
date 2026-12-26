@@ -32,6 +32,7 @@
 #include <utility>
 
 #include <WBackend>
+#include <winputdevice.h>
 #ifndef DISABLE_XWAYLAND
 #include <WXWayland>
 #endif
@@ -46,6 +47,23 @@
 #include <rhi/qrhi.h>
 
 namespace {
+bool isBuiltInOutput(const QString &name)
+{
+    return name.startsWith(QLatin1String("eDP"))
+        || name.startsWith(QLatin1String("LVDS"))
+        || name.startsWith(QLatin1String("DSI"));
+}
+
+bool isBuiltInOutput(const WOutput *output)
+{
+    return output && isBuiltInOutput(output->name());
+}
+
+bool isBuiltInOutput(const Output *output)
+{
+    return output && isBuiltInOutput(output->output());
+}
+
 bool hasSavedOutputState(OutputConfig *config)
 {
     return config && (!config->widthIsDefaultValue()
@@ -243,6 +261,7 @@ void OutputManager::PlacementInhibitor::release()
 
 OutputManager::~OutputManager()
 {
+    m_lidSwitchListenerOwner.teardown();
     // Clear m_placementTracker before member destruction tears down
     // m_pendingOutputConfig so an in-flight PlacementInhibitor does not run
     // restore() during shutdown.
@@ -256,6 +275,8 @@ void OutputManager::setPrimaryOutput(Output *output, bool updateDconfig)
 
     if (output && !output->isSource())
         output = output->proxyOutput();
+    if (isLidDisabledBuiltIn(output))
+        return;
 
     m_rootContainer->setPrimaryOutput(output);
 }
@@ -274,6 +295,10 @@ void OutputManager::setBackend(WBackend *backend)
     m_backend = backend;
     connect(m_backend, &WBackend::outputAdded, this, &OutputManager::outputAdded);
     connect(m_backend, &WBackend::outputRemoved, this, &OutputManager::outputRemoved);
+    connect(m_backend, &WBackend::inputAdded, this, &OutputManager::inputAdded);
+    connect(m_backend, &WBackend::inputRemoved, this, &OutputManager::inputRemoved);
+    for (auto *device : m_backend->inputDeviceList())
+        addLidSwitchDevice(device);
 }
 
 void OutputManager::selectSession(Session *session)
@@ -431,6 +456,10 @@ bool OutputManager::isEffectiveMirrorUuid(const QString &uuid) const
     if (uuid.isEmpty() || !m_outputGroupManager) {
         return false;
     }
+    if (Output *output = findOutputByUuid(uuid);
+        output && isLidDisabledBuiltIn(output)) {
+        return false;
+    }
     const auto groups = m_outputGroupManager->effectiveGroups();
     return std::any_of(groups.cbegin(), groups.cend(),
                        [&uuid](const OutputGroupRuntime &group) {
@@ -509,7 +538,8 @@ bool OutputManager::mirrorStatelessState(const WOutputState &state,
 
 void OutputManager::registerOutput(Output *output, bool addToLayout)
 {
-    if (addToLayout && !m_rootContainer->primaryOutput())
+    if (addToLayout && !isLidDisabledBuiltIn(output)
+        && !m_rootContainer->primaryOutput())
         setPrimaryOutput(output);
 
     m_rootContainer->addOutput(output, addToLayout);
@@ -525,7 +555,7 @@ Output *OutputManager::createAndRegisterNormalOutput(WAYLIB_SERVER_NAMESPACE::WO
     Output *o = createNormalOutput(output);
     m_outputs.append(o);
 
-    if (disabledForSingleOutput) {
+    if (disabledForSingleOutput || isLidDisabledBuiltIn(output)) {
         // Not only a hardware switch-off: the output also leaves the desktop, so
         // deactivate() drops it from the layout and keeps it from publishing a
         // wl_output global.
@@ -572,7 +602,8 @@ void OutputManager::updateModeFromGroups(const QList<OutputGroupRuntime> &groups
         }
         for (const auto &mirrorUuid : group.mirrorUuids) {
             Output *mirror = findOutputByUuid(mirrorUuid);
-            if (mirror && !mirror->isSource()) {
+            if (mirror && !mirror->isSource()
+                && !isLidDisabledBuiltIn(mirror)) {
                 copyActive = true;
                 break;
             }
@@ -587,6 +618,187 @@ void OutputManager::updateModeFromGroups(const QList<OutputGroupRuntime> &groups
         m_mode = newMode;
         Q_EMIT modeChanged();
     }
+}
+
+void OutputManager::inputAdded(WInputDevice *device)
+{
+    addLidSwitchDevice(device);
+}
+
+void OutputManager::inputRemoved(WInputDevice *device)
+{
+    removeLidSwitchDevice(device);
+}
+
+void OutputManager::addLidSwitchDevice(WInputDevice *device)
+{
+    if (!device || device->type() != WInputDevice::Type::Switch) {
+        return;
+    }
+
+    auto *switchDevice = wlr_switch_from_input_device(device->handle());
+    if (!switchDevice) {
+        return;
+    }
+
+    device->listeners(&m_lidSwitchListenerOwner)->add(
+        &switchDevice->events.toggle, this, &OutputManager::onLidSwitchToggle);
+}
+
+void OutputManager::removeLidSwitchDevice(WInputDevice *device)
+{
+    if (!device || device->type() != WInputDevice::Type::Switch) {
+        return;
+    }
+
+    device->removeListeners(&m_lidSwitchListenerOwner);
+}
+
+void OutputManager::onLidSwitchToggle(wlr_switch_toggle_event *event)
+{
+    if (!event || event->switch_type != WLR_SWITCH_TYPE_LID) {
+        return;
+    }
+    if (event->switch_state != WLR_SWITCH_STATE_OFF
+        && event->switch_state != WLR_SWITCH_STATE_ON) {
+        return;
+    }
+
+    const bool lidClosed = event->switch_state == WLR_SWITCH_STATE_ON;
+    if (m_lidClosed == lidClosed) {
+        return;
+    }
+
+    m_lidClosed = lidClosed;
+    qCInfo(lcTlOutput) << "Lid" << (lidClosed ? "closed" : "opened")
+                       << "- applying built-in output policy";
+    if (lidClosed)
+        disableLidBuiltInOutputs();
+    else
+        restoreLidBuiltInOutputs();
+}
+
+bool OutputManager::isLidDisabledBuiltIn(Output *output) const
+{
+    return m_lidClosed && isBuiltInOutput(output);
+}
+
+bool OutputManager::isLidDisabledBuiltIn(WOutput *output) const
+{
+    return m_lidClosed && isBuiltInOutput(output);
+}
+
+Output *OutputManager::findLidFallbackOutput() const
+{
+    for (auto *output : std::as_const(m_outputs)) {
+        if (output && output->isSource() && output->isActive()
+            && !isBuiltInOutput(output)) {
+            return output;
+        }
+    }
+
+    for (auto *output : std::as_const(m_outputs)) {
+        if (output && output->isSource() && output->output()
+            && !isBuiltInOutput(output)) {
+            return output;
+        }
+    }
+    return nullptr;
+}
+
+void OutputManager::disableLidBuiltInOutputs()
+{
+    QList<SurfaceWrapper *> disabledSurfaces;
+    {
+        PlacementInhibitor placementInhibitor(this);
+        for (auto *output : std::as_const(m_outputs)) {
+            if (!output || !output->output() || !output->isActive()
+                || !isBuiltInOutput(output)) {
+                continue;
+            }
+
+            m_lidDisabledOutputIds.insert(output->getOutputId());
+            const auto surfaces = workspaceSurfaces(output);
+            disabledSurfaces.append(surfaces);
+            saveCurrentConfig(output);
+            onScreenDisabled(output, surfaces);
+            output->deactivate();
+            if (!output->isActive()) {
+                if (auto *layout = m_rootContainer->outputLayout();
+                    layout && layout->outputs().contains(output->output())) {
+                    layout->remove(output->output());
+                }
+            }
+        }
+
+        if (!m_rootContainer->primaryOutput()) {
+            Output *fallback = findLidFallbackOutput();
+            if (fallback) {
+                if (!fallback->isActive()) {
+                    if (auto *layout = m_rootContainer->outputLayout();
+                        layout
+                        && fallback->isSource()
+                        && !layout->outputs().contains(fallback->output())) {
+                        layout->autoAdd(fallback->output());
+                    }
+                    restoreOutputConfig(fallback->output(), fallback);
+                }
+                if (fallback->isActive() && fallback->isSource()) {
+                    setPrimaryOutput(fallback);
+                    if (!disabledSurfaces.isEmpty())
+                        moveSurfaces(disabledSurfaces, fallback, nullptr);
+                }
+            }
+        }
+    }
+
+    notifyOutputGroupsChanged();
+}
+
+void OutputManager::restoreLidBuiltInOutputs()
+{
+    const auto disabledIds = std::exchange(m_lidDisabledOutputIds, QSet<QString>{});
+    if (disabledIds.isEmpty()) {
+        notifyOutputGroupsChanged();
+        return;
+    }
+
+    PlacementInhibitor placementInhibitor(this);
+    const auto surfaces = workspaceSurfaces();
+    const QString singleOutputId = m_config->singleOutputId();
+    bool restoredSelectedSingle = false;
+    for (auto *output : std::as_const(m_outputs)) {
+        if (!output || !output->output() || !isBuiltInOutput(output)
+            || !disabledIds.contains(output->getOutputId())) {
+            continue;
+        }
+
+        if (output->isSource()) {
+            if (auto *layout = m_rootContainer->outputLayout();
+                layout && !layout->outputs().contains(output->output())) {
+                layout->autoAdd(output->output());
+            }
+            restoreOutputConfig(output->output(), output);
+        } else {
+            output->activate();
+        }
+        restoredSelectedSingle |= output->getOutputId() == singleOutputId;
+    }
+
+    if (restoredSelectedSingle) {
+        restoreConfiguredSingleOutput(surfaces);
+    } else if (!m_rootContainer->primaryOutput()) {
+        Output *primary = findOutputById(m_config->primaryOutputId());
+        if (!primary || !primary->isSource() || !primary->isActive())
+            primary = findFirstAvailableOutput(nullptr);
+        if (primary) {
+            setPrimaryOutput(primary);
+            if (!surfaces.isEmpty())
+                moveSurfaces(surfaces, primary, nullptr);
+        }
+    }
+
+    notifyOutputGroupsChanged();
 }
 
 void OutputManager::processOutputAdded(WOutput *output)
@@ -613,6 +825,17 @@ void OutputManager::processOutputAdded(WOutput *output)
                        << "mode:" << static_cast<int>(m_mode);
 
     const QString singleOutputId = m_config->singleOutputId();
+    if (isLidDisabledBuiltIn(output)) {
+        if (singleOutputId.isEmpty() || outputId == singleOutputId)
+            m_lidDisabledOutputIds.insert(outputId);
+        createAndRegisterNormalOutput(output, true);
+        qCInfo(lcTlOutput) << "Added built-in output as disabled while lid is closed"
+                           << output->name()
+                           << "id:" << outputId;
+        Q_EMIT outputsChanged();
+        return;
+    }
+
     Output *activeSingle = singleOutputId.isEmpty() ? nullptr : findOutputById(singleOutputId);
     const bool keepDisabledForSingleOutput = !singleOutputId.isEmpty()
         && outputId != singleOutputId
@@ -788,17 +1011,23 @@ void OutputManager::finishInitialOutputScanIfReady()
     }
 
     QString singleOutputId = m_config->singleOutputId();
-    const bool hasSingleOutput = !singleOutputId.isEmpty()
-        && std::any_of(initialOutputs.cbegin(),
-                       initialOutputs.cend(),
-                       [&singleOutputId](WOutput *woutput) {
-                           return Output::getOutputId(woutput->handle()) == singleOutputId;
-                       });
+    WOutput *singleOutput = nullptr;
+    if (!singleOutputId.isEmpty()) {
+        for (auto *woutput : std::as_const(initialOutputs)) {
+            if (Output::getOutputId(woutput->handle()) == singleOutputId) {
+                singleOutput = woutput;
+                break;
+            }
+        }
+    }
+    const bool hasSingleOutput = singleOutput != nullptr;
     if (!singleOutputId.isEmpty() && !hasSingleOutput) {
         clearSingleOutputConfig();
         singleOutputId.clear();
     }
-    const bool singleOutputActive = !singleOutputId.isEmpty() && hasSingleOutput;
+    const bool singleOutputActive =
+        !singleOutputId.isEmpty() && hasSingleOutput
+        && !isLidDisabledBuiltIn(singleOutput);
 
     QList<OutputGroupRuntime> resolvedGroups;
     QHash<QString, QString> desiredMirrors; // mirror uuid -> source uuid
@@ -806,8 +1035,10 @@ void OutputManager::finishInitialOutputScanIfReady()
     if (!singleOutputActive && m_outputGroupManager) {
         QList<OutputGroupMemberInfo> availableMembers;
         availableMembers.reserve(initialOutputs.size());
-        for (auto *outputConfig : std::as_const(outputConfigs)) {
-            const OutputGroupMemberInfo info = memberInfoFor(outputConfig);
+        for (int i = 0; i < initialOutputs.size(); ++i) {
+            if (isLidDisabledBuiltIn(initialOutputs.at(i)))
+                continue;
+            const OutputGroupMemberInfo info = memberInfoFor(outputConfigs.at(i));
             if (!info.uuid.isEmpty()) {
                 availableMembers.append(info);
             }
@@ -830,15 +1061,21 @@ void OutputManager::finishInitialOutputScanIfReady()
         WOutput *woutput = initialOutputs.at(i);
         OutputConfig *outputConfig = outputConfigs.at(i);
         const QString uuid = outputConfig ? outputConfig->uuid() : QString();
-        if (!singleOutputActive && !uuid.isEmpty() && desiredMirrors.contains(uuid)) {
+        if (!singleOutputActive && !isLidDisabledBuiltIn(woutput)
+            && !uuid.isEmpty() && desiredMirrors.contains(uuid)) {
             continue;
         }
 
+        const QString outputId = Output::getOutputId(woutput->handle());
+        const bool lidDisabled = isLidDisabledBuiltIn(woutput);
         const bool disabledForSingle =
-            singleOutputActive && Output::getOutputId(woutput->handle()) != singleOutputId;
-        const bool configReady = !disabledForSingle && configurationReady(outputConfig);
-        Output *o = createAndRegisterNormalOutput(woutput, disabledForSingle, configReady);
-        if (!disabledForSingle) {
+            singleOutputActive && outputId != singleOutputId;
+        const bool disableOutput = disabledForSingle || lidDisabled;
+        const bool configReady = !disableOutput && configurationReady(outputConfig);
+        Output *o = createAndRegisterNormalOutput(woutput, disableOutput, configReady);
+        if (lidDisabled && (singleOutputId.isEmpty() || outputId == singleOutputId))
+            m_lidDisabledOutputIds.insert(outputId);
+        if (!disableOutput) {
             if (configReady) {
                 restoreOutputConfig(woutput, o);
             } else {
@@ -857,6 +1094,8 @@ void OutputManager::finishInitialOutputScanIfReady()
             if (mirrorIt == desiredMirrors.cend()) {
                 continue;
             }
+            if (isLidDisabledBuiltIn(woutput))
+                continue;
 
             Output *source = findOutputByUuid(mirrorIt.value());
             if (source && source->isSource()) {
@@ -901,7 +1140,7 @@ void OutputManager::finishInitialOutputScanIfReady()
         }
         if (!primaryOutput) {
             for (auto *candidate : std::as_const(m_outputs)) {
-                if (candidate && candidate->isSource()) {
+                if (candidate && candidate->isSource() && candidate->isActive()) {
                     primaryOutput = candidate;
                     break;
                 }
@@ -983,6 +1222,8 @@ void OutputManager::outputRemoved(WOutput *output)
     auto index = indexOf(output);
     Q_ASSERT(index >= 0);
     const auto o = m_outputs.takeAt(index);
+    if (o)
+        m_lidDisabledOutputIds.remove(o->getOutputId());
 
     const auto &surfaces = workspaceSurfaces(o);
     if (!m_mirrorDelegatedPrimaryId.isEmpty()
@@ -1027,6 +1268,8 @@ QList<Output *> OutputManager::activeLayoutOutputs() const
     auto *layout = m_rootContainer ? m_rootContainer->outputLayout() : nullptr;
     for (Output *output : m_outputs) {
         if (!output || !output->isSource())
+            continue;
+        if (isLidDisabledBuiltIn(output))
             continue;
         if (!output->isActive())
             continue;
@@ -1175,7 +1418,8 @@ void OutputManager::movePrimaryOutputAwayFrom(const Output *output)
             continue;
         }
         if (auto *candidate = outputFor(o);
-            candidate && candidate->isSource()) {
+            candidate && candidate->isSource()
+            && !isLidDisabledBuiltIn(candidate)) {
             setPrimaryOutput(candidate);
             return;
         }
@@ -1364,6 +1608,9 @@ void OutputManager::restoreOutputConfig(WAYLIB_SERVER_NAMESPACE::WOutput *output
     if (!outputObject || !outputObject->isSource()) {
         return;
     }
+    if (isLidDisabledBuiltIn(outputObject)) {
+        return;
+    }
 
     auto finalizeOutput = qScopeGuard([guardedOutput] {
         if (!guardedOutput || !guardedOutput->isActive()) {
@@ -1548,7 +1795,8 @@ void OutputManager::applyMode(Mode mode)
 
     QStringList mirrorUuids;
     for (auto *output : std::as_const(m_outputs)) {
-        if (output && output->uuid() != primaryUuid && !output->uuid().isEmpty()) {
+        if (output && output->uuid() != primaryUuid && !output->uuid().isEmpty()
+            && !isLidDisabledBuiltIn(output)) {
             mirrorUuids.append(output->uuid());
         }
     }
@@ -1574,8 +1822,10 @@ Output *OutputManager::outputAtCursor() const
 {
     const QPoint cursorPosition = QCursor::pos();
     for (auto *output : std::as_const(m_outputs)) {
-        if (!output || !output->isSource() || !output->outputItem())
+        if (!output || !output->isSource() || !output->outputItem()
+            || isLidDisabledBuiltIn(output)) {
             continue;
+        }
         const QRectF geometry(output->outputItem()->position(), output->outputItem()->size());
         if (geometry.contains(cursorPosition)) {
             return output;
@@ -1587,7 +1837,7 @@ Output *OutputManager::outputAtCursor() const
 void OutputManager::enableAllOutputs()
 {
     for (auto *output : std::as_const(m_outputs)) {
-        if (!output || !output->output()) {
+        if (!output || !output->output() || isLidDisabledBuiltIn(output)) {
             continue;
         }
 
@@ -1612,7 +1862,7 @@ void OutputManager::enableAllOutputs()
 bool OutputManager::isOutputAvailable(const QString &uuid) const
 {
     Output *output = findOutputByUuid(uuid);
-    return output && output->isActive();
+    return output && output->isActive() && !isLidDisabledBuiltIn(output);
 }
 
 QList<OutputGroupMemberInfo> OutputManager::outputGroupMembers() const
@@ -1720,6 +1970,7 @@ Output *OutputManager::convertMirrorToNormal(int index)
 
     auto *woutput = output->output();
     const bool wasActive = output->isActive();
+    const bool restoreActive = wasActive && !isLidDisabledBuiltIn(output);
     if (wasActive) {
         output->deactivate();
     }
@@ -1746,13 +1997,13 @@ Output *OutputManager::convertMirrorToNormal(int index)
     // output-management apply does for a disabled head: a disabled output must
     // not publish a wl_output global (layout membership drives it) nor take
     // part in the workspace geometry.
-    registerOutput(replacement, wasActive);
+    registerOutput(replacement, restoreActive);
     // Keep the desktop membership the output had. activate() also brings the panel
     // that deactivate() switched off back up, and a mirror that was asleep comes
     // back awake: leaving copy mode is the user turning the screen back into a
     // desktop head, so restoring the off state would only add a second commit
     // whose sole effect is the panel blinking off again.
-    if (wasActive) {
+    if (restoreActive) {
         replacement->activate();
     }
     if (hasSavedPosition) {
@@ -1806,8 +2057,15 @@ void OutputManager::applyOutputGroups()
         if (group.sourceUuid.isEmpty()) {
             continue;
         }
+        if (isLidDisabledBuiltIn(findOutputByUuid(group.sourceUuid))) {
+            continue;
+        }
         desiredSources.append(group.sourceUuid);
         for (const auto &mirrorUuid : std::as_const(group.mirrorUuids)) {
+            Output *mirror = findOutputByUuid(mirrorUuid);
+            if (mirror && isLidDisabledBuiltIn(mirror)) {
+                continue;
+            }
             desiredMirrors.insert(mirrorUuid, group.sourceUuid);
         }
     }
@@ -1841,7 +2099,7 @@ void OutputManager::applyOutputGroups()
     // sure they are enabled and present in the layout.
     for (const auto &uuid : std::as_const(desiredSources)) {
         Output *source = findOutputByUuid(uuid);
-        if (!source || !source->output()) {
+        if (!source || !source->output() || isLidDisabledBuiltIn(source)) {
             continue;
         }
         if (!source->isActive()) {
@@ -1860,7 +2118,8 @@ void OutputManager::applyOutputGroups()
     // already kept are not touched again.
     for (int i = 0; i < m_outputs.size(); ++i) {
         Output *output = m_outputs.at(i);
-        if (!output || !output->output() || !output->isSource()) {
+        if (!output || !output->output() || !output->isSource()
+            || isLidDisabledBuiltIn(output)) {
             continue;
         }
 
@@ -1870,7 +2129,7 @@ void OutputManager::applyOutputGroups()
         }
 
         Output *source = findOutputByUuid(mirrorIt.value());
-        if (!source) {
+        if (!source || isLidDisabledBuiltIn(source)) {
             continue;
         }
 
@@ -1912,7 +2171,8 @@ void OutputManager::applyOutputGroups()
         Output *fallback = findOutputByUuid(desiredSources.value(0));
         if (!fallback) {
             for (auto *candidate : std::as_const(m_outputs)) {
-                if (candidate && candidate->isSource()) {
+                if (candidate && candidate->isSource() && candidate->isActive()
+                    && !isLidDisabledBuiltIn(candidate)) {
                     fallback = candidate;
                     break;
                 }
@@ -1952,13 +2212,17 @@ void OutputManager::applyOutputGroups()
         }
     }
 
-    bool copyActive = false;
-    for (const auto &group : std::as_const(groups)) {
-        if (!group.sourceUuid.isEmpty() && !group.mirrorUuids.isEmpty()) {
-            copyActive = true;
-            break;
+    if (m_lidClosed && m_rootContainer->primaryOutput()) {
+        QList<SurfaceWrapper *> surfaces;
+        for (auto *output : std::as_const(m_outputs)) {
+            if (isLidDisabledBuiltIn(output))
+                surfaces.append(workspaceSurfaces(output));
         }
+        if (!surfaces.isEmpty())
+            moveSurfaces(surfaces, m_rootContainer->primaryOutput(), nullptr);
     }
+
+    const bool copyActive = !desiredMirrors.isEmpty();
 
     const Mode newMode = copyActive ? Mode::Copy : Mode::Extension;
     if (m_mode != newMode) {
@@ -1987,7 +2251,8 @@ void OutputManager::restoreExtensionModeFromConfig()
     Q_EMIT modeChanged();
 
     for (auto *outputObject : std::as_const(m_outputs)) {
-        if (!outputObject || !outputObject->output()) {
+        if (!outputObject || !outputObject->output()
+            || isLidDisabledBuiltIn(outputObject)) {
             continue;
         }
 
@@ -2006,12 +2271,13 @@ void OutputManager::restoreExtensionModeFromConfig()
     }
 
     Output *primaryOutput = findOutputById(m_config->primaryOutputId());
-    if (!primaryOutput) {
-        primaryOutput = m_outputs.constFirst();
+    if (!primaryOutput || !primaryOutput->isSource() || !primaryOutput->isActive()
+        || isLidDisabledBuiltIn(primaryOutput)) {
+        primaryOutput = findFirstAvailableOutput(nullptr);
     }
     setPrimaryOutput(primaryOutput);
     const auto surfaces = workspaceSurfaces();
-    if (!surfaces.isEmpty()) {
+    if (primaryOutput && !surfaces.isEmpty()) {
         moveSurfaces(surfaces, primaryOutput, nullptr);
     }
 }
@@ -2020,7 +2286,8 @@ void OutputManager::restoreExtensionOutput(Output *outputObject)
 {
     if (!outputObject || !outputObject->output()
         || !outputObject->isSource()
-        || !m_outputs.contains(outputObject)) {
+        || !m_outputs.contains(outputObject)
+        || isLidDisabledBuiltIn(outputObject)) {
         return;
     }
 
@@ -2131,6 +2398,11 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
                                              bool onlyTest)
 {
     QList<WOutputState> states = protocol->stateListPending(config);
+    for (auto &state : states) {
+        Output *output = outputFor(state.output);
+        if (output && isLidDisabledBuiltIn(output))
+            state.enabled = false;
+    }
 
     const auto enabledOutputCount = std::count_if(
         states.cbegin(), states.cend(), [](const WOutputState &state) { return state.enabled; });
@@ -2305,6 +2577,11 @@ void OutputManager::testOrApplyConfiguration(WOutputManagerV1 *protocol,
 
         Output *output = outputFor(state.output);
         if (!output) {
+            continue;
+        }
+        if (isLidDisabledBuiltIn(output) && !state.enabled && !output->isActive()) {
+            // The closed built-in is already in the policy state. Avoid a dark
+            // head commit job that has no frame loop to finish it.
             continue;
         }
 
@@ -2492,6 +2769,9 @@ void OutputManager::handleOutputCommit(
     const bool lastInFlight = (--m_inFlightOutputCommits <= 0);
     if (committedState == extraState) {
         if (success && output) {
+            Output *outputObject = outputFor(output);
+            const bool lidDisabled =
+                outputObject && isLidDisabledBuiltIn(outputObject);
             // A mirror must not enter the layout while copy mode is still
             // active: adding it would transiently publish a wl_output global
             // and let clients race requests against the global's destruction
@@ -2502,7 +2782,7 @@ void OutputManager::handleOutputCommit(
             // also never changes layout membership, so it is skipped entirely.
             bool isTransientMirror = statelessMirror;
             if (!isTransientMirror) {
-                if (auto *outputObject = outputFor(output))
+                if (outputObject)
                     isTransientMirror = isEffectiveMirrorUuid(outputObject->uuid());
             }
             // This is where desktop membership follows the protocol: a head the
@@ -2517,17 +2797,24 @@ void OutputManager::handleOutputCommit(
             // inside the commit that produced committedState, so the state checked
             // above is the newest one to reach the hardware.
             if (committedState->committed & WLR_OUTPUT_STATE_ENABLED) {
-                if (auto *outputObject = outputFor(output))
-                    outputObject->setActive(committedState->enabled);
+                if (outputObject) {
+                    if (lidDisabled && committedState->enabled)
+                        outputObject->deactivate();
+                    outputObject->setActive(committedState->enabled && !lidDisabled);
+                }
             }
             auto *layout = m_rootContainer->outputLayout();
-            if (layout && enabled && !isTransientMirror
+            bool effectiveEnabled = enabled;
+            if (committedState->committed & WLR_OUTPUT_STATE_ENABLED)
+                effectiveEnabled = committedState->enabled;
+            effectiveEnabled &= !lidDisabled;
+            if (layout && effectiveEnabled && !isTransientMirror
                 && !layout->outputs().contains(output)) {
                 layout->add(output, outputPosition);
-            } else if (layout && enabled && !isTransientMirror
+            } else if (layout && effectiveEnabled && !isTransientMirror
                        && layout->outputs().contains(output)) {
                 layout->move(output, outputPosition);
-            } else if (layout && !enabled
+            } else if (layout && !effectiveEnabled
                        && layout->outputs().contains(output)) {
                 layout->remove(output);
             }
@@ -2579,6 +2866,11 @@ void OutputManager::answerPendingConfiguration(bool ok)
 {
     if (!m_pendingOutputConfig.config) {
         return;
+    }
+    for (auto &state : m_pendingOutputConfig.states) {
+        Output *output = outputFor(state.output);
+        if (output && isLidDisabledBuiltIn(output))
+            state.enabled = false;
     }
 
     if (ok) {
@@ -2659,6 +2951,9 @@ bool OutputManager::restoreConfiguredSingleOutput(const QList<SurfaceWrapper *> 
                               << m_config->singleOutputId();
         return false;
     }
+    if (isLidDisabledBuiltIn(singleOutput)) {
+        return false;
+    }
 
     for (auto *output : std::as_const(m_rootContainer->outputs())) {
         if (!output || !output->output()) {
@@ -2699,6 +2994,10 @@ void OutputManager::clearSingleOutputConfig()
 
 void OutputManager::storeSingleOutputConfig()
 {
+    if (m_lidClosed) {
+        return;
+    }
+
     QString singleOutputId;
     int enabledOutputCount = 0;
     if (m_rootContainer) {
@@ -2728,7 +3027,8 @@ Output *OutputManager::findFirstAvailableOutput(Output *excludeOutput) const
 
     const auto &outputs = m_rootContainer->outputs();
     for (auto *output : std::as_const(outputs)) {
-        if (output != excludeOutput && output && output->isActive()) {
+        if (output != excludeOutput && output && output->isSource()
+            && output->isActive() && !isLidDisabledBuiltIn(output)) {
             return output;
         }
     }
@@ -2750,6 +3050,9 @@ void OutputManager::switchPrimaryOutput(Output *from,
 
 void OutputManager::onScreenAdded(Output *output, const QList<SurfaceWrapper *> &surfaces)
 {
+    if (isLidDisabledBuiltIn(output)) {
+        return;
+    }
     if (output->getOutputId() == m_config->singleOutputId()) {
         restoreConfiguredSingleOutput(surfaces);
         return;
@@ -2795,9 +3098,11 @@ void OutputManager::onScreenDisabled(Output *output,
 
     const bool isCurrentPrimary = (m_rootContainer->primaryOutput() == output);
 
-    if (isCurrentPrimary && !m_rootContainer->outputs().isEmpty()) {
+    if (isCurrentPrimary) {
         if (auto *nextPrimary = findFirstAvailableOutput(output)) {
             switchPrimaryOutput(output, nextPrimary, surfaces);
+        } else {
+            setPrimaryOutput(nullptr);
         }
     } else if (!isCurrentPrimary) {
         if (auto *primaryOutput = m_rootContainer->primaryOutput()) {
@@ -2810,6 +3115,9 @@ void OutputManager::onScreenDisabled(Output *output,
 
 void OutputManager::onScreenEnabled(Output *output)
 {
+    if (isLidDisabledBuiltIn(output)) {
+        return;
+    }
     if (m_mode == Mode::Extension && outputMatchesId(output, m_config->primaryOutputId())
         && m_rootContainer->primaryOutput() != output) {
         setPrimaryOutput(output);

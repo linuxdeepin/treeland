@@ -37,10 +37,12 @@ struct wlr_gamma_control_manager_v1;
 struct wlr_gamma_control_manager_v1_set_gamma_event;
 struct wlr_output_power_manager_v1;
 struct wlr_output_power_v1_set_mode_event;
+struct wlr_switch_toggle_event;
 
 WAYLIB_SERVER_BEGIN_NAMESPACE
 class WOutput;
 class WBackend;
+class WInputDevice;
 class WListenerOwner;
 class WOutputRenderWindow;
 class WOutputViewport;
@@ -124,7 +126,17 @@ private:
     void setPowerMode(wlr_output_power_v1_set_mode_event *event);
     void outputAdded(WAYLIB_SERVER_NAMESPACE::WOutput *output);
     void outputRemoved(WAYLIB_SERVER_NAMESPACE::WOutput *output);
+    void inputAdded(WAYLIB_SERVER_NAMESPACE::WInputDevice *device);
+    void inputRemoved(WAYLIB_SERVER_NAMESPACE::WInputDevice *device);
     void processOutputAdded(WAYLIB_SERVER_NAMESPACE::WOutput *output);
+    void addLidSwitchDevice(WAYLIB_SERVER_NAMESPACE::WInputDevice *device);
+    void removeLidSwitchDevice(WAYLIB_SERVER_NAMESPACE::WInputDevice *device);
+    void onLidSwitchToggle(wlr_switch_toggle_event *event);
+    void disableLidBuiltInOutputs();
+    void restoreLidBuiltInOutputs();
+    bool isLidDisabledBuiltIn(Output *output) const;
+    bool isLidDisabledBuiltIn(WAYLIB_SERVER_NAMESPACE::WOutput *output) const;
+    Output *findLidFallbackOutput() const;
     void onScreenAdded(Output *output, const QList<SurfaceWrapper *> &surfaces);
     bool onScreenRemoved(Output *output, const QList<SurfaceWrapper *> &surfaces);
     void onScreenDisabled(Output *output, const QList<SurfaceWrapper *> &surfaces);
@@ -215,6 +227,8 @@ private:
     WAYLIB_SERVER_NAMESPACE::WListenerOwner m_gammaControlListenerOwner;
     WAYLIB_SERVER_NAMESPACE::WListenerOwner m_outputPowerListenerOwner;
     WAYLIB_SERVER_NAMESPACE::WListenerOwner m_outputStateListenerOwner;
+    WAYLIB_SERVER_NAMESPACE::WListenerOwner m_lidSwitchListenerOwner;
+    QSet<QString> m_lidDisabledOutputIds;
     Mode m_mode = Mode::Extension;
     // Name of the group created by the menu bar copy-mode toggle, so the
     // toggle only dissolves its own group.
@@ -238,6 +252,7 @@ private:
     bool m_backendStartFinished = false;
     bool m_initialOutputScanFinished = false;
     bool m_finishingInitialScan = false;
+    bool m_lidClosed = false;
 
     class PlacementInhibitor
     {
