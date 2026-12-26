@@ -60,6 +60,7 @@ struct NextOutputIdentity
 {
     QByteArray model;
     QByteArray serial;
+    QByteArray name;
     wl_listener listener {};
     bool installed = false;
 };
@@ -80,6 +81,10 @@ void onHeadlessNewOutput(wl_listener *listener, void *data)
     if (!g_nextIdentity.serial.isEmpty()) {
         std::free(wlrOut->serial);
         wlrOut->serial = strdup(g_nextIdentity.serial.constData());
+    }
+    if (!g_nextIdentity.name.isEmpty()) {
+        std::free(wlrOut->name);
+        wlrOut->name = strdup(g_nextIdentity.name.constData());
     }
 }
 
@@ -194,6 +199,46 @@ bool singleOutputStartupSeeded()
 {
     return qgetenv("TREELAND_TEST_SINGLE_OUTPUT_STARTUP") == "1";
 }
+
+class TestLidSwitch
+{
+public:
+    explicit TestLidSwitch(WBackend *backend)
+    {
+        static const wlr_switch_impl impl { "test-lid-switch" };
+        wlr_switch_init(&m_handle, &impl, "test-lid-switch");
+        if (backend && backend->handle())
+            wl_signal_emit_mutable(&backend->handle()->events.new_input, &m_handle.base);
+    }
+
+    ~TestLidSwitch()
+    {
+        if (m_lidClosed)
+            emitToggle(WLR_SWITCH_TYPE_LID, WLR_SWITCH_STATE_OFF);
+        wlr_switch_finish(&m_handle);
+    }
+
+    void setLidClosed(bool closed)
+    {
+        m_lidClosed = closed;
+        emitToggle(WLR_SWITCH_TYPE_LID,
+                   closed ? WLR_SWITCH_STATE_ON : WLR_SWITCH_STATE_OFF);
+    }
+
+    void emitToggle(wlr_switch_type type, wlr_switch_state state)
+    {
+        wlr_switch_toggle_event event {
+            .time_msec = 0,
+            .switch_type = type,
+            .switch_state = state,
+        };
+        wl_signal_emit_mutable(&m_handle.events.toggle, &event);
+    }
+
+private:
+    wlr_switch m_handle {};
+    bool m_lidClosed = false;
+};
 
 } // namespace
 
@@ -1165,21 +1210,302 @@ private Q_SLOTS:
         QCOMPARE(server->globalConfig()->primaryOutputId(), out1Id);
     }
 
+    void lidCloseDisablesBuiltInWithoutStealingReopenPrimary()
+    {
+        QVERIFY(resetToExtensionTopology());
+        auto *server = WaylandServer::instance();
+        auto *outputManager = server->outputHardware();
+        auto *root = server->rootSurfaceContainer();
+        auto *layout = root->outputLayout();
+        QVERIFY(outputManager && root && layout);
+
+        Output *builtin = addBuiltInOutput("eDP-1");
+        QVERIFY(builtin && builtin->output());
+        const QString builtinId = builtin->getOutputId();
+        QCOMPARE(builtinId, QStringLiteral("eDP-1"));
+        QTRY_VERIFY_WITH_TIMEOUT(builtin->isActive() && builtin->output()->isEnabled(), 5s);
+        QVERIFY(layout->outputs().contains(builtin->output()));
+
+        outputManager->setPrimaryOutput(builtin, true);
+        QTRY_COMPARE_WITH_TIMEOUT(server->globalConfig()->primaryOutputId(), builtinId, 5s);
+        QCOMPARE(root->primaryOutput(), builtin);
+
+        TestLidSwitch lid(server->backend());
+        lid.setLidClosed(true);
+
+        QTRY_VERIFY_WITH_TIMEOUT(!builtin->isActive(), 5s);
+        QVERIFY(!builtin->output()->isEnabled());
+        QVERIFY(!layout->outputs().contains(builtin->output()));
+        QVERIFY(outputManager->outputs().contains(builtin));
+        QVERIFY(root->outputs().contains(builtin));
+
+        Output *externalPrimary = root->primaryOutput();
+        QVERIFY(externalPrimary && externalPrimary != builtin && externalPrimary->isActive());
+        const QString externalPrimaryId = externalPrimary->getOutputId();
+        QVERIFY(externalPrimaryId == QStringLiteral("HEADLESS-1")
+                || externalPrimaryId == QStringLiteral("HEADLESS-2"));
+
+        lid.setLidClosed(false);
+
+        QTRY_VERIFY_WITH_TIMEOUT(builtin->isActive() && builtin->output()->isEnabled(), 5s);
+        QVERIFY(layout->outputs().contains(builtin->output()));
+        QCOMPARE(root->primaryOutput(), externalPrimary);
+        QCOMPARE(server->globalConfig()->primaryOutputId(), builtinId);
+    }
+
+    void lidClosedOutputManagementCannotEnableBuiltIn()
+    {
+        QVERIFY(resetToExtensionTopology());
+        auto *server = WaylandServer::instance();
+        auto *outputManager = server->outputHardware();
+        auto *root = server->rootSurfaceContainer();
+        auto *layout = root->outputLayout();
+        QVERIFY(outputManager && root && layout);
+
+        Output *builtin = addBuiltInOutput("eDP-2");
+        QVERIFY(builtin && builtin->output());
+        QTRY_VERIFY_WITH_TIMEOUT(builtin->isActive(), 5s);
+
+        const auto session = server->sessionManager()->globalSession();
+        QVERIFY(session && session->outputManager());
+        auto *channel = session->findChild<SessionOutputChannel *>();
+        auto *protocol = session->outputManager()->protocol();
+        QVERIFY(channel && channel->isActive() && protocol && protocol->handle());
+
+        TestLidSwitch lid(server->backend());
+        lid.setLidClosed(true);
+        QTRY_VERIFY_WITH_TIMEOUT(!builtin->isActive(), 5s);
+
+        wlr_output_configuration_v1 *config = wlr_output_configuration_v1_create();
+        QVERIFY(config);
+        auto *head = wlr_output_configuration_head_v1_create(
+            config, builtin->output()->handle());
+        QVERIFY(head);
+        head->state.enabled = true;
+
+        bool requested = false;
+        const auto requestConnection = QObject::connect(
+            protocol, &WOutputManagerV1::requestTestOrApply, this,
+            [&requested] { requested = true; });
+        wl_signal_emit_mutable(&protocol->handle()->events.apply, config);
+        QObject::disconnect(requestConnection);
+
+        QVERIFY(requested);
+        QVERIFY(!builtin->isActive());
+        QVERIFY(!builtin->output()->isEnabled());
+        QVERIFY(!layout->outputs().contains(builtin->output()));
+        QVERIFY(server->globalConfig()->singleOutputId().isEmpty());
+    }
+
+    void lidClosedHotpluggedBuiltInStaysDisabled()
+    {
+        QVERIFY(resetToExtensionTopology());
+        auto *server = WaylandServer::instance();
+        auto *outputManager = server->outputHardware();
+        auto *root = server->rootSurfaceContainer();
+        auto *layout = root->outputLayout();
+        QVERIFY(outputManager && root && layout);
+
+        Output *primaryBefore = root->primaryOutput();
+        QVERIFY(primaryBefore && primaryBefore->isActive());
+
+        TestLidSwitch lid(server->backend());
+        lid.setLidClosed(true);
+        QCOMPARE(root->primaryOutput(), primaryBefore);
+
+        Output *builtin = addBuiltInOutput("eDP-3");
+        QVERIFY(builtin && builtin->output());
+        QVERIFY(outputManager->outputs().contains(builtin));
+        QVERIFY(root->outputs().contains(builtin));
+        QVERIFY(!builtin->isActive());
+        QVERIFY(!builtin->output()->isEnabled());
+        QVERIFY(!layout->outputs().contains(builtin->output()));
+        QCOMPARE(root->primaryOutput(), primaryBefore);
+
+        lid.setLidClosed(false);
+        QTRY_VERIFY_WITH_TIMEOUT(builtin->isActive() && builtin->output()->isEnabled(), 5s);
+        QVERIFY(layout->outputs().contains(builtin->output()));
+        QCOMPARE(root->primaryOutput(), primaryBefore);
+    }
+
+    void lidCloseTemporarilyUsesExternalForSingleOutputBuiltIn()
+    {
+        QVERIFY(resetToExtensionTopology());
+        auto *server = WaylandServer::instance();
+        auto *outputManager = server->outputHardware();
+        auto *root = server->rootSurfaceContainer();
+        auto *layout = root->outputLayout();
+        QVERIFY(outputManager && root && layout);
+
+        Output *builtin = addBuiltInOutput("eDP-4");
+        QVERIFY(builtin && builtin->output());
+        QTRY_VERIFY_WITH_TIMEOUT(builtin->isActive(), 5s);
+        const QString builtinId = builtin->getOutputId();
+
+        Output *headless1 = findOutputById(QStringLiteral("HEADLESS-1"));
+        Output *headless2 = findOutputById(QStringLiteral("HEADLESS-2"));
+        QVERIFY(headless1 && headless1->output() && headless2 && headless2->output());
+
+        outputManager->setPrimaryOutput(builtin, true);
+        QTRY_COMPARE_WITH_TIMEOUT(server->globalConfig()->primaryOutputId(), builtinId, 5s);
+        headless1->deactivate();
+        headless2->deactivate();
+        if (layout->outputs().contains(headless1->output()))
+            layout->remove(headless1->output());
+        if (layout->outputs().contains(headless2->output()))
+            layout->remove(headless2->output());
+
+        const auto session = server->sessionManager()->globalSession();
+        QVERIFY(session && session->outputManager());
+        auto *channel = session->findChild<SessionOutputChannel *>();
+        auto *protocol = session->outputManager()->protocol();
+        QVERIFY(channel && channel->isActive() && protocol);
+
+        wlr_output_configuration_v1 *singleConfig = wlr_output_configuration_v1_create();
+        QVERIFY(singleConfig);
+        channel->configure(protocol, singleConfig, false);
+        wlr_output_configuration_v1_destroy(singleConfig);
+        QTRY_COMPARE_WITH_TIMEOUT(server->globalConfig()->singleOutputId(), builtinId, 5s);
+        QCOMPARE(root->primaryOutput(), builtin);
+
+        TestLidSwitch lid(server->backend());
+        lid.setLidClosed(true);
+
+        QTRY_VERIFY_WITH_TIMEOUT(!builtin->isActive(), 5s);
+        QCOMPARE(server->globalConfig()->singleOutputId(), builtinId);
+        QTRY_VERIFY_WITH_TIMEOUT(headless1->isActive() && headless1->output()->isEnabled(), 5s);
+        QVERIFY(layout->outputs().contains(headless1->output()));
+        QCOMPARE(root->primaryOutput(), headless1);
+        QVERIFY(!headless2->isActive());
+        QVERIFY(!layout->outputs().contains(headless2->output()));
+
+        lid.setLidClosed(false);
+
+        QTRY_VERIFY_WITH_TIMEOUT(builtin->isActive() && builtin->output()->isEnabled(), 5s);
+        QVERIFY(layout->outputs().contains(builtin->output()));
+        QCOMPARE(root->primaryOutput(), builtin);
+        QCOMPARE(server->globalConfig()->singleOutputId(), builtinId);
+        QTRY_VERIFY_WITH_TIMEOUT(!headless1->isActive(), 5s);
+        QVERIFY(!layout->outputs().contains(headless1->output()));
+        QVERIFY(!headless2->isActive());
+    }
+
+    void nonLidSwitchDoesNotChangeOutputTopology()
+    {
+        QVERIFY(resetToExtensionTopology());
+        auto *server = WaylandServer::instance();
+        auto *outputManager = server->outputHardware();
+        auto *root = server->rootSurfaceContainer();
+        auto *layout = root->outputLayout();
+        QVERIFY(outputManager && root && layout);
+
+        const auto outputsBefore = outputManager->outputs();
+        const auto layoutBefore = layout->outputs();
+        Output *primaryBefore = root->primaryOutput();
+        QVERIFY(primaryBefore);
+
+        TestLidSwitch switches(server->backend());
+        for (const auto type : { WLR_SWITCH_TYPE_TABLET_MODE,
+                                 WLR_SWITCH_TYPE_KEYPAD_SLIDE }) {
+            switches.emitToggle(type, WLR_SWITCH_STATE_OFF);
+            QVERIFY(outputManager->outputs() == outputsBefore);
+            QVERIFY(layout->outputs() == layoutBefore);
+            QCOMPARE(root->primaryOutput(), primaryBefore);
+        }
+    }
+
 private:
     WOutput *addHeadlessOutputWithIdentity(const QByteArray &model,
                                            const QByteArray &serial,
                                            int width = 1920,
-                                           int height = 1080)
+                                           int height = 1080,
+                                           const QByteArray &name = QByteArray())
     {
         auto *server = WaylandServer::instance();
         g_nextIdentity.model = model;
         g_nextIdentity.serial = serial;
+        g_nextIdentity.name = name;
         WOutput *wout = add_headless_output(server->backend(), false, width, height);
         g_nextIdentity.model.clear();
         g_nextIdentity.serial.clear();
+        g_nextIdentity.name.clear();
         if (wout)
             m_extraWOutputs.append(wout);
         return wout;
+    }
+
+    bool resetToExtensionTopology()
+    {
+        auto *server = WaylandServer::instance();
+        if (!server)
+            return false;
+        auto *outputManager = server->outputHardware();
+        auto *root = server->rootSurfaceContainer();
+        auto *layout = root ? root->outputLayout() : nullptr;
+        auto *groupManager = find_server_interface<OutputGroupManagerInterfaceV1>(server);
+        if (!outputManager || !root || !layout || !groupManager)
+            return false;
+
+        for (const auto &group : groupManager->effectiveGroups())
+            groupManager->dissolveGroup(group.name);
+        if (!QTest::qWaitFor([outputManager] {
+                return outputManager->mode() == OutputManager::Mode::Extension;
+            }, 5000))
+            return false;
+
+        server->globalConfig()->setSingleOutputId(QString());
+        server->globalConfig()->setPrimaryOutputId(QString());
+        flushConfig(server->globalConfig());
+
+        for (Output *output : outputManager->outputs()) {
+            if (!output || !output->output())
+                continue;
+            if (!output->output()->isEnabled())
+                output->activate();
+            if (!layout->outputs().contains(output->output()))
+                layout->autoAdd(output->output());
+        }
+        if (!root->primaryOutput()) {
+            for (Output *output : outputManager->outputs()) {
+                if (output && output->isSource() && output->isActive()) {
+                    outputManager->setPrimaryOutput(output);
+                    break;
+                }
+            }
+        }
+        return QTest::qWaitFor([outputManager, layout] {
+            return outputManager->outputs().size() == 2 && layout->outputs().size() == 2;
+        }, 5000);
+    }
+
+    Output *addBuiltInOutput(const QByteArray &name)
+    {
+        auto *server = WaylandServer::instance();
+        auto *outputManager = server ? server->outputHardware() : nullptr;
+        if (!outputManager)
+            return nullptr;
+        WOutput *wout = addHeadlessOutputWithIdentity(
+            QByteArray(), QByteArray(), 1920, 1080, name);
+        if (!wout)
+            return nullptr;
+        if (!QTest::qWaitFor([outputManager] {
+                return outputManager->outputs().size() == 3;
+            }, 10000))
+            return nullptr;
+        return outputManager->outputFor(wout);
+    }
+
+    Output *findOutputById(const QString &id) const
+    {
+        auto *server = WaylandServer::instance();
+        auto *outputManager = server ? server->outputHardware() : nullptr;
+        if (!outputManager)
+            return nullptr;
+        for (auto *output : outputManager->outputs()) {
+            if (output && output->getOutputId() == id)
+                return output;
+        }
+        return nullptr;
     }
 
     QList<QPointer<WOutput>> m_extraWOutputs;
