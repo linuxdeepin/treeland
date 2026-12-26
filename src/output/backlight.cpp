@@ -65,7 +65,9 @@ Backlight* Backlight::createForOutput(WOutput* output)
 {
     // query backlight driver through drm connector id
     if (wlr_output_is_drm(output->handle())) {
-        QDirIterator backlightIter("/sys/class/backlight", QDir::Dirs | QDir::NoDot);
+        // Skip both "." and "..": with QDir::NoDot alone ".." is still listed
+        // and counted, so the single backlight heuristic below never matched.
+        QDirIterator backlightIter("/sys/class/backlight", QDir::Dirs | QDir::NoDotAndDotDot);
         uint connectorId = wlr_drm_connector_get_id(output->handle());
         QString dirname;
         uint backlightCount = 0;
