@@ -21,6 +21,7 @@
 #include <wbackend.h>
 #include <wcursor.h>
 #include <woutput.h>
+#include <woutputitem.h>
 #include <woutputlayout.h>
 #include <wscopedvalue.h>
 #include <wlr_all.h>
@@ -42,6 +43,7 @@
 #include <QTimer>
 #include <QtTest>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -302,6 +304,35 @@ private Q_SLOTS:
         QCOMPARE(groups.first().sourceUuid, QString::fromLatin1(kUuid1));
         QCOMPARE(groups.first().mirrorUuids, QStringList { QString::fromLatin1(kUuid2) });
     }
+
+#ifndef DISABLE_DDM
+    void greeterUsesOutputItem()
+    {
+        auto *server = WaylandServer::instance();
+        QTRY_VERIFY_WITH_TIMEOUT(server->isLockScreenAvailable(), 5s);
+
+        auto *root = server->rootSurfaceContainer();
+        auto *output = root->primaryOutput();
+        QVERIFY(output);
+        auto *outputItem = output->outputItem();
+        QVERIFY(outputItem);
+
+        QCOMPARE(root->property("primaryOutput").value<QObject *>(), output);
+        QCOMPARE(root->property("outputLayout").value<QObject *>(), root->outputLayout());
+        QCOMPARE(output->property("outputItem").value<QObject *>(), outputItem);
+
+        auto *container = root->findChild<QQuickItem *>(QStringLiteral("LockScreenContainer"));
+        QVERIFY(container);
+        const auto items = container->childItems();
+        const auto greeter = std::ranges::find_if(items, [output](QQuickItem *item) {
+            return item->property("output").value<QObject *>() == output->output();
+        });
+        QVERIFY(greeter != items.end());
+        QCOMPARE((*greeter)->property("outputItem").value<QObject *>(), outputItem);
+        QVERIFY(!(*greeter)->size().isEmpty());
+        QCOMPARE((*greeter)->size(), outputItem->size());
+    }
+#endif
 
     void storedUuidIsKeptWhenTheConfigIsNotReadyYet()
     {

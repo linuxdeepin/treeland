@@ -17,6 +17,7 @@
 #include <QQmlApplicationEngine>
 
 Q_MOC_INCLUDE(<wtoplevelsurface.h>)
+Q_MOC_INCLUDE("rootsurfacecontainer.h")
 Q_MOC_INCLUDE("surfacewrapper.h")
 
 QT_BEGIN_NAMESPACE
@@ -184,5 +185,3 @@ private:
 
     WSessionLock *m_sessionLock = nullptr;
 };
-
-Q_DECLARE_OPAQUE_POINTER(RootSurfaceContainer*)

@@ -9,6 +9,8 @@
 #include <wglobal.h>
 
 Q_MOC_INCLUDE(<wcursor.h>)
+Q_MOC_INCLUDE(<woutputlayout.h>)
+Q_MOC_INCLUDE("output/output.h")
 
 WAYLIB_SERVER_BEGIN_NAMESPACE
 class WSurface;
@@ -174,5 +176,3 @@ private:
     // Per-seat state management
     QMap<WSeat*, SeatSurfaceManager*> m_seatContainers;
 };
-
-Q_DECLARE_OPAQUE_POINTER(WAYLIB_SERVER_NAMESPACE::WOutputLayout *)
