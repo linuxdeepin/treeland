@@ -24,12 +24,14 @@ treeland 使用 cmake 进行构建，`WITH_SUBMODULE_WAYLIB` 选项可以强制�
 
 wlroots 不再内联在本仓库中，构建前需要先安装 `dde-wlroots-dev` 包。该包是静态库，treeland 运行时不依赖它。
 
+请显式设置 `CMAKE_BUILD_TYPE`：不设置时 CMake 不会添加任何优化选项。
+
 使用系统库提供的 `waylib`：
 
 ```shell
 $ git clone git@github.com:linuxdeepin/treeland.git
 $ cd treeland
-$ cmake -Bbuild -DWITH_SUBMODULE_WAYLIB=OFF
+$ cmake -Bbuild -DCMAKE_BUILD_TYPE=Release -DWITH_SUBMODULE_WAYLIB=OFF
 $ cmake --build build
 ```
 使用子模块中的 `waylib`：
@@ -37,7 +39,7 @@ $ cmake --build build
 ```shell
 $ git clone git@github.com:linuxdeepin/treeland.git --recursive
 $ cd treeland
-$ cmake -Bbuild -DWITH_SUBMODULE_WAYLIB=ON
+$ cmake -Bbuild -DCMAKE_BUILD_TYPE=Release -DWITH_SUBMODULE_WAYLIB=ON
 $ cmake --build build
 ```
 
@@ -62,7 +64,7 @@ Qt Remote Objects 连接到 Treeland 的调试 Remote Object，提供检查窗�
 客户端随 Treeland 正常构建一起编译（默认开启；传 `-DBUILD_TREELAND_DEBUG=OFF` 可跳过）：
 
 ```bash
-cmake -B build
+cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target treeland-debug
 sudo cmake --install build --component treeland-debug
 ```

@@ -24,12 +24,14 @@ Treeland uses cmake for building. The WITH_SUBMODULE_WAYLIB option can force the
 
 wlroots itself is no longer vendored in this repository: install the `dde-wlroots-dev` package first. It is a static archive, so treeland does not depend on it at runtime.
 
+Set `CMAKE_BUILD_TYPE` explicitly: without it CMake adds no optimization flags.
+
 Using the system-provided waylib:
 
 ```shell
 $ git clone git@github.com:linuxdeepin/treeland.git
 $ cd treeland
-$ cmake -Bbuild -DWITH_SUBMODULE_WAYLIB=OFF
+$ cmake -Bbuild -DCMAKE_BUILD_TYPE=Release -DWITH_SUBMODULE_WAYLIB=OFF
 $ cmake --build build
 ```
 
@@ -38,7 +40,7 @@ Using the waylib from the submodule:
 ```shell
 $ git clone git@github.com:linuxdeepin/treeland.git --recursive
 $ cd treeland
-$ cmake -Bbuild -DWITH_SUBMODULE_WAYLIB=ON
+$ cmake -Bbuild -DCMAKE_BUILD_TYPE=Release -DWITH_SUBMODULE_WAYLIB=ON
 $ cmake --build build
 ```
 
@@ -66,7 +68,7 @@ The client builds as part of the normal Treeland build (it is on by default; pas
 `-DBUILD_TREELAND_DEBUG=OFF` to skip it):
 
 ```bash
-cmake -B build
+cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target treeland-debug
 sudo cmake --install build --component treeland-debug
 ```
