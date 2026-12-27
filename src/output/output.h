@@ -331,5 +331,3 @@ private:
     qreal m_appliedBrightness = -1;
     uint32_t m_appliedColorTemperature = 0;
 };
-
-Q_DECLARE_OPAQUE_POINTER(WAYLIB_SERVER_NAMESPACE::WOutputItem *)

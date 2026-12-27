@@ -7,6 +7,10 @@
 #include <wglobal.h>
 #include <memory>
 
+Q_MOC_INCLUDE(<wcursor.h>)
+Q_MOC_INCLUDE(<woutputlayout.h>)
+Q_MOC_INCLUDE("output.h")
+
 WAYLIB_SERVER_BEGIN_NAMESPACE
 class WSurface;
 class WSurfaceItem;
@@ -112,6 +116,3 @@ private:
         bool setSurfacePositionForAnchorEdgets = false;
     } moveResizeState;
 };
-
-Q_DECLARE_OPAQUE_POINTER(WAYLIB_SERVER_NAMESPACE::WOutputLayout*)
-Q_DECLARE_OPAQUE_POINTER(WAYLIB_SERVER_NAMESPACE::WCursor*)

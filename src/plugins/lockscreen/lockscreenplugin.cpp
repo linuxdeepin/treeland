@@ -8,6 +8,8 @@
 #include "output/output.h"
 #include "core/waylandserver.h"
 
+#include <woutputitem.h>
+
 void LockScreenPlugin::initialize(TreelandProxyInterface *proxy)
 {
     m_proxy = proxy;
