@@ -235,6 +235,140 @@ cleanup:
     return failed;
 }
 
+struct test_popup {
+    struct wl_surface *surface;
+    struct xdg_surface *xdg;
+    struct xdg_popup *popup;
+    struct wl_buffer *buffer;
+    struct popup_surface_events xdg_ev;
+    struct popup_events pop_ev;
+};
+
+struct popup_case {
+    const char *what;
+    int anchor_x, anchor_y, anchor_width, anchor_height;
+    enum xdg_positioner_anchor anchor;
+    enum xdg_positioner_gravity gravity;
+    int expected_x; /* relative to the parent */
+    int expected_owns;
+};
+
+/* Opens and maps a 200x160 popup and checks where the compositor put it. */
+static int open_popup(struct client_connection *conn, struct xdg_toplevel_client *tc,
+                      struct xdg_wm_base *wm_base, struct xdg_surface *parent,
+                      const struct popup_case *pc, struct test_popup *p)
+{
+    struct workspace_owns_output_popup_state ps = { 0 };
+    struct xdg_positioner *pos = make_popup_positioner(wm_base, 0, 0, 0, 0);
+    if (!pos)
+        return 1;
+    xdg_positioner_set_anchor_rect(pos, pc->anchor_x, pc->anchor_y,
+                                   pc->anchor_width, pc->anchor_height);
+    xdg_positioner_set_anchor(pos, pc->anchor);
+    xdg_positioner_set_gravity(pos, pc->gravity);
+
+    p->surface = wl_compositor_create_surface(tc->compositor);
+    p->xdg = xdg_wm_base_get_xdg_surface(wm_base, p->surface);
+    p->popup = xdg_surface_get_popup(p->xdg, parent, pos);
+    xdg_positioner_destroy(pos);
+    xdg_surface_add_listener(p->xdg, &popup_xdg_cb, &p->xdg_ev);
+    xdg_popup_add_listener(p->popup, &popup_cb, &p->pop_ev);
+    wl_surface_commit(p->surface);
+    if (wl_display_roundtrip(conn->display) < 0 || !p->pop_ev.configure) {
+        TEST_ERROR("workspace-owns-output: %s got no configure\n", pc->what);
+        return 1;
+    }
+
+    p->buffer = create_popup_buffer(tc->shm, 200, 160);
+    if (!p->buffer)
+        return 1;
+    xdg_surface_ack_configure(p->xdg, p->xdg_ev.serial);
+    wl_surface_attach(p->surface, p->buffer, 0, 0);
+    wl_surface_damage(p->surface, 0, 0, 200, 160);
+    wl_surface_commit(p->surface);
+    if (wl_display_roundtrip(conn->display) < 0
+        || !invoke_on_server_thread(workspace_owns_output_read_popup, &ps)
+        || !ps.valid || ps.owns != pc->expected_owns || p->pop_ev.x != pc->expected_x) {
+        TEST_ERROR("workspace-owns-output: %s: valid=%d owns=%d cfg.x=%d "
+                   "(expected owns=%d cfg.x=%d)\n",
+                   pc->what, ps.valid, ps.owns, p->pop_ev.x,
+                   pc->expected_owns, pc->expected_x);
+        return 1;
+    }
+    return 0;
+}
+
+static void close_popup(struct client_connection *conn, struct test_popup *p)
+{
+    if (p->popup)
+        xdg_popup_destroy(p->popup);
+    if (p->xdg)
+        xdg_surface_destroy(p->xdg);
+    if (p->buffer)
+        wl_buffer_destroy(p->buffer);
+    if (p->surface)
+        wl_surface_destroy(p->surface);
+    (void)wl_display_roundtrip(conn->display);
+}
+
+/* The window ends exactly where output 0 ends, like a maximized one, and so do
+ * the button that opens the menu and the menu itself. */
+static int test_popup_at_output_edge(struct client_connection *conn,
+                                     struct xdg_toplevel_client *tc,
+                                     int content_width)
+{
+    const struct popup_case menu_case = {
+        "menu at the output edge", content_width - 40, 40, 40, 30,
+        XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT, XDG_POSITIONER_GRAVITY_BOTTOM_LEFT,
+        content_width - 200, 0,
+    };
+    /* Has no room on the right of its item and flips to the left. */
+    const struct popup_case submenu_case = {
+        "submenu at the output edge", 0, 40, 200, 30,
+        XDG_POSITIONER_ANCHOR_TOP_RIGHT, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT,
+        -200, 0,
+    };
+    struct test_popup menu = { 0 };
+    struct test_popup submenu = { 0 };
+    struct xdg_wm_base *wm_base = client_bind(conn, "xdg_wm_base", &xdg_wm_base_interface, 3);
+    if (!wm_base) {
+        TEST_ERROR("workspace-owns-output: missing xdg_wm_base v3 for edge popup test\n");
+        return 1;
+    }
+
+    int failed = open_popup(conn, tc, wm_base, tc->xdg_surface, &menu_case, &menu);
+    if (menu.buffer) {
+        failed |= open_popup(conn, tc, wm_base, menu.xdg, &submenu_case, &submenu);
+        close_popup(conn, &submenu);
+    }
+    close_popup(conn, &menu);
+    xdg_wm_base_destroy(wm_base);
+    return failed;
+}
+
+/* The middle of the anchor rect is the first column of output 1. */
+static int test_centered_popup_at_output_edge(struct client_connection *conn,
+                                              struct xdg_toplevel_client *tc,
+                                              int edge_x)
+{
+    const struct popup_case centered_case = {
+        "centered popup at the output edge", edge_x - 20, 40, 40, 30,
+        XDG_POSITIONER_ANCHOR_BOTTOM, XDG_POSITIONER_GRAVITY_BOTTOM,
+        edge_x, 1,
+    };
+    struct test_popup popup = { 0 };
+    struct xdg_wm_base *wm_base = client_bind(conn, "xdg_wm_base", &xdg_wm_base_interface, 3);
+    if (!wm_base) {
+        TEST_ERROR("workspace-owns-output: missing xdg_wm_base v3 for centered popup test\n");
+        return 1;
+    }
+
+    const int failed = open_popup(conn, tc, wm_base, tc->xdg_surface, &centered_case, &popup);
+    close_popup(conn, &popup);
+    xdg_wm_base_destroy(wm_base);
+    return failed;
+}
+
 static int apply(struct workspace_owns_output_state *state)
 {
     if (!invoke_on_server_thread(workspace_owns_output_apply, state)) {
@@ -306,6 +440,12 @@ int protocol_test_run(const char *socket_name)
     st.y = first.y + 100;
     failed |= expect_owner(&st, 0, "window fully inside the first output");
 
+    /* Flush with the right edge of the first output. */
+    st.x = first.x + first.width - window_width;
+    st.y = first.y + 100;
+    failed |= expect_owner(&st, 0, "window flush with the edge of the first output");
+    failed |= test_popup_at_output_edge(&conn, &tc, 800);
+
     /* Split exactly in half: the current owner must be kept. */
     st.x = first.x + first.width - window_width / 2;
     st.y = first.y + (first.height - window_height) / 2;
@@ -315,6 +455,8 @@ int protocol_test_run(const char *socket_name)
      * popup anchored on the output 1 side must constrain to and own output 1,
      * and migrate ownsOutput cleanly across cross-output repositions. */
     failed |= test_cross_output_popup(&conn, &tc, &st);
+    failed |= test_centered_popup_at_output_edge(&conn, &tc,
+                                                 second.x - st.geometry_x);
 
     /* Majority on the second output while still intersecting the first: the
      * window must follow the larger area, not stay on the previous output. */
