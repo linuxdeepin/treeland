@@ -419,6 +419,56 @@ int protocol_test_run(const char *socket_name) {
 	stage = 4;
 
 	/*
+	 * fcitx5 answers every done with an empty commit. With no composing text
+	 * left there is nothing to clear, and a preedit_string would replace the
+	 * selected text of the client: only done may arrive.
+	 */
+	zwp_input_method_v2_commit(im, im_state.done);
+	if (wl_display_roundtrip(im_connection.display) < 0
+	    || wl_display_roundtrip(app.display) < 0)
+		goto failed;
+	if (events.preedit_string != 2 || events.done != 3
+	    || strcmp(events.log, "epdpdd") != 0) {
+		TEST_ERROR("text-input-v3: preedit=%u done=%u log='%s' after an empty commit\n",
+		           events.preedit_string, events.done, events.log);
+		goto failed;
+	}
+
+	/*
+	 * enable resets the preedit state, so composing text of the previous
+	 * session must not cause a clearing preedit in the new one.
+	 */
+	zwp_input_method_v2_set_preedit_string(im, "old", 0, 3);
+	zwp_input_method_v2_commit(im, im_state.done);
+	if (wl_display_roundtrip(im_connection.display) < 0
+	    || wl_display_roundtrip(app.display) < 0)
+		goto failed;
+	zwp_text_input_v3_disable(ti);
+	zwp_text_input_v3_commit(ti);
+	zwp_text_input_v3_enable(ti);
+	zwp_text_input_v3_commit(ti);
+	if (wl_display_roundtrip(app.display) < 0
+	    || wl_display_roundtrip(im_connection.display) < 0)
+		goto failed;
+	zwp_input_method_v2_commit(im, im_state.done);
+	if (wl_display_roundtrip(im_connection.display) < 0
+	    || wl_display_roundtrip(app.display) < 0)
+		goto failed;
+	if (events.preedit_string != 3 || events.done != 5
+	    || strcmp(events.log, "epdpddpdd") != 0) {
+		TEST_ERROR("text-input-v3: preedit=%u done=%u log='%s' after enabling again\n",
+		           events.preedit_string, events.done, events.log);
+		goto failed;
+	}
+
+	/* Composing text that the focus loss below has to clear. */
+	zwp_input_method_v2_set_preedit_string(im, "pre", 0, 3);
+	zwp_input_method_v2_commit(im, im_state.done);
+	if (wl_display_roundtrip(im_connection.display) < 0
+	    || wl_display_roundtrip(app.display) < 0)
+		goto failed;
+
+	/*
 	 * Destroying the input method leaves the focused text input, which runs
 	 * the same sendLeave() path as a keyboard focus move to another window.
 	 * The clearing preedit and its done must arrive before leave.
@@ -428,9 +478,9 @@ int protocol_test_run(const char *socket_name) {
 	if (wl_display_roundtrip(im_connection.display) < 0
 	    || wl_display_roundtrip(app.display) < 0)
 		goto failed;
-	if (events.preedit_string != 3 || events.preedit[0] != '\0'
-	    || events.done != 3 || events.leave != 1
-	    || strcmp(events.log, "epdpdpdl") != 0) {
+	if (events.preedit_string != 5 || events.preedit[0] != '\0'
+	    || events.done != 7 || events.leave != 1
+	    || strcmp(events.log, "epdpddpddpdpdl") != 0) {
 		TEST_ERROR("text-input-v3: preedit=%u '%s' done=%u leave=%u log='%s'\n",
 		           events.preedit_string, events.preedit, events.done,
 		           events.leave, events.log);
@@ -464,7 +514,7 @@ int protocol_test_run(const char *socket_name) {
 	if (wl_display_roundtrip(im_connection.display) < 0
 	    || wl_display_roundtrip(app.display) < 0)
 		goto failed;
-	if (events.preedit_string != 3 || events.done != 3 || events.leave != 2
+	if (events.preedit_string != 5 || events.done != 7 || events.leave != 2
 	    || strcmp(events.log + log_mark, "el") != 0) {
 		TEST_ERROR("text-input-v3: preedit=%u done=%u leave=%u log='%s'\n",
 		           events.preedit_string, events.done, events.leave, events.log);
