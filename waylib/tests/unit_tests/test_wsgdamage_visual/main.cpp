@@ -931,6 +931,7 @@ private Q_SLOTS:
     void node_shaderEffect_moveAndTint();
     void node_matrix_unionsOldAndNew();
     void node_opaqueCover_hidesDamageUnderneath();
+    void node_opaqueBorderWithoutFill_keepsContentUnderneath();
     void highlight_viewportRotation_data();
     void highlight_viewportRotation();
     void highlight_viewportScale_data();
@@ -1699,6 +1700,57 @@ void WSGDamageDebugVisualTest::node_opaqueCover_hidesDamageUnderneath()
     QVERIFY(expectRegionEmpty(snap, "opaque cover"));
     QVERIFY(expectRegionAvoids(snap, covered, "opaque cover back"));
     QVERIFY(expectRegionAvoids(snap, outputRect(named("sentinel")), "opaque cover sentinel"));
+}
+
+void WSGDamageDebugVisualTest::node_opaqueBorderWithoutFill_keepsContentUnderneath()
+{
+    QVERIFY(resetPlainScene());
+
+    // The border of a window decoration: no fill, square corners, on top of
+    // the client content. Only the frame itself may hide what is underneath.
+    // The content is a texture, like a surface: a batch is only skipped when
+    // everything in it is covered, and a plain rectangle shares its batch.
+    QQmlComponent component(qmlEngine(m_scene));
+    component.setData("import QtQuick; Item { x: 700; y: 20; z: 1000; width: 80; height: 40;"
+                      " property alias frameColor: frame.border.color;"
+                      " property alias fillColor: frame.color;"
+                      " Rectangle { anchors.fill: parent; color: \"#cc3333\"; layer.enabled: true }"
+                      " Rectangle { id: frame; anchors.fill: parent; color: \"transparent\";"
+                      " border.width: 1; border.color: \"#80000000\" } }",
+                      QUrl());
+    std::unique_ptr<QQuickItem> content(qobject_cast<QQuickItem*>(component.create()));
+    QVERIFY2(content, qPrintable(component.errorString()));
+    content->setParentItem(m_scene);
+
+    const QPoint inside = outputRect(content.get()).center();
+    captureRealDamage();
+    QVERIFY(forceFullFlush());
+    QCOMPARE(captureOrSkip().buffer.pixelColor(inside), QColor("#cc3333"));
+
+    // An opaque border turns blending off for the whole rectangle node.
+    // Culling only uses settled damage data, which a forced draw bypasses.
+    QVERIFY(content->setProperty("frameColor", QColor(Qt::black)));
+    captureRealDamage();
+    QVERIFY(forceFullFlush());
+    QCOMPARE(captureOrSkip().buffer.pixelColor(inside), QColor("#cc3333"));
+
+    // An opaque fill hides the content. Without it, or with a translucent one,
+    // the rectangle must not stay marked as opaque.
+    QVERIFY(content->setProperty("fillColor", QColor(Qt::blue)));
+    captureRealDamage();
+    QVERIFY(forceFullFlush());
+    QCOMPARE(captureOrSkip().buffer.pixelColor(inside), QColor(Qt::blue));
+
+    QVERIFY(content->setProperty("fillColor", QColor(0, 0, 255, 1)));
+    captureRealDamage();
+    QVERIFY(forceFullFlush());
+    const QColor blended = captureOrSkip().buffer.pixelColor(inside);
+    QVERIFY2(blended.red() > 0xc0, qPrintable(blended.name()));
+
+    QVERIFY(content->setProperty("fillColor", QColor(Qt::transparent)));
+    captureRealDamage();
+    QVERIFY(forceFullFlush());
+    QCOMPARE(captureOrSkip().buffer.pixelColor(inside), QColor("#cc3333"));
 }
 
 void WSGDamageDebugVisualTest::highlight_viewportRotation_data()
