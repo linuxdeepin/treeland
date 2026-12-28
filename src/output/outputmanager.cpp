@@ -32,6 +32,7 @@
 #include <utility>
 
 #include <WBackend>
+#include <winputdevice.h>
 #ifndef DISABLE_XWAYLAND
 #include <WXWayland>
 #endif
@@ -46,6 +47,9 @@
 #include <rhi/qrhi.h>
 
 namespace {
+// TODO: eDP/LVDS/DSI names are a common convention, not a guaranteed
+// indicator of a built-in panel. Replace this heuristic with hardware metadata
+// when wlroots exposes it.
 bool isBuiltInOutput(const QString &name)
 {
     return name.startsWith(QLatin1String("eDP"))
@@ -262,6 +266,7 @@ void OutputManager::PlacementInhibitor::release()
 
 OutputManager::~OutputManager()
 {
+    m_lidSwitchListenerOwner.teardown();
     // Clear m_placementTracker before member destruction tears down
     // m_pendingOutputConfig so an in-flight PlacementInhibitor does not run
     // restore() during shutdown.
@@ -295,7 +300,10 @@ void OutputManager::setBackend(WBackend *backend)
     m_backend = backend;
     connect(m_backend, &WBackend::outputAdded, this, &OutputManager::outputAdded);
     connect(m_backend, &WBackend::outputRemoved, this, &OutputManager::outputRemoved);
-    connect(m_backend, &WBackend::switchToggled, this, &OutputManager::onLidSwitchToggle);
+    connect(m_backend, &WBackend::inputAdded, this, &OutputManager::inputAdded);
+    connect(m_backend, &WBackend::inputRemoved, this, &OutputManager::inputRemoved);
+    for (auto *device : m_backend->inputDeviceList())
+        addLidSwitchDevice(device);
 }
 
 void OutputManager::selectSession(Session *session)
@@ -617,19 +625,55 @@ void OutputManager::updateModeFromGroups(const QList<OutputGroupRuntime> &groups
     }
 }
 
-void OutputManager::onLidSwitchToggle(WInputDevice *,
-                                      WBackend::SwitchType type,
-                                      WBackend::SwitchState state)
+void OutputManager::inputAdded(WInputDevice *device)
 {
-    if (type != WBackend::SwitchType::Lid) {
-        return;
-    }
-    if (state != WBackend::SwitchState::Off
-        && state != WBackend::SwitchState::On) {
+    addLidSwitchDevice(device);
+}
+
+void OutputManager::inputRemoved(WInputDevice *device)
+{
+    removeLidSwitchDevice(device);
+}
+
+void OutputManager::addLidSwitchDevice(WInputDevice *device)
+{
+    if (!device || device->type() != WInputDevice::Type::Switch) {
         return;
     }
 
-    const bool lidClosed = state == WBackend::SwitchState::On;
+    auto *switchDevice = wlr_switch_from_input_device(device->handle());
+    if (!switchDevice) {
+        return;
+    }
+
+    device->listeners(&m_lidSwitchListenerOwner)->add(
+        &switchDevice->events.toggle, this, &OutputManager::onLidSwitchToggle);
+}
+
+void OutputManager::removeLidSwitchDevice(WInputDevice *device)
+{
+    if (!device || device->type() != WInputDevice::Type::Switch) {
+        return;
+    }
+
+    device->removeListeners(&m_lidSwitchListenerOwner);
+}
+
+void OutputManager::onLidSwitchToggle(wlr_switch_toggle_event *event)
+{
+    // TODO: A generic switch device is conventionally treated as a lid switch
+    // bound to the built-in panel, but hardware does not guarantee that
+    // relationship. Revisit this if an explicit switch-to-output association
+    // becomes available.
+    if (!event || event->switch_type != WLR_SWITCH_TYPE_LID) {
+        return;
+    }
+    if (event->switch_state != WLR_SWITCH_STATE_OFF
+        && event->switch_state != WLR_SWITCH_STATE_ON) {
+        return;
+    }
+
+    const bool lidClosed = event->switch_state == WLR_SWITCH_STATE_ON;
     if (m_lidClosed == lidClosed) {
         return;
     }
