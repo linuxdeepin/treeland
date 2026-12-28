@@ -231,6 +231,10 @@ void WQuickCursorPrivate::setSurface(WSurface *surface)
     } else {
         if (cursorSurfaceItem) {
             leaveOutput(output);
+            // The item stays connected to its surface until the event loop
+            // deletes it. A commit handled before that must not get here: the
+            // slots use cursorSurfaceItem, which is null or another item then.
+            QObject::disconnect(cursorSurfaceItem, nullptr, q, nullptr);
             cursorSurfaceItem->deleteLater();
             cursorSurfaceItem = nullptr;
         }
