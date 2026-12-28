@@ -37,6 +37,7 @@
 #include <QMetaObject>
 #include <QPointer>
 #include <QScopeGuard>
+#include <QSet>
 #include <QSignalSpy>
 #include <QThread>
 #include <QTimer>
@@ -45,6 +46,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <dlfcn.h>
 
 using namespace std::chrono_literals;
 
@@ -61,11 +63,13 @@ struct NextOutputIdentity
     QByteArray model;
     QByteArray serial;
     QByteArray name;
+    bool emulateDrm = false;
     wl_listener listener {};
     bool installed = false;
 };
 
 NextOutputIdentity g_nextIdentity;
+QSet<wlr_output *> g_fakeDrmOutputs;
 
 void onHeadlessNewOutput(wl_listener *listener, void *data)
 {
@@ -73,6 +77,9 @@ void onHeadlessNewOutput(wl_listener *listener, void *data)
     auto *wlrOut = static_cast<wlr_output *>(data);
     if (!wlrOut)
         return;
+
+    if (g_nextIdentity.emulateDrm)
+        g_fakeDrmOutputs.insert(wlrOut);
 
     if (!g_nextIdentity.model.isEmpty()) {
         std::free(wlrOut->model);
@@ -242,6 +249,20 @@ private:
 
 } // namespace
 
+// The headless test backend cannot create DRM outputs. Interpose only this
+// predicate so the eDP/LVDS/DSI fixtures exercise the real output-manager
+// path; all other outputs still use wlroots' implementation.
+extern "C" bool wlr_output_is_drm(wlr_output *output)
+{
+    if (output && g_fakeDrmOutputs.contains(output))
+        return true;
+
+    static const auto realFunction =
+        reinterpret_cast<bool (*)(wlr_output *)>(dlsym(RTLD_NEXT, "wlr_output_is_drm"));
+    Q_ASSERT(realFunction);
+    return realFunction ? realFunction(output) : false;
+}
+
 class OutputStartupTest : public QObject
 {
     Q_OBJECT
@@ -282,8 +303,11 @@ private Q_SLOTS:
         auto *groupManager = find_server_interface<OutputGroupManagerInterfaceV1>(server);
 
         for (const auto &wout : std::as_const(m_extraWOutputs)) {
-            if (wout && wout->handle())
-                wlr_output_destroy(wout->handle());
+            if (wout && wout->handle()) {
+                auto *handle = wout->handle();
+                wlr_output_destroy(handle);
+                g_fakeDrmOutputs.remove(handle);
+            }
         }
         m_extraWOutputs.clear();
 
@@ -1414,21 +1438,53 @@ private Q_SLOTS:
         }
     }
 
+    void namedNonDrmOutputIsNotTreatedAsBuiltIn()
+    {
+        QVERIFY(resetToExtensionTopology());
+        auto *server = WaylandServer::instance();
+        auto *outputManager = server->outputHardware();
+        auto *root = server->rootSurfaceContainer();
+        auto *layout = root->outputLayout();
+        QVERIFY(outputManager && root && layout);
+
+        Output *named = addNamedOutput("eDP-5", false);
+        QVERIFY(named && named->output());
+        QTRY_VERIFY_WITH_TIMEOUT(named->isActive() && named->output()->isEnabled(), 5s);
+        QVERIFY(layout->outputs().contains(named->output()));
+
+        outputManager->setPrimaryOutput(named, true);
+        QTRY_COMPARE_WITH_TIMEOUT(server->globalConfig()->primaryOutputId(),
+                                  named->getOutputId(), 5s);
+        QCOMPARE(root->primaryOutput(), named);
+
+        const auto layoutBefore = layout->outputs();
+        TestLidSwitch lid(server->backend());
+        lid.setLidClosed(true);
+
+        QVERIFY(named->isActive());
+        QVERIFY(named->output()->isEnabled());
+        QCOMPARE(layout->outputs(), layoutBefore);
+        QCOMPARE(root->primaryOutput(), named);
+    }
+
 private:
     WOutput *addHeadlessOutputWithIdentity(const QByteArray &model,
                                            const QByteArray &serial,
                                            int width = 1920,
                                            int height = 1080,
-                                           const QByteArray &name = QByteArray())
+                                           const QByteArray &name = QByteArray(),
+                                           bool emulateDrm = false)
     {
         auto *server = WaylandServer::instance();
         g_nextIdentity.model = model;
         g_nextIdentity.serial = serial;
         g_nextIdentity.name = name;
+        g_nextIdentity.emulateDrm = emulateDrm;
         WOutput *wout = add_headless_output(server->backend(), false, width, height);
         g_nextIdentity.model.clear();
         g_nextIdentity.serial.clear();
         g_nextIdentity.name.clear();
+        g_nextIdentity.emulateDrm = false;
         if (wout)
             m_extraWOutputs.append(wout);
         return wout;
@@ -1478,14 +1534,14 @@ private:
         }, 5000);
     }
 
-    Output *addBuiltInOutput(const QByteArray &name)
+    Output *addNamedOutput(const QByteArray &name, bool emulateDrm)
     {
         auto *server = WaylandServer::instance();
         auto *outputManager = server ? server->outputHardware() : nullptr;
         if (!outputManager)
             return nullptr;
         WOutput *wout = addHeadlessOutputWithIdentity(
-            QByteArray(), QByteArray(), 1920, 1080, name);
+            QByteArray(), QByteArray(), 1920, 1080, name, emulateDrm);
         if (!wout)
             return nullptr;
         if (!QTest::qWaitFor([outputManager] {
@@ -1493,6 +1549,11 @@ private:
             }, 10000))
             return nullptr;
         return outputManager->outputFor(wout);
+    }
+
+    Output *addBuiltInOutput(const QByteArray &name)
+    {
+        return addNamedOutput(name, true);
     }
 
     Output *findOutputById(const QString &id) const

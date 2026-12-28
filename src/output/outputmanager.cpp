@@ -32,7 +32,6 @@
 #include <utility>
 
 #include <WBackend>
-#include <winputdevice.h>
 #ifndef DISABLE_XWAYLAND
 #include <WXWayland>
 #endif
@@ -56,7 +55,9 @@ bool isBuiltInOutput(const QString &name)
 
 bool isBuiltInOutput(const WOutput *output)
 {
-    return output && isBuiltInOutput(output->name());
+    return output && output->handle()
+        && isBuiltInOutput(output->name())
+        && wlr_output_is_drm(output->handle());
 }
 
 bool isBuiltInOutput(const Output *output)
@@ -261,7 +262,6 @@ void OutputManager::PlacementInhibitor::release()
 
 OutputManager::~OutputManager()
 {
-    m_lidSwitchListenerOwner.teardown();
     // Clear m_placementTracker before member destruction tears down
     // m_pendingOutputConfig so an in-flight PlacementInhibitor does not run
     // restore() during shutdown.
@@ -295,10 +295,7 @@ void OutputManager::setBackend(WBackend *backend)
     m_backend = backend;
     connect(m_backend, &WBackend::outputAdded, this, &OutputManager::outputAdded);
     connect(m_backend, &WBackend::outputRemoved, this, &OutputManager::outputRemoved);
-    connect(m_backend, &WBackend::inputAdded, this, &OutputManager::inputAdded);
-    connect(m_backend, &WBackend::inputRemoved, this, &OutputManager::inputRemoved);
-    for (auto *device : m_backend->inputDeviceList())
-        addLidSwitchDevice(device);
+    connect(m_backend, &WBackend::switchToggled, this, &OutputManager::onLidSwitchToggle);
 }
 
 void OutputManager::selectSession(Session *session)
@@ -620,51 +617,19 @@ void OutputManager::updateModeFromGroups(const QList<OutputGroupRuntime> &groups
     }
 }
 
-void OutputManager::inputAdded(WInputDevice *device)
+void OutputManager::onLidSwitchToggle(WInputDevice *,
+                                      WBackend::SwitchType type,
+                                      WBackend::SwitchState state)
 {
-    addLidSwitchDevice(device);
-}
-
-void OutputManager::inputRemoved(WInputDevice *device)
-{
-    removeLidSwitchDevice(device);
-}
-
-void OutputManager::addLidSwitchDevice(WInputDevice *device)
-{
-    if (!device || device->type() != WInputDevice::Type::Switch) {
+    if (type != WBackend::SwitchType::Lid) {
+        return;
+    }
+    if (state != WBackend::SwitchState::Off
+        && state != WBackend::SwitchState::On) {
         return;
     }
 
-    auto *switchDevice = wlr_switch_from_input_device(device->handle());
-    if (!switchDevice) {
-        return;
-    }
-
-    device->listeners(&m_lidSwitchListenerOwner)->add(
-        &switchDevice->events.toggle, this, &OutputManager::onLidSwitchToggle);
-}
-
-void OutputManager::removeLidSwitchDevice(WInputDevice *device)
-{
-    if (!device || device->type() != WInputDevice::Type::Switch) {
-        return;
-    }
-
-    device->removeListeners(&m_lidSwitchListenerOwner);
-}
-
-void OutputManager::onLidSwitchToggle(wlr_switch_toggle_event *event)
-{
-    if (!event || event->switch_type != WLR_SWITCH_TYPE_LID) {
-        return;
-    }
-    if (event->switch_state != WLR_SWITCH_STATE_OFF
-        && event->switch_state != WLR_SWITCH_STATE_ON) {
-        return;
-    }
-
-    const bool lidClosed = event->switch_state == WLR_SWITCH_STATE_ON;
+    const bool lidClosed = state == WBackend::SwitchState::On;
     if (m_lidClosed == lidClosed) {
         return;
     }

@@ -10,6 +10,7 @@
 #include "platformplugin/qwlrootsintegration.h"
 #include "platformplugin/qwlrootscreen.h"
 #include "private/wglobal_p.h"
+#include "wayliblogging.h"
 
 #include <wlr_all.h>
 
@@ -35,6 +36,7 @@ public:
     // begin slot function
     void on_new_output(wlr_output *output);
     void on_new_input(wlr_input_device *device);
+    void on_switch_toggle(WInputDevice *device, wlr_switch_toggle_event *event);
     void on_input_destroy(wlr_input_device *device);
     void on_output_destroy(wlr_output *output);
     void on_destroy();
@@ -78,8 +80,53 @@ void WBackendPrivate::on_new_input(wlr_input_device *device)
         [this, device] (void *) {
         on_input_destroy(device);
     });
+    if (winput_device->type() == WInputDevice::Type::Switch) {
+        auto *switchDevice = wlr_switch_from_input_device(winput_device->handle());
+        listeners->add(&switchDevice->events.toggle, winput_device,
+            [this, winput_device](wlr_switch_toggle_event *event) {
+                on_switch_toggle(winput_device, event);
+            });
+    }
 
     Q_EMIT q->inputAdded(winput_device);
+}
+
+void WBackendPrivate::on_switch_toggle(WInputDevice *device, wlr_switch_toggle_event *event)
+{
+    if (!device || !event)
+        return;
+
+    WBackend::SwitchType type;
+    switch (event->switch_type) {
+    case WLR_SWITCH_TYPE_LID:
+        type = WBackend::SwitchType::Lid;
+        break;
+    case WLR_SWITCH_TYPE_TABLET_MODE:
+        type = WBackend::SwitchType::TabletMode;
+        break;
+    case WLR_SWITCH_TYPE_KEYPAD_SLIDE:
+        type = WBackend::SwitchType::KeypadSlide;
+        break;
+    default:
+        qCWarning(lcWlInput) << "Unknown switch type:" << event->switch_type;
+        return;
+    }
+
+    WBackend::SwitchState state;
+    switch (event->switch_state) {
+    case WLR_SWITCH_STATE_OFF:
+        state = WBackend::SwitchState::Off;
+        break;
+    case WLR_SWITCH_STATE_ON:
+        state = WBackend::SwitchState::On;
+        break;
+    default:
+        qCWarning(lcWlInput) << "Unknown switch state:" << event->switch_state;
+        return;
+    }
+
+    W_Q(WBackend);
+    Q_EMIT q->switchToggled(device, type, state);
 }
 
 void WBackendPrivate::on_input_destroy(wlr_input_device *device)

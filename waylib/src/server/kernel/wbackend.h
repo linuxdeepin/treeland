@@ -28,6 +28,19 @@ class WAYLIB_SERVER_EXPORT WBackend : public QObject, public WObject,  public WS
     W_DECLARE_PRIVATE(WBackend)
 
 public:
+    enum class SwitchType {
+        Lid,
+        TabletMode,
+        KeypadSlide,
+    };
+    Q_ENUM(SwitchType)
+
+    enum class SwitchState {
+        Off,
+        On,
+    };
+    Q_ENUM(SwitchState)
+
     explicit WBackend();
 
     wlr_backend *handle() const;
@@ -51,6 +64,7 @@ Q_SIGNALS:
 
     void inputAdded(WInputDevice *input);
     void inputRemoved(WInputDevice *input);
+    void switchToggled(WInputDevice *input, SwitchType type, SwitchState state);
 
     void created();
 

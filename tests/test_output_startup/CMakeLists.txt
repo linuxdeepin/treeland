@@ -8,6 +8,10 @@ treeland_add_headless_integration_test(
     HEADLESS_OUTPUTS 2
     TIMEOUT 60
 )
+# The headless fixture interposes wlr_output_is_drm() to model DRM-only
+# built-in panels, so libtreeland must resolve that wrapper from the
+# executable.
+set_target_properties(test_output_startup PROPERTIES ENABLE_EXPORTS ON)
 # This target QSKIPs hotplugNonSelectedSingleOutputStaysDisabled() (it only
 # runs under the seeded startup below) while every other case in the same
 # process still PASSes. SKIP_REGULAR_EXPRESSION is meant for "the whole
