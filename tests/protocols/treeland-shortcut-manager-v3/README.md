@@ -14,6 +14,7 @@
 | 名称冲突 | `bind_key`（重复名称、不同按键） | manager 发送 `bind_failure` 事件，error 为 `name_conflict` |
 | 捕获快捷键 | 对已聚焦 mapped 窗口调用 `capture_next_shortcut`，先按下再释放 Ctrl 清空修饰键状态，随后虚拟键盘单独发送 evdev `KEY_F1` press/release | 生产 capture filter 将无修饰键的单键捕获为 `captured("F1")` |
 | 激活快捷键 | 注册 F2 的 Notify action（即时生效），虚拟键盘发送 evdev `KEY_F2` press | `ShortcutRunner` 发送 `activated("desktop-shortcut", key-press)` |
+| 小键盘导航键 | 开启 NumLock，按住 Meta 和 Shift，先仅绑定左右方向键，再追加 `Meta+Shift+Num+Left` 和 `Meta+Shift+Num+Right` | 仅绑定方向键时，KP4/KP6 不触发快捷键。追加绑定后，KP4、KP6、左、右分别只激活一次 `keypad-left`、`keypad-right`、`left`、`right` |
 
 ## v3 协议变更要点
 

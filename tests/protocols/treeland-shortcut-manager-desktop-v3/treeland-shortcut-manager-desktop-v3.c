@@ -7,6 +7,7 @@
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 
 #include <fcntl.h>
+#include <linux/input-event-codes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -279,7 +280,61 @@ int protocol_test_run(const char *socket_name)
         || strcmp(client.activated_name, "desktop-shortcut") != 0
         || client.activated_flags != TREELAND_SHORTCUT_MANAGER_V3_KEYBIND_FLAG_KEY_PRESS)
         goto failed;
+    send_key(virtual_keyboard, KEY_F2, WL_KEYBOARD_KEY_STATE_RELEASED);
+
+    // With NumLock on, Shift turns KP4/KP6 into KP_Left/KP_Right.
+    // Only the dedicated arrows should activate the non-keypad bindings.
     stage = 6;
+    treeland_shortcut_manager_v3_bind_key(
+        manager, "left", "Meta+Shift+Left", TREELAND_SHORTCUT_MANAGER_V3_KEYBIND_FLAG_KEY_PRESS,
+        TREELAND_SHORTCUT_MANAGER_V3_ACTION_NOTIFY);
+    treeland_shortcut_manager_v3_bind_key(
+        manager, "right", "Meta+Shift+Right", TREELAND_SHORTCUT_MANAGER_V3_KEYBIND_FLAG_KEY_PRESS,
+        TREELAND_SHORTCUT_MANAGER_V3_ACTION_NOTIFY);
+    const uint32_t shift_meta = (1u << 0) | (1u << 6); // Shift + Mod4
+    const uint32_t num_lock = 1u << 4; // Mod2
+    zwp_virtual_keyboard_v1_modifiers(virtual_keyboard, shift_meta, 0, num_lock, 0);
+    send_key(virtual_keyboard, KEY_KP4, WL_KEYBOARD_KEY_STATE_PRESSED);
+    send_key(virtual_keyboard, KEY_KP4, WL_KEYBOARD_KEY_STATE_RELEASED);
+    send_key(virtual_keyboard, KEY_KP6, WL_KEYBOARD_KEY_STATE_PRESSED);
+    send_key(virtual_keyboard, KEY_KP6, WL_KEYBOARD_KEY_STATE_RELEASED);
+    if (!TEST_CHECK(wl_display_roundtrip(connection.display) >= 0)
+        || !TEST_CHECK(client.bind_failure == 0) || !TEST_CHECK(client.activated == 1))
+        goto failed;
+
+    stage = 7;
+    treeland_shortcut_manager_v3_bind_key(
+        manager, "keypad-left", "Meta+Shift+Num+Left",
+        TREELAND_SHORTCUT_MANAGER_V3_KEYBIND_FLAG_KEY_PRESS,
+        TREELAND_SHORTCUT_MANAGER_V3_ACTION_NOTIFY);
+    treeland_shortcut_manager_v3_bind_key(
+        manager, "keypad-right", "Meta+Shift+Num+Right",
+        TREELAND_SHORTCUT_MANAGER_V3_KEYBIND_FLAG_KEY_PRESS,
+        TREELAND_SHORTCUT_MANAGER_V3_ACTION_NOTIFY);
+    if (!TEST_CHECK(wl_display_roundtrip(connection.display) >= 0)
+        || !TEST_CHECK(client.bind_failure == 0))
+        goto failed;
+
+    const struct {
+        uint32_t key;
+        const char *name;
+    } shortcuts[] = {
+        { KEY_KP4, "keypad-left" },
+        { KEY_KP6, "keypad-right" },
+        { KEY_LEFT, "left" },
+        { KEY_RIGHT, "right" },
+    };
+    for (size_t i = 0; i < sizeof(shortcuts) / sizeof(shortcuts[0]); ++i) {
+        ++stage;
+        const int previous = client.activated;
+        send_key(virtual_keyboard, shortcuts[i].key, WL_KEYBOARD_KEY_STATE_PRESSED);
+        send_key(virtual_keyboard, shortcuts[i].key, WL_KEYBOARD_KEY_STATE_RELEASED);
+        if (!TEST_CHECK(wl_display_roundtrip(connection.display) >= 0)
+            || !TEST_CHECK(client.activated == previous + 1)
+            || !TEST_CHECK(strcmp(client.activated_name, shortcuts[i].name) == 0)
+            || !TEST_CHECK(client.activated_flags == TREELAND_SHORTCUT_MANAGER_V3_KEYBIND_FLAG_KEY_PRESS))
+            goto failed;
+    }
 
     treeland_shortcut_capture_v3_destroy(capture);
     zwp_virtual_keyboard_v1_destroy(virtual_keyboard);
