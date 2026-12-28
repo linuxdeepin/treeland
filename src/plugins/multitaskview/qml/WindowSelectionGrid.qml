@@ -437,7 +437,7 @@ Item {
                             workspace.moveSurfaceTo(wrapper, targetWorkspace.id)
                             return
                         }
-                        if (event.modifiers === Qt.NoModifier) {
+                        if ((event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier) {
                             if (event.key === Qt.Key_Enter || event.key === Qt.Key_Return) {
                                 multitaskview.exit(wrapper)
                             } else if (event.key === Qt.Key_Delete) {
@@ -582,7 +582,8 @@ Item {
         }
     }
     Keys.onPressed: function (event) {
-        if (event.modifiers === Qt.NoModifier) {
+        const modifiers = event.modifiers & ~Qt.KeypadModifier
+        if (modifiers === Qt.NoModifier) {
             if (event.key === Qt.Key_Home) {
                 windowLoader.item.itemAt(0)?.forceActiveFocus()
             } else if (event.key === Qt.Key_End) {
@@ -590,7 +591,7 @@ Item {
             } else if (event.key === Qt.Key_Escape) {
                 multitaskview.exit()
             }
-        } else if (event.modifiers === Qt.AltModifier) {
+        } else if (modifiers === Qt.AltModifier) {
             if (event.key === Qt.Key_Minus && root.multitaskview.desktop.workspace.count > 1) {
                 root.multitaskview.desktop.workspace.removeModel(root.multitaskview.desktop.workspace.currentIndex)
             } else if ((event.key === Qt.Key_Equal || event.key === Qt.Key_Plus) && root.multitaskview.desktop.workspace.count < root.multitaskview.desktop.config.maxWorkspace) {
