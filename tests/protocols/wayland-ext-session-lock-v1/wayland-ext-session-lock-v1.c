@@ -307,11 +307,12 @@ static int run(void) {
 	 *     hidden (pure visibility flag), not be refused or unmapped. */
 	stage = 31;
 	if (!xdg_toplevel_client_create_with_solid_buffer(&conn, &lateWindow, 200, 150, 0xff112233u)) {
-		fprintf(stderr, "ext-session-lock failure at stage %u: late window map failed\n", stage);
+		TEST_ERROR("ext-session-lock failure at stage %u: late window map failed\n", stage);
 		return 1;
 	}
 	if (wl_display_roundtrip(conn.display) < 0) {
-		fprintf(stderr, "ext-session-lock failure at stage %u: late window commit failed\n", stage);
+		TEST_ERROR("ext-session-lock failure at stage %u: late window commit failed\n",
+			stage);
 		return 1;
 	}
 
@@ -359,7 +360,7 @@ static int run(void) {
 		struct session_lock_server_state window_state = { 0 };
 		if (!invoke_on_server_thread(session_lock_read_window_state, &window_state)
 		    || !window_state.window_valid || !window_state.window_hidden) {
-			fprintf(stderr,
+			TEST_ERROR(
 				"ext-session-lock failure at stage %u: window mapped during lock "
 				"(valid=%d hidden=%d)\n",
 				stage, window_state.window_valid, window_state.window_hidden);
@@ -425,19 +426,19 @@ static int run(void) {
 		return 1;
 	}
 	if (!srv.lock_screen_ui_visible || srv.lock_surface_count < 1) {
-		fprintf(stderr,
+		TEST_ERROR(
 			"ext-session-lock failure at stage %u: lock UI visible=%d lock surfaces=%d\n",
 			stage, srv.lock_screen_ui_visible, srv.lock_surface_count);
 		return 1;
 	}
 	if (!srv.wrapper_visible) {
-		fprintf(stderr,
+		TEST_ERROR(
 			"ext-session-lock failure at stage %u: lock surface wrapper is hidden while locked\n",
 			stage);
 		return 1;
 	}
 	if (srv.lock_ui_login_z <= srv.wrapper_z) {
-		fprintf(stderr,
+		TEST_ERROR(
 			"ext-session-lock failure at stage %u: lock UI z=%d does not sit above wrapper z=%d\n",
 			stage, srv.lock_ui_login_z, srv.wrapper_z);
 		return 1;
@@ -463,7 +464,7 @@ static int run(void) {
 	    || !policy.can_activate_lock_ok
 	    || !policy.can_activate_panel_blocked
 	    || !policy.request_focus_panel_blocked) {
-		fprintf(stderr,
+		TEST_ERROR(
 			"ext-session-lock policy failure at stage %u: "
 			"atomic=%d refresh_delta=%d lock_enabled=%d panel_before=%d "
 			"panel_after_scene_refresh=%d opaque_false_add=%d "
@@ -487,7 +488,8 @@ static int run(void) {
 	ext_session_lock_v1_unlock_and_destroy(lock);
 	lock = NULL;
 	if (wl_display_roundtrip(conn.display) < 0) {
-		fprintf(stderr, "ext-session-lock failure at stage %u: unlock roundtrip failed\n", stage);
+		TEST_ERROR("ext-session-lock failure at stage %u: unlock roundtrip failed\n",
+			stage);
 		return 1;
 	}
 	struct session_lock_unlock_policy_check unlock_check = { 0 };
@@ -496,7 +498,7 @@ static int run(void) {
 	    || unlock_check.unlock_refresh_delta != 1
 	    || !unlock_check.window_visible_after_unlock
 	    || !unlock_check.hidden_ws_show_on_all_restored) {
-		fprintf(stderr,
+		TEST_ERROR(
 			"ext-session-lock unlock policy failure at stage %u: "
 			"atomic=%d unlock_refresh_delta=%d window_visible=%d "
 			"hidden_ws_show_on_all_restored=%d\n",

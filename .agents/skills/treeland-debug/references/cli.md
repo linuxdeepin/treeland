@@ -30,7 +30,7 @@ socket 选择顺序与探测细节见 [access.md](access.md)。`--tree`、`--cur
 
 | 命令 | 输出 |
 | --- | --- |
-| `tree` | 完整布局树：`Mode:` + 每层 `Layer: <StackingLayer 层名> (<全局层号>)`（按 band 由低到高）+ workspace（`(active)` 标记）+ 一行一窗（`*` 标记 active 窗口，state 带 `+Min` 后缀表示 minimized）。 |
+| `tree` | 完整布局树：`Mode:` + 每层 `Layer: <StackingLayer 层名> (<全局层号>)`（按 band 由低到高）+ workspace（`(active)` 标记）+ 一行一窗（`*` 标记 active 窗口，state 带 `+Min` 后缀表示 minimized），末尾是 `Root UI:` 段（每个已注册根级 UI 一行：role、`layer=<层名>(<层号>[+subOffset])` 或 `[dynamic: <anchorNote>]`、`z=`、几何、visible/hidden、`tag=`）。`tree` 发**两次** RPC（`getTreelandInfo()` + `getRootUiItems()`），最坏耗时是 2× `--timeout-ms`；第二次失败或超时时 `Root UI:` 段与 JSON 的 `rootUiItems` 一起省略（可区分失败与空列表）。 |
 | `cursor` | xdotool 风格一行：`x:N y:N window:N`，`window 0` 表示光标下没有窗口。`--json` 为 `{x,y,window}`。 |
 | `windows` | 顶层窗口表格：`ID TYPE APP-ID STATE ACTIVE MIN OUTPUT GEOMETRY TITLE`；`TYPE` 为 shell surface 类型（`xdg-toplevel`/`xdg-popup`/`xwayland`/`layer-shell`/`input-popup`/`lock-screen`/`splash-screen`），`STATE` 为 `Normal`/`Maximized`/`Fullscreen`/`Tiling`，`OUTPUT` 里的 `+` 标记驱动该窗口 frame callback 的 output。 |
 | `window <id\|appId>` | 单窗口 `Key: value` 块（`xwininfo -id` 风格）：`App ID`、`Shell type`、`Session`（逻辑归属会话）、`Layer`（`<层名> (<全局层号>)  Z: <z>`，层名即 `StackingLayer`）、`Workspace`、`State`、`Visible`、`Active`、`Minimized`、`Output`、`Outputs`、`Frame pacing`、`Geometry`、`Position`、`Bounding rect`、`Titlebar`、`Icon`、`Frames`、`Damage`、`Input region`、`Opaque region`，以及"为什么不在任何 output 上"的 `Last leave`（离开的 output、离开时是否 enabled、是否清空了它的窗口列表）与 `Last outputs update`（原因、启用/总数/已计算数量、是否自动模式）；末行是可直接贴报告的 `-geometry WxH+X+Y`。空字段直接省略。 |
@@ -57,6 +57,14 @@ socket 选择顺序与探测细节见 [access.md](access.md)。`--tree`、`--cur
 `tree`、`cursor`、`windows`、`window`、`clients`、`idle`、`shortcuts`、`log`、`no-auth`、`scene`
 输出 JSON，内容与 `listen` 的 HTTP/WS/MCP 接口一致。`top`、`events`、`watch`、`screenshot`
 没有 JSON 形式（它们是流或二进制）。
+
+`tree` 的 JSON 额外带 `rootUiItems` 数组（字段：`role`、`layerName`、`layer`、`subOffset`、
+`z`、`dynamic`、`anchorNote`、`visible`、`geometry`、`tag`；`dynamic` 项的 `layerName` 为
+`dynamic`、`layer` 为 `-1`），RPC 失败或超时时整个字段省略。
+
+窗口记录的 `session`（逻辑归属会话）、`layerName` / `layer` / `z`（`StackingLayer` 层名、
+全局层号、QtQuick z）取代了场景扁平化前的 `container` 字段——消费 `--json windows` /
+`--json window` / `/api/windows` / `/api/window` / MCP `window` 的脚本不能再读 `container`。
 
 ## 输出约定
 

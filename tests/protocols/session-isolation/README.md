@@ -25,6 +25,8 @@ Fixture 补齐三个 headless 输出，每个 Session 持有独立的 output 协
 - 在创建窗口前绑定三个 foreign-toplevel 协议，收到且仅收到自己的一个窗口和标题。
 - 在两个窗口存在后重新绑定，初始枚举仍只返回所属 Session 的窗口与标题。
 - Session 的窗口模型分别包含一个窗口，并持有不同的 Workspace、输入、输出、壁纸、切换器和窗口协议对象；设备 manager 的激活状态跟随所属 Session。
+- 扁平化后的工作区查询：活动 Session 的 `OutputManager::workspaceSurfaces()` 只返回自己的窗口（另一 Session 的同号工作区窗口不混入）；两个 Session 的 `Workspace::isActive()` 与所属 Session 的 active 状态一致且互斥。
+- 面板贴底后，各自 `SessionOutput::validGeometry()` 的高度等于 `geometry().height() - exclusiveZone().bottom()`；切到 B 后物理输出只发布 B 的区域，A 的断言仍成立。
 - 各 Session 的 manager 初始只有三个 head，切换账户不会新增 head 或收到 head.finished；同一 A 连接在三次 A/B 往返切换后仍只有原来的三个 head。
 - A 修改系统缩放后 B 的现有 head 收到 scale 变更，后台协议快照同步系统状态，head 数量不增加。
 - A 的 UI 设置系统缩放为 1.5，A/B 读取同一个 OutputConfig，屏幕逻辑宽度相同；切换到 B 或恢复 A 后物理缩放一直是 1.5。窗口列表与任务栏专属区域仍独立。
