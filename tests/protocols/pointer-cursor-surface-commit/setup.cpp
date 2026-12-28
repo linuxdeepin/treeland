@@ -19,9 +19,12 @@
 
 #include <wlr_all.h>
 
+#include <QDeadlineTimer>
 #include <QPointF>
 #include <QPointer>
 #include <QtMath>
+
+#include <chrono>
 
 WAYLIB_SERVER_USE_NAMESPACE
 
@@ -29,6 +32,10 @@ namespace {
 QPointer<SurfaceWrapper> g_wrapper;
 
 constexpr int OutsideDistance = 300;
+
+// Only reached when the commit never arrives. It is below the timeout of CTest,
+// so that the client can still report the failure.
+constexpr std::chrono::seconds CommitTimeout{ 20 };
 
 // The item that displays the surface a client set as its cursor.
 WSurfaceItemContent *clientCursorItem()
@@ -108,7 +115,8 @@ void cursor_commit_run_race(void *data)
     // another client that wait on the socket when input arrives.
     race->send_commit(race->data);
     wl_event_loop *loop = wl_display_get_event_loop(seat->handle()->display);
-    for (int i = 0; i < 20 && surface && surface->bufferOffset() == offset; ++i)
-        wl_event_loop_dispatch(loop, 100);
+    const QDeadlineTimer deadline(CommitTimeout);
+    while (surface && surface->bufferOffset() == offset && !deadline.hasExpired())
+        wl_event_loop_dispatch(loop, int(deadline.remainingTime()));
     race->committed = surface && surface->bufferOffset() != offset;
 }
