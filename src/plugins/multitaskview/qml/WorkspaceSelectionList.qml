@@ -347,6 +347,8 @@ Item {
             horizontalCenter: parent.horizontalCenter
         }
 
+        displayMarginBeginning: (parent.width - width) / 2
+        displayMarginEnd: (parent.width - width) / 2
         interactive: false
         highlightFollowsCurrentItem: false
         displaced: Transition {
