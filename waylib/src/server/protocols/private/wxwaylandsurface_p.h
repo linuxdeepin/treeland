@@ -35,6 +35,8 @@ public:
     void updateChildren();
     void updateParent();
     void updateSizeHints();
+    void applySizeHints();
+    QRect clampGeometryToSizeHints(const QRect &geometry);
     void updateWindowTypes();
     void updateClipShape();
     void updateAllowedActions();

@@ -195,6 +195,7 @@ class NativeHandlesTest : public QObject
                  &surface->events.set_parent,
                  &surface->events.request_activate,
                  &surface->events.request_configure,
+                 &surface->events.map_request,
                  &surface->events.request_fullscreen,
                  &surface->events.request_maximize,
                  &surface->events.request_minimize,

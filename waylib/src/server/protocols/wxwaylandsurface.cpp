@@ -77,11 +77,12 @@ void WXWaylandSurfacePrivate::init()
         lastRequestConfigureFlags = WXWaylandSurface::ConfigureFlags(event->mask);
 
         if (!surface || !surface->mapped()) {
-            q->configure(lastRequestConfigureGeometry);
+            q->configure(clampGeometryToSizeHints(lastRequestConfigureGeometry));
         } else {
             Q_EMIT q->requestConfigure(lastRequestConfigureGeometry, lastRequestConfigureFlags);
         }
     });
+    q->listeners()->add(&m_handle->events.map_request, this, &WXWaylandSurfacePrivate::applySizeHints);
     q->listeners()->add(&m_handle->events.request_fullscreen, this, [this, q] (void *) {
         if (m_handle->fullscreen) {
             Q_EMIT q->requestFullscreen(nullptr);
@@ -167,6 +168,37 @@ void WXWaylandSurfacePrivate::updateSizeHints()
         this->maximumSize = maximumSize;
         Q_EMIT q->maximumSizeChanged(this->maximumSize);
     }
+
+    if (!surface || !surface->mapped())
+        applySizeHints();
+}
+
+void WXWaylandSurfacePrivate::applySizeHints()
+{
+    W_Q(WXWaylandSurface);
+
+    const QRect geometry(m_handle->x, m_handle->y, m_handle->width, m_handle->height);
+    const QRect clampedGeometry = clampGeometryToSizeHints(geometry);
+    if (clampedGeometry == geometry)
+        return;
+
+    q->configure(clampedGeometry);
+}
+
+QRect WXWaylandSurfacePrivate::clampGeometryToSizeHints(const QRect &geometry)
+{
+    W_Q(WXWaylandSurface);
+
+    if (m_handle->override_redirect || m_handle->fullscreen
+        || (m_handle->maximized_horz && m_handle->maximized_vert)) {
+        return geometry;
+    }
+
+    QSize clippedSize;
+    if (q->checkNewSize(geometry.size(), &clippedSize))
+        return geometry;
+
+    return QRect(geometry.topLeft(), clippedSize);
 }
 
 void WXWaylandSurfacePrivate::updateChildren()
