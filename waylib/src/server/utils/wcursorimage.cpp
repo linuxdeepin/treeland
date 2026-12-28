@@ -299,6 +299,18 @@ static QList<QByteArray> alternativesCursorShape(const QByteArray &name)
             },
         },
         {
+            QByteArrayLiteral("dnd-ask"),
+            {
+                QByteArrayLiteral("copy"),
+            },
+        },
+        {
+            QByteArrayLiteral("all-resize"),
+            {
+                QByteArrayLiteral("move"),
+            },
+        },
+        {
             QByteArrayLiteral("ibeam"),
             {
                 QByteArrayLiteral("text"),
@@ -307,10 +319,21 @@ static QList<QByteArray> alternativesCursorShape(const QByteArray &name)
         },
     };
     auto it = alternatives.find(name);
-    if (it != alternatives.end()) {
-        return it.value();
+    if (it == alternatives.end()) {
+        return QList<QByteArray>();
     }
-    return QList<QByteArray>();
+
+    QList<QByteArray> result = it.value();
+    for (int i = 0; i < result.size(); ++i) {
+        if (auto alt = alternatives.find(result[i]); alt != alternatives.end()) {
+            for (const QByteArray &alternative : *alt) {
+                if (!result.contains(alternative)) {
+                    result.append(alternative);
+                }
+            }
+        }
+    }
+    return result;
 }
 
 static inline wlr_xcursor *getXCursorWithFallback(wlr_xcursor_manager *xcursor_manager, const char *name, float scale)
@@ -548,8 +571,13 @@ void WCursorImagePrivate::updateCursorImage()
     }
 
     if (!xcursor || xcursor->image_count == 0) {
-        setImage(QImage(), {});
-        return;
+        // Fall back to the default cursor instead of leaving the cursor invisible.
+        xcursor = getXCursorWithFallback(manager.get(), "default", scale);
+        if (!xcursor || xcursor->image_count == 0) {
+            qCWarning(lcWlCursorImage) << "No cursor image available, including the default cursor";
+            setImage(QImage(), {});
+            return;
+        }
     }
 
     if (xcursor->image_count == 1) {
