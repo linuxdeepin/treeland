@@ -203,6 +203,7 @@ private:
     void finishInitialOutputScanIfReady();
     Output *findFirstAvailableOutput(Output *excludeOutput) const;
     void switchPrimaryOutput(Output *from, Output *to, const QList<SurfaceWrapper *> &surfaces);
+    void updateDamageTracking();
     void onPrimaryOutputConfigChanged();
     RootSurfaceContainer *m_rootContainer = nullptr;
     TreelandConfig *const m_config;
