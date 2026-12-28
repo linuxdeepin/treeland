@@ -45,10 +45,12 @@ public:
 private:
     void beginBlock();
     void endBlock();
+    void flushDeferred();
     void onFlush(const QList<QPointer<QObject>> &dirtySessionOutputs,
                  const QList<QPointer<QObject>> &dirtyOutputs);
     void warnIfExceededMaxPasses() const;
 
     QPointer<WaylandServer> m_server;
     LayerArrangeTransaction m_transaction;
+    bool m_flushQueued = false;
 };

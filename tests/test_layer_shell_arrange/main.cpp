@@ -24,6 +24,7 @@ private Q_SLOTS:
     void testTransactionUnblockedImmediateFlush();
     void testTransactionNestedBlockerCoalesces();
     void testTransactionReentrancyBounded();
+    void testTransactionOverflowCallbackClearedByShutdown();
     void testTransactionFlushDeferredWhileBlocked();
     void testTransactionDiscardOutputSkipsRemovedOutput();
     void testTransactionDestroyedPointerSkippedAndShutdown();
@@ -203,16 +204,62 @@ void LayerShellArrangeTest::testTransactionNestedBlockerCoalesces()
 void LayerShellArrangeTest::testTransactionReentrancyBounded()
 {
     QObject out;
+    int overflowCalls = 0;
+    bool reenter = true;
     LayerArrangeTransaction tx;
     tx.setFlushCallback([&](const auto &, const auto &) {
-        tx.markOutput(&out); // always re-dirtied
+        if (reenter)
+            tx.markOutput(&out); // always re-dirtied
+    });
+    tx.setOverflowCallback([&] {
+        ++overflowCalls;
+        // The callback runs after m_inFlush was cleared, with the leftover
+        // dirty entries still pending so a later flush can pick them up.
+        QVERIFY(!tx.isFlushing());
+        QVERIFY(tx.hasPendingWork());
     });
 
     tx.markOutput(&out);
     QCOMPARE(tx.flushCount(), static_cast<uint64_t>(LayerArrangeTransaction::kMaxFlushPasses));
     QVERIFY(tx.exceededMaxPasses());
-    QVERIFY(!tx.hasPendingWork());
+    // Overflow must preserve the dirty entries: dropping them would leave the
+    // per-output exclusive zone and the restore-rect migration permanently
+    // stale, since no later signal would re-drive the arrange.
+    QVERIFY(tx.hasPendingWork());
     QVERIFY(!tx.isFlushing());
+    QCOMPARE(overflowCalls, 1);
+
+    // Once the re-entrant marking stops, a later flush drains the leftovers.
+    reenter = false;
+    tx.flush();
+    QCOMPARE(tx.flushCount(), static_cast<uint64_t>(LayerArrangeTransaction::kMaxFlushPasses) + 1);
+    QVERIFY(!tx.exceededMaxPasses());
+    QVERIFY(!tx.hasPendingWork());
+    QCOMPARE(overflowCalls, 1);
+}
+
+void LayerShellArrangeTest::testTransactionOverflowCallbackClearedByShutdown()
+{
+    QObject out;
+    int overflowCalls = 0;
+    LayerArrangeTransaction tx;
+    tx.setFlushCallback([&](const auto &, const auto &) {
+        tx.markOutput(&out); // always re-dirtied
+    });
+    tx.setOverflowCallback([&] {
+        ++overflowCalls;
+    });
+
+    tx.shutdown();
+    QVERIFY(tx.isShutdown());
+    QObject afterShutdown;
+    tx.markOutput(&afterShutdown);
+    tx.flush();
+    QVERIFY(!tx.hasPendingWork());
+    // A shut-down transaction must not fire the overflow callback: the
+    // coordinator drops it before shutdown, and a queued retry would touch
+    // torn-down SessionOutputs.
+    QCOMPARE(overflowCalls, 0);
 }
 
 void LayerShellArrangeTest::testTransactionFlushDeferredWhileBlocked()

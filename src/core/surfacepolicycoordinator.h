@@ -47,10 +47,14 @@ private:
     void applyRefreshSurface(SurfaceWrapper *surface);
     void queuePendingSurface(SurfaceWrapper *surface);
     void drainPendingRefreshes();
+    void scheduleOverflowRetry();
+    void flushDeferredRefreshes();
 
     bool m_shuttingDown = false;
     bool m_inRefreshAll = false;
+    bool m_inApply = false;
     bool m_pendingRefreshAll = false;
+    bool m_pendingOverflowRetry = false;
     int m_blockCount = 0;
     uint64_t m_refreshAllCount = 0;
     QList<QPointer<SurfaceWrapper>> m_pendingSurfaces;

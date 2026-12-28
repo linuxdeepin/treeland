@@ -75,6 +75,7 @@ void SurfacePolicyCoordinator::shutdown()
 {
     m_shuttingDown = true;
     m_pendingRefreshAll = false;
+    m_pendingOverflowRetry = false;
     m_pendingSurfaces.clear();
 }
 
@@ -88,7 +89,7 @@ void SurfacePolicyCoordinator::endRefreshBlock()
     Q_ASSERT(m_blockCount > 0);
     if (m_blockCount == 0)
         return;
-    if (--m_blockCount == 0 && !m_shuttingDown && !m_inRefreshAll)
+    if (--m_blockCount == 0 && !m_shuttingDown && !m_inRefreshAll && !m_inApply)
         drainPendingRefreshes();
 }
 
@@ -105,7 +106,8 @@ void SurfacePolicyCoordinator::queuePendingSurface(SurfaceWrapper *surface)
 
 void SurfacePolicyCoordinator::drainPendingRefreshes()
 {
-    if (m_shuttingDown || m_blockCount > 0 || m_inRefreshAll || !m_server || !m_server->rootContainer())
+    if (m_shuttingDown || m_blockCount > 0 || m_inRefreshAll || m_inApply || !m_server
+        || !m_server->rootContainer())
         return;
     if (m_pendingRefreshAll) {
         m_pendingRefreshAll = false;
@@ -116,29 +118,70 @@ void SurfacePolicyCoordinator::drainPendingRefreshes()
     if (m_pendingSurfaces.isEmpty())
         return;
 
-    const auto pending = std::exchange(m_pendingSurfaces, {});
-    RootSurfaceContainer::StackingUpdateBlocker blocker(m_server->rootContainer());
-    for (const auto &guard : pending) {
-        if (SurfaceWrapper *surface = guard.data())
-            applyRefreshSurface(surface);
+    // Applying a queued surface can queue more (a policy write flips a role or
+    // mask whose setter calls back in), so drain until stable. Bounded like the
+    // other transactions, and leftovers are kept rather than dropped.
+    constexpr int MaxDrainPasses = 8;
+    int pass = 0;
+    while (!m_shuttingDown && m_blockCount == 0 && !m_inApply && !m_pendingRefreshAll
+           && !m_pendingSurfaces.isEmpty()) {
+        if (pass >= MaxDrainPasses) {
+            qCWarning(lcTlCore)
+                << "SurfacePolicyCoordinator::drainPendingRefreshes: exceeded maximum passes ("
+                << MaxDrainPasses << "); keeping" << m_pendingSurfaces.size()
+                << "pending surfaces for the next drain";
+            scheduleOverflowRetry();
+            return;
+        }
+        ++pass;
+
+        const auto pending = std::exchange(m_pendingSurfaces, {});
+        RootSurfaceContainer::StackingUpdateBlocker blocker(m_server->rootContainer());
+        for (const auto &guard : pending) {
+            if (SurfaceWrapper *surface = guard.data())
+                applyRefreshSurface(surface);
+        }
     }
+
+    // A policy write during the drain can request a full refresh; it was
+    // deferred while m_inApply was set, so run it now instead of leaving
+    // m_pendingRefreshAll stranded.
+    if (!m_shuttingDown && m_blockCount == 0 && m_pendingRefreshAll)
+        refreshAll();
 }
 
 void SurfacePolicyCoordinator::refreshSurface(SurfaceWrapper *surface)
 {
     if (m_shuttingDown || !m_server || !surface || surface->isAboutToRemove())
         return;
-    if (m_blockCount > 0 || m_inRefreshAll) {
+    if (m_blockCount > 0 || m_inRefreshAll || m_inApply) {
         queuePendingSurface(surface);
         return;
     }
+    if (!m_server->rootContainer())
+        return;
+
+    // The direct path used to bypass the stacking blocker, so any stacking
+    // change on the policy-write chain (setHideByLockScreen -> suspendAnimations
+    // -> onMappedChanged -> createNewOrClose) flushed per surface and defeated
+    // the dirty-band coalescing. Keep it inside one block, and drain whatever
+    // the policy writes queued re-entrantly before the block closes.
+    RootSurfaceContainer::StackingUpdateBlocker blocker(m_server->rootContainer());
     applyRefreshSurface(surface);
+    drainPendingRefreshes();
 }
 
 void SurfacePolicyCoordinator::applyRefreshSurface(SurfaceWrapper *surface)
 {
     if (m_shuttingDown || !m_server || !surface || surface->isAboutToRemove())
         return;
+
+    // A policy write can flip a role or mask, whose setter calls back into
+    // refreshSurface(); queue that instead of recursing into another apply pass.
+    m_inApply = true;
+    [[maybe_unused]] auto resetInApply = qScopeGuard([this] {
+        m_inApply = false;
+    });
 
     // 1. Workspace visibility
     Workspace *ws = surface->session() ? surface->session()->workspace() : m_server->workspace();
@@ -181,7 +224,7 @@ void SurfacePolicyCoordinator::refreshWorkspaceModel(WorkspaceModel *model)
         return;
 
     const auto &raw = model->surfaces();
-    if (m_blockCount > 0 || m_inRefreshAll) {
+    if (m_blockCount > 0 || m_inRefreshAll || m_inApply) {
         for (SurfaceWrapper *surface : raw)
             queuePendingSurface(surface);
         return;
@@ -197,18 +240,20 @@ void SurfacePolicyCoordinator::refreshWorkspaceModel(WorkspaceModel *model)
         if (SurfaceWrapper *surface = guard.data())
             applyRefreshSurface(surface);
     }
+    drainPendingRefreshes();
 }
 
 void SurfacePolicyCoordinator::refreshAll()
 {
     if (m_shuttingDown || !m_server || !m_server->rootContainer())
         return;
-    if (m_blockCount > 0 || m_inRefreshAll) {
+    if (m_blockCount > 0 || m_inRefreshAll || m_inApply) {
         m_pendingRefreshAll = true;
         m_pendingSurfaces.clear();
         return;
     }
 
+    bool overflowed = false;
     {
         m_inRefreshAll = true;
         [[maybe_unused]] auto resetInRefresh = qScopeGuard([this] {
@@ -219,10 +264,14 @@ void SurfacePolicyCoordinator::refreshAll()
         int pass = 0;
         do {
             if (pass >= MaxReenterPasses) {
+                // Keep m_pendingRefreshAll set: dropping it would leave
+                // hiddenByWorkspace / hiddenByLockScreen / inputAllowed stuck in
+                // an intermediate state (window permanently invisible, or still
+                // accepting input after locking). The queued retry re-drives it.
                 qCWarning(lcTlCore)
                     << "SurfacePolicyCoordinator::refreshAll: exceeded maximum re-entrant passes ("
-                    << MaxReenterPasses << "); dropping pending refresh";
-                m_pendingRefreshAll = false;
+                    << MaxReenterPasses << "); deferring pending refresh";
+                overflowed = true;
                 break;
             }
             ++pass;
@@ -243,8 +292,38 @@ void SurfacePolicyCoordinator::refreshAll()
         } while (!m_shuttingDown && m_blockCount == 0 && m_pendingRefreshAll);
     }
 
-    if (!m_shuttingDown && m_blockCount == 0 && (m_pendingRefreshAll || !m_pendingSurfaces.isEmpty()))
+    if (m_shuttingDown)
+        return;
+
+    if (overflowed) {
+        scheduleOverflowRetry();
+        return;
+    }
+
+    if (m_blockCount == 0 && (m_pendingRefreshAll || !m_pendingSurfaces.isEmpty()))
         drainPendingRefreshes();
+}
+
+void SurfacePolicyCoordinator::scheduleOverflowRetry()
+{
+    if (m_shuttingDown || m_pendingOverflowRetry)
+        return;
+    m_pendingOverflowRetry = true;
+    QMetaObject::invokeMethod(this,
+                              &SurfacePolicyCoordinator::flushDeferredRefreshes,
+                              Qt::QueuedConnection);
+}
+
+void SurfacePolicyCoordinator::flushDeferredRefreshes()
+{
+    m_pendingOverflowRetry = false;
+    if (m_shuttingDown)
+        return;
+    if (m_pendingRefreshAll) {
+        refreshAll();
+        return;
+    }
+    drainPendingRefreshes();
 }
 
 bool SurfacePolicyCoordinator::canActivateSurface(const SurfaceWrapper *surface) const

@@ -6,6 +6,7 @@
 #include <QList>
 #include <QObject>
 #include <QPointer>
+#include <QScopeGuard>
 
 #include <algorithm>
 #include <climits>
@@ -53,6 +54,7 @@ public:
 
     using FlushCallback = std::function<void(const QList<QPointer<QObject>> &dirtySessionOutputs,
                                              const QList<QPointer<QObject>> &dirtyOutputs)>;
+    using OverflowCallback = std::function<void()>;
 
     explicit LayerArrangeTransaction(FlushCallback callback = {})
         : m_flushCallback(std::move(callback))
@@ -62,6 +64,11 @@ public:
     void setFlushCallback(FlushCallback callback)
     {
         m_flushCallback = std::move(callback);
+    }
+
+    void setOverflowCallback(OverflowCallback callback)
+    {
+        m_overflowCallback = std::move(callback);
     }
 
     void begin()
@@ -131,24 +138,37 @@ public:
         if (m_shutdown || m_inFlush || m_blockDepth > 0 || !hasPendingWork())
             return;
 
-        m_inFlush = true;
-        m_exceededMaxPasses = false;
-        int pass = 0;
-        while (!m_shutdown && hasPendingWork() && pass < kMaxFlushPasses) {
-            ++pass;
-            const auto sessionSnapshot = std::exchange(m_dirtySessionOutputs, {});
-            const auto outputSnapshot = std::exchange(m_dirtyOutputs, {});
-            ++m_flushCount;
-            if (m_flushCallback)
-                m_flushCallback(sessionSnapshot, outputSnapshot);
+        bool overflowed = false;
+        OverflowCallback overflowCallback;
+        {
+            m_inFlush = true;
+            m_exceededMaxPasses = false;
+            [[maybe_unused]] auto resetInFlush = qScopeGuard([this] {
+                m_inFlush = false;
+            });
+
+            int pass = 0;
+            while (!m_shutdown && hasPendingWork() && pass < kMaxFlushPasses) {
+                ++pass;
+                const auto sessionSnapshot = std::exchange(m_dirtySessionOutputs, {});
+                const auto outputSnapshot = std::exchange(m_dirtyOutputs, {});
+                ++m_flushCount;
+                if (m_flushCallback)
+                    m_flushCallback(sessionSnapshot, outputSnapshot);
+            }
+
+            // Keep the remaining dirty entries: dropping them would leave the
+            // per-output exclusive zone and the restore-rect migration
+            // permanently stale. The overflow callback re-drives flush() later.
+            if (!m_shutdown && hasPendingWork()) {
+                m_exceededMaxPasses = true;
+                overflowed = true;
+                overflowCallback = m_overflowCallback;
+            }
         }
 
-        if (!m_shutdown && hasPendingWork()) {
-            m_dirtySessionOutputs.clear();
-            m_dirtyOutputs.clear();
-            m_exceededMaxPasses = true;
-        }
-        m_inFlush = false;
+        if (overflowed && !m_shutdown && hasPendingWork() && overflowCallback)
+            overflowCallback();
     }
 
 private:
@@ -172,6 +192,7 @@ private:
     }
 
     FlushCallback m_flushCallback;
+    OverflowCallback m_overflowCallback;
     QList<QPointer<QObject>> m_dirtySessionOutputs;
     QList<QPointer<QObject>> m_dirtyOutputs;
     int m_blockDepth = 0;

@@ -31,11 +31,32 @@ LayerShellArrangeCoordinator::LayerShellArrangeCoordinator(WaylandServer *server
                                           const QList<QPointer<QObject>> &dirtyOutputs) {
         onFlush(dirtySessionOutputs, dirtyOutputs);
     });
+    // An overflowed flush keeps its dirty entries; re-drive it from the event
+    // loop instead of dropping the arrange and leaving the exclusive zone stale.
+    m_transaction.setOverflowCallback([this] {
+        if (m_flushQueued)
+            return;
+        m_flushQueued = true;
+        QMetaObject::invokeMethod(this,
+                                  &LayerShellArrangeCoordinator::flushDeferred,
+                                  Qt::QueuedConnection);
+    });
 }
 
 void LayerShellArrangeCoordinator::shutdown()
 {
+    m_flushQueued = false;
+    m_transaction.setOverflowCallback({});
     m_transaction.shutdown();
+}
+
+void LayerShellArrangeCoordinator::flushDeferred()
+{
+    m_flushQueued = false;
+    if (m_transaction.isShutdown())
+        return;
+    m_transaction.flush();
+    warnIfExceededMaxPasses();
 }
 
 void LayerShellArrangeCoordinator::scheduleArrange(SessionOutput *sessionOutput)
