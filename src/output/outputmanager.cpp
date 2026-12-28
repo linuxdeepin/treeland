@@ -187,6 +187,10 @@ OutputManager::OutputManager(RootSurfaceContainer *rootContainer,
     Q_ASSERT(m_rootContainer);
     Q_ASSERT(m_config);
     Q_ASSERT(m_renderWindow);
+    connect(m_config, &TreelandConfig::damageTrackingChanged,
+            this, &OutputManager::updateDamageTracking);
+    updateDamageTracking();
+
     connect(m_config, &TreelandConfig::configInitializeSucceed,
             this, &OutputManager::finishInitialOutputScanIfReady);
     connect(m_config, &TreelandConfig::configInitializeFailed,
@@ -258,6 +262,11 @@ void OutputManager::setPrimaryOutput(Output *output, bool updateDconfig)
         output = output->proxyOutput();
 
     m_rootContainer->setPrimaryOutput(output);
+}
+
+void OutputManager::updateDamageTracking()
+{
+    WOutputRenderWindow::setDamageTrackingEnabled(m_config->damageTracking());
 }
 
 void OutputManager::onPrimaryOutputConfigChanged()

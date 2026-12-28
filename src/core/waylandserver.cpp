@@ -146,13 +146,6 @@ WaylandServer::WaylandServer(QObject *parent)
     // configInitializeSucceed later -- so watch for changes first and only then
     // read the value: reading it now would publish the socket for a user who
     // stored `false`, until the value arrives.
-    // Global damage-tracking switch: off restores the full-redraw path of the
-    // renderer. Connect first so a stored value that arrives asynchronously
-    // still reaches the renderer.
-    WOutputRenderWindow::setDamageTrackingEnabled(m_globalConfig->damageTracking());
-    connect(m_globalConfig, &TreelandConfig::damageTrackingChanged, this, [this] {
-        WOutputRenderWindow::setDamageTrackingEnabled(m_globalConfig->damageTracking());
-    });
     connect(m_globalConfig,
             &TreelandConfig::remoteDebugChanged,
             this,
