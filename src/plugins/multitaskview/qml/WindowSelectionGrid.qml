@@ -109,6 +109,39 @@ Item {
         contentHeight: Math.max(height, surfaceModel.contentHeight)
         width: parent.width
         height: parent.height - workspaceListPadding
+
+        // Scrolling moves other delegates under a stationary pointer. Ignore
+        // the resulting hover changes until the new frame is rendered.
+        property bool positioning: false
+        Connections {
+            target: surfaceGridView.Window.window
+            enabled: surfaceGridView.positioning
+            function onAfterRendering() {
+                surfaceGridView.positioning = false
+            }
+        }
+
+        function ensureVisible(bounds: rect, margin: real) {
+            if (contentHeight <= height)
+                return
+            const top = bounds.y - margin
+            const bottom = bounds.y + bounds.height + margin
+            let target
+            if (top < contentY)
+                target = top
+            else if (bottom > contentY + height)
+                target = bottom - height
+            else
+                return
+
+            cancelFlick()
+            const bounded = Math.max(0, Math.min(target, contentHeight - height))
+            if (bounded !== contentY) {
+                positioning = true
+                contentY = bounded
+            }
+        }
+
         states: [
             State {
                 name: "initial"
@@ -183,8 +216,13 @@ Item {
                     readonly property rect initialGeometry: surfaceGridView.mapFromItem(multitaskview, wrapper.geometry)
                     property real ratio: wrapper.width / wrapper.height
                     property real fullY
+                    property bool focusingFromHover: false
 
                     focus: true
+                    onActiveFocusChanged: {
+                        if (activeFocus && !focusingFromHover && state === "taskview")
+                            surfaceGridView.ensureVisible(geometry, -surfaceCloseBtn.anchors.topMargin)
+                    }
                     visible: multitaskview.status == Multitaskview.Exited ? !minimized : true
                     clip: false
                     state:  {
@@ -301,10 +339,12 @@ Item {
                     // During animation/exit, hover is driven by geometry changes;
                     // skip focus handling to avoid interfering with normal focus restoration.
                     onHoveredChanged: {
-                        if (root.exited || root.inProgress)
+                        if (root.exited || root.inProgress || surfaceGridView.positioning)
                             return;
                         if (hovered) {
+                            focusingFromHover = true
                             surfaceItemDelegate.forceActiveFocus()
+                            focusingFromHover = false
                         } else if (surfaceItemDelegate.activeFocus) {
                             root.forceActiveFocus()
                         }
