@@ -1,7 +1,9 @@
 // Copyright (C) 2026 UnionTech Software Technology Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 #include "core/surfacepolicy.h"
+#include "core/surfacepolicyqueue.h"
 
+#include <QObject>
 #include <QTest>
 
 class TestSurfacePolicy : public QObject
@@ -14,6 +16,11 @@ private Q_SLOTS:
     void lockScreenPolicyChannels();
     void inputAndActivationPolicyMatrix();
     void effectiveEnabledCombinesRenderingAndInput();
+    void queueNestingAndReentrancy();
+    void queuePendingSupersedeAndDedup();
+    void queuePassBudgetOverflowsAndKeepsPending();
+    void queueOverflowRetryCoalescesAndIsCapped();
+    void queueShutdownRefusesEverything();
 };
 
 void TestSurfacePolicy::visibilityMatrix()
@@ -234,6 +241,141 @@ void TestSurfacePolicy::effectiveEnabledCombinesRenderingAndInput()
     QVERIFY(!computeSurfaceEffectiveEnabled(true, false));
     QVERIFY(!computeSurfaceEffectiveEnabled(false, false));
     QVERIFY(computeSurfaceEffectiveEnabled(true, true));
+}
+
+void TestSurfacePolicy::queueNestingAndReentrancy()
+{
+    SurfaceRefreshQueue q;
+    QVERIFY(!q.isBlocked());
+    QVERIFY(!q.isReentrant());
+
+    // Only the outermost endBlock() reports true, so nested RefreshBlockers
+    // drain once.
+    q.beginBlock();
+    QVERIFY(q.isBlocked());
+    q.beginBlock();
+    QVERIFY(!q.endBlock());
+    QVERIFY(q.isBlocked());
+    QVERIFY(q.endBlock());
+    QVERIFY(!q.isBlocked());
+
+    // An unbalanced end must not claim the outermost block closed.
+    QVERIFY(!q.endBlock());
+
+    // Either scoped marker makes a new request queue instead of recursing.
+    q.setInApply(true);
+    QVERIFY(q.isReentrant());
+    q.setInApply(false);
+    q.setInRefreshAll(true);
+    QVERIFY(q.isReentrant());
+    q.setInRefreshAll(false);
+    QVERIFY(!q.isReentrant());
+}
+
+void TestSurfacePolicy::queuePendingSupersedeAndDedup()
+{
+    SurfaceRefreshQueue q;
+    QObject a;
+    QObject b;
+
+    QVERIFY(q.queueSurface(&a));
+    QVERIFY(q.hasPendingSurfaces());
+    // Queuing the same surface twice must not duplicate it.
+    QVERIFY(!q.queueSurface(&a));
+    QVERIFY(q.queueSurface(&b));
+    QCOMPARE(q.takePendingSurfaces().size(), 2);
+    QVERIFY(!q.hasPendingSurfaces());
+
+    // A full refresh supersedes the individually queued surfaces: refreshAll()
+    // walks every surface itself, so keeping them would apply them twice.
+    QVERIFY(q.queueSurface(&a));
+    q.requestRefreshAll();
+    QVERIFY(q.hasPendingRefreshAll());
+    QVERIFY(!q.hasPendingSurfaces());
+    // And while it is pending, queueing a surface is refused for the same reason.
+    QVERIFY(!q.queueSurface(&b));
+
+    q.clearPendingRefreshAll();
+    QVERIFY(!q.hasPendingWork());
+    // Null is never queued.
+    QVERIFY(!q.queueSurface(nullptr));
+}
+
+void TestSurfacePolicy::queuePassBudgetOverflowsAndKeepsPending()
+{
+    SurfaceRefreshQueue q;
+    QObject surface;
+    QVERIFY(q.queueSurface(&surface));
+
+    q.resetPasses();
+    for (int i = 0; i < SurfaceRefreshQueue::kMaxPasses; ++i)
+        QVERIFY(q.nextPass());
+    // The budget is exhausted: the caller must stop and treat this as overflow.
+    QVERIFY(!q.nextPass());
+
+    // Overflow keeps the pending work. Dropping it is what left
+    // hiddenByWorkspace / hiddenByLockScreen / inputAllowed permanently stale.
+    QVERIFY(q.hasPendingSurfaces());
+    QVERIFY(q.hasPendingWork());
+
+    q.noteOverflow();
+    QCOMPARE(q.consecutiveOverflows(), 1);
+    QVERIFY(!q.retryBudgetExhausted());
+}
+
+void TestSurfacePolicy::queueOverflowRetryCoalescesAndIsCapped()
+{
+    SurfaceRefreshQueue q;
+
+    // One queued retry is enough; a second overflow must not queue another.
+    QVERIFY(q.canQueueOverflowRetry());
+    q.markOverflowRetryQueued();
+    QVERIFY(q.isOverflowRetryQueued());
+    QVERIFY(!q.canQueueOverflowRetry());
+    // The queued slot is released when the retry runs.
+    q.clearOverflowRetryQueued();
+    QVERIFY(q.canQueueOverflowRetry());
+
+    // A run that finishes within budget resets the retry budget.
+    q.noteOverflow();
+    q.noteOverflow();
+    QCOMPARE(q.consecutiveOverflows(), 2);
+    q.noteConverged();
+    QCOMPARE(q.consecutiveOverflows(), 0);
+
+    // A policy write that unconditionally re-dirties the queue must not spin
+    // forever: past the cap no further retry is queued.
+    for (int i = 0; i < SurfaceRefreshQueue::kMaxConsecutiveOverflows; ++i)
+        q.noteOverflow();
+    QCOMPARE(q.consecutiveOverflows(), SurfaceRefreshQueue::kMaxConsecutiveOverflows);
+    QVERIFY(q.retryBudgetExhausted());
+    QVERIFY(!q.canQueueOverflowRetry());
+
+    // Pending work is still retained for the next real trigger.
+    QObject surface;
+    QVERIFY(q.queueSurface(&surface));
+    QVERIFY(q.hasPendingWork());
+}
+
+void TestSurfacePolicy::queueShutdownRefusesEverything()
+{
+    SurfaceRefreshQueue q;
+    QObject surface;
+    QVERIFY(q.queueSurface(&surface));
+    q.markOverflowRetryQueued();
+
+    q.shutdown();
+    QVERIFY(q.isShuttingDown());
+    // Shutdown drops pending work and refuses everything new: teardown destroys
+    // the surfaces and the root container, so a late refresh would touch dead
+    // state.
+    QVERIFY(!q.hasPendingSurfaces());
+    QVERIFY(!q.hasPendingRefreshAll());
+    QVERIFY(!q.isOverflowRetryQueued());
+    QVERIFY(!q.canQueueOverflowRetry());
+    QVERIFY(!q.queueSurface(&surface));
+    q.requestRefreshAll();
+    QVERIFY(!q.hasPendingRefreshAll());
 }
 
 QTEST_MAIN(TestSurfacePolicy)

@@ -191,7 +191,39 @@ void session_lock_read_window_state(void *data)
             continue;
         state->window_valid = 1;
         state->window_hidden = !surface->isVisible();
+        // The pure flag hides the wrapper only; its auxiliary items are direct
+        // children of root at the same z, so any left alive would keep painting
+        // above the lock screen.
+        state->window_aux_items = surface->hasLiveAuxiliaryItems() ? 1 : 0;
         break;
+    }
+}
+
+// The pure-flag channel must retire the auxiliary items of a window whose
+// animation is still running when the lock screen comes up. noAnimation() is
+// already true by then in this fixture (the 300ms grace timer), so a window
+// mapped *before* the lock is the only one that can still own a live animation
+// item; one mapped during the lock never creates any.
+void session_lock_verify_aux_retired(void *data)
+{
+    auto *res = static_cast<session_lock_aux_check *>(data);
+    *res = session_lock_aux_check {};
+
+    auto *server = WaylandServer::instance();
+    auto *root = server ? server->rootSurfaceContainer() : nullptr;
+    if (!server || !root)
+        return;
+
+    res->no_animation = server->noAnimation() ? 1 : 0;
+    res->scanned = 1;
+    for (SurfaceWrapper *surface : root->surfaces()) {
+        if (!surface || surface->type() != SurfaceWrapper::Type::XdgToplevel)
+            continue;
+        if (surface->hasLiveAuxiliaryItems())
+            res->live_aux_items += 1;
+        if (surface->isHiddenByLockScreen())
+            res->hidden_windows += 1;
+        res->toplevels += 1;
     }
 }
 

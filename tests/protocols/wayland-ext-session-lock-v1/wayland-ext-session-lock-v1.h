@@ -43,6 +43,7 @@ struct session_lock_server_state {
 	int lock_ui_login_z; /* LoginView host z, 0 when absent */
 	int window_valid;    /* a mapped ordinary window wrapper was seen */
 	int window_hidden;   /* that window is hidden while the lock screen is up */
+	int window_aux_items; /* auxiliary items left on that window while locked */
 	int lock_surface_count; /* number of Type::LockScreen wrappers */
 	int lock_screen_ui_visible; /* LockScreen UI layer currently visible */
 };
@@ -66,6 +67,17 @@ struct session_lock_unlock_policy_check {
 	int hidden_ws_show_on_all_restored; /* revoking showOnAll re-hides on hidden workspace */
 };
 
+/* Auxiliary items (window/geometry/minimize/show-desktop animation, launchpad
+ * cover) are direct children of root, not of the wrapper, so the pure
+ * lock-screen flag hiding the wrapper does not hide them. */
+struct session_lock_aux_check {
+	int scanned;        /* the root registry was reachable */
+	int toplevels;      /* XdgToplevel wrappers seen */
+	int live_aux_items; /* of those, how many still own an auxiliary item */
+	int hidden_windows; /* of those, how many are hidden by the pure flag */
+	int no_animation;   /* noAnimation() during the lock, for diagnostics */
+};
+
 /* Defined in setup.cpp; runs on the compositor thread via
  * invoke_on_server_thread() and fills *data with the lock state. */
 void session_lock_read_server_state(void *data);
@@ -73,6 +85,7 @@ void session_lock_read_window_state(void *data);
 void session_lock_begin_policy_snapshot(void *data);
 void session_lock_verify_policy_runtime(void *data);
 void session_lock_verify_unlock_policy(void *data);
+void session_lock_verify_aux_retired(void *data);
 
 #ifdef __cplusplus
 }

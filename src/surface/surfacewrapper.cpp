@@ -904,7 +904,7 @@ void SurfaceWrapper::startPrelaunchSplashHideSequence()
                                     << "targetImplicit=" << targetImplicitSize;
     }
 
-    const bool needImplicitSizeTransition = m_renderingEnabled && !m_sessionVisibilityChanging
+    const bool needImplicitSizeTransition = !auxiliaryItemsSuppressed()
         && hasValidTargetImplicitSize && (parentItem() != nullptr)
         && (!qFuzzyCompare(implicitWidth() + 1.0, targetImplicitSize.width() + 1.0)
             || !qFuzzyCompare(implicitHeight() + 1.0, targetImplicitSize.height() + 1.0));
@@ -1895,6 +1895,11 @@ void SurfaceWrapper::retireAnimation(QPointer<QQuickItem> &animation)
     animation = nullptr;
 }
 
+bool SurfaceWrapper::auxiliaryItemsSuppressed() const
+{
+    return !m_renderingEnabled || m_sessionVisibilityChanging || m_hiddenByLockScreen;
+}
+
 void SurfaceWrapper::suspendAnimations()
 {
     const bool geometryPending = m_geometryAnimation;
@@ -2028,7 +2033,7 @@ void SurfaceWrapper::tryFlushPendingActivation()
 
 void SurfaceWrapper::startWindowTransition()
 {
-    if (!m_renderingEnabled || m_sessionVisibilityChanging)
+    if (auxiliaryItemsSuppressed())
         return;
     if (!m_windowTransition->active()) {
         m_windowTransitionPending = false;
@@ -2115,7 +2120,7 @@ void SurfaceWrapper::finishWindowTransitionOpen()
 
 void SurfaceWrapper::startWindowCloseTransition()
 {
-    if (!m_renderingEnabled || m_sessionVisibilityChanging)
+    if (auxiliaryItemsSuppressed())
         return;
     Q_ASSERT(m_windowTransition->active());
 
@@ -2160,7 +2165,7 @@ void SurfaceWrapper::beginWindowTransition(int direction,
 
 void SurfaceWrapper::createNewOrClose(uint direction)
 {
-    if (!m_renderingEnabled || m_sessionVisibilityChanging)
+    if (auxiliaryItemsSuppressed())
         return;
     if (!m_windowAnimationEnabled)
         return;
@@ -2372,7 +2377,7 @@ void SurfaceWrapper::onAnimationFinished()
 
 bool SurfaceWrapper::startStateChangeAnimation(const QRectF &targetGeometry)
 {
-    if (!m_renderingEnabled || m_sessionVisibilityChanging)
+    if (auxiliaryItemsSuppressed())
         return false;
     if (m_geometryAnimation) // animation running
         return false;
@@ -2450,7 +2455,7 @@ void SurfaceWrapper::onMappedChanged()
                 syncPrelaunchMappedState();
                 startPrelaunchSplashHideSequence();
             }
-            if (m_coverContent) {
+            if (m_coverContent && !m_hiddenByLockScreen) {
                 m_coverContent->setVisible(true);
             }
         } else {
@@ -2506,7 +2511,7 @@ void SurfaceWrapper::onMinimizeAnimationFinished()
 
 void SurfaceWrapper::startMinimizeAnimation(const QRectF &iconGeometry, uint direction)
 {
-    if (!m_renderingEnabled || m_sessionVisibilityChanging)
+    if (auxiliaryItemsSuppressed())
         return;
 
     // The minimize/restore state and visibility are already committed by the
@@ -2568,6 +2573,27 @@ void SurfaceWrapper::setHiddenByLockScreen(bool hide)
         return;
     m_hiddenByLockScreen = hide;
     updateVisible();
+
+    if (hide) {
+        // The wrapper is hidden by the pure flag alone, but its auxiliary items
+        // (window/geometry/minimize/show-desktop animation, launchpad cover) are
+        // direct children of root, so hiding the wrapper leaves them painting at
+        // the same z above the lock screen. Retire them like the mapped channel
+        // does, and keep auxiliaryItemsSuppressed() true while locked so a client
+        // mapping or unmapping during the lock cannot start new ones.
+        suspendAnimations();
+        if (m_coverContent) {
+            m_coverVisibleBeforeLock = m_coverContent->isVisible();
+            m_coverContent->setVisible(false);
+        }
+        return;
+    }
+
+    // Unlocking: animations stay retired (their source window may be gone), but
+    // the launchpad cover is long-lived, so restore the visibility it had before
+    // the lock instead of forcing it visible.
+    if (m_coverContent)
+        m_coverContent->setVisible(m_coverVisibleBeforeLock);
 }
 
 void SurfaceWrapper::setHideByLockScreen(bool hide)
@@ -2594,7 +2620,9 @@ void SurfaceWrapper::onShowDesktopAnimationFinished()
 
 void SurfaceWrapper::startShowDesktopAnimation(bool show)
 {
-    if (!m_renderingEnabled || m_sessionVisibilityChanging) {
+    // Unlike the other entries this one commits state in the guarded branch, so
+    // suppress only the animation, never the state change.
+    if (auxiliaryItemsSuppressed()) {
         setHideByShowDesk(show);
         updateVisible();
         return;
@@ -4095,10 +4123,16 @@ int SurfaceWrapper::expectedStackingZ(StackingLayer layer) const
 {
     // Every descendant of a capture mask (including popups mapped after
     // capture started) stays in the +10 sub-slot above the selector UI.
-    return stackingZ(layer,
-                     layer == StackingLayer::Capture && inCaptureMaskSubtree()
-                         ? CaptureMaskZOffset
-                         : 0);
+    if (layer == StackingLayer::Capture && inCaptureMaskSubtree())
+        return stackingZ(layer, CaptureMaskZOffset);
+    // Every wrapper in the LockScreen band (lock surfaces plus the popups that
+    // inherit this band from their parent) sits below the lock-screen root UI
+    // host, which occupies the same band at +0. Both being at the same z would
+    // leave their relative order to childItems() insertion order, which nothing
+    // guarantees, because syncStackingBand() only reorders wrappers.
+    if (layer == StackingLayer::LockScreen)
+        return stackingZ(layer, LockScreenSurfaceZOffset);
+    return stackingZ(layer);
 }
 
 void SurfaceWrapper::applyStackingLayer()

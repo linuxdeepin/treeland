@@ -200,6 +200,8 @@ static int read_server_state(struct session_lock_server_state *state) {
 
 static int run(void) {
 	struct session_lock_server_state srv = { 0 };
+	struct xdg_toplevel_client earlyWindow = { 0 };
+	struct xdg_toplevel_client lateWindow = { 0 };
 
 	/* 1. Reserve a panel area so validGeometry() differs from geometry(): without
 	 *    an exclusive zone the surface-size assertion below would pass trivially. */
@@ -263,6 +265,22 @@ static int run(void) {
 		return 1;
 	}
 
+	/* 2b. Map an ordinary window BEFORE locking, so its open animation is
+	 *     still running when the lock screen comes up: the pure-flag channel
+	 *     has to retire that animation item, and a window mapped during the
+	 *     lock could not exercise it (noAnimation() is already true by then). */
+	stage = 25;
+	if (!xdg_toplevel_client_create_with_solid_buffer(&conn, &earlyWindow, 220, 160, 0xff445566u)) {
+		TEST_ERROR("ext-session-lock failure at stage %u: early window map failed\n",
+			stage);
+		return 1;
+	}
+	if (wl_display_roundtrip(conn.display) < 0) {
+		TEST_ERROR("ext-session-lock failure at stage %u: early window commit failed\n",
+			stage);
+		return 1;
+	}
+
 	/* 3. Lock the session. */
 	stage = 3;
 	invoke_on_server_thread(session_lock_begin_policy_snapshot, NULL);
@@ -288,7 +306,6 @@ static int run(void) {
 	/* 3b. Map an ordinary window while the lock screen is up. It must stay
 	 *     hidden (pure visibility flag), not be refused or unmapped. */
 	stage = 31;
-	struct xdg_toplevel_client lateWindow = { 0 };
 	if (!xdg_toplevel_client_create_with_solid_buffer(&conn, &lateWindow, 200, 150, 0xff112233u)) {
 		fprintf(stderr, "ext-session-lock failure at stage %u: late window map failed\n", stage);
 		return 1;
@@ -346,6 +363,32 @@ static int run(void) {
 				"ext-session-lock failure at stage %u: window mapped during lock "
 				"(valid=%d hidden=%d)\n",
 				stage, window_state.window_valid, window_state.window_hidden);
+			return 1;
+		}
+	}
+
+	/* 4c. The window mapped before the lock must have had its auxiliary items
+	 *     retired: they are root children at the wrapper's z, so a survivor
+	 *     would keep painting above the lock screen. */
+	stage = 46;
+	{
+		struct session_lock_aux_check aux = { 0 };
+		if (!invoke_on_server_thread(session_lock_verify_aux_retired, &aux) || !aux.scanned) {
+			TEST_ERROR("ext-session-lock failure at stage %u: aux scan did not run\n",
+				stage);
+			return 1;
+		}
+		if (aux.live_aux_items != 0) {
+			TEST_ERROR("ext-session-lock failure at stage %u: %d of %d toplevels kept "
+				   "auxiliary items above the lock screen (hidden=%d no_animation=%d)\n",
+				stage, aux.live_aux_items, aux.toplevels, aux.hidden_windows,
+				aux.no_animation);
+			return 1;
+		}
+		if (aux.hidden_windows < 1) {
+			TEST_ERROR("ext-session-lock failure at stage %u: no toplevel hidden by the "
+				   "pure lock flag (toplevels=%d)\n",
+				stage, aux.toplevels);
 			return 1;
 		}
 	}

@@ -39,6 +39,7 @@ private Q_SLOTS:
     void derivePriorityOrder();
     void removeCleansUpTable();
     void subSlotAuxiliaryOrder();
+    void lockScreenBandOrdersWrapperBelowRootUi();
     void randomizedStressKeepsInvariants();
     void removeDetachesParentLinks();
     void setParentKeepsChildLinks();
@@ -616,6 +617,31 @@ void TestStackingOrder::subSlotAuxiliaryOrder()
             < stackingZ(StackingLayer::LockScreen));
     QVERIFY(stackingZ(StackingLayer::LockScreen, LockScreenLoginViewZOffset)
             < stackingZ(StackingLayer::GlobalOverlay));
+}
+
+void TestStackingOrder::lockScreenBandOrdersWrapperBelowRootUi()
+{
+    // Inside the LockScreen band the intended order is
+    //   lock surface wrapper < lock-screen root UI host < login view host.
+    // syncStackingBand() only reorders wrappers, so the wrapper must sit in its
+    // own sub-slot: sharing z with the root UI host would leave the relative
+    // order to childItems() insertion order, which nothing guarantees.
+    const int wrapperZ = stackingZ(StackingLayer::LockScreen, LockScreenSurfaceZOffset);
+    const int rootUiZ = stackingZ(StackingLayer::LockScreen);
+    const int loginViewZ = stackingZ(StackingLayer::LockScreen, LockScreenLoginViewZOffset);
+
+    QVERIFY2(wrapperZ < rootUiZ, "lock surface wrapper must paint below the lock-screen root UI host");
+    QVERIFY2(rootUiZ < loginViewZ, "login view host must paint above the lock-screen root UI host");
+    QVERIFY2(wrapperZ < loginViewZ, "login view host must paint above the lock surface wrapper");
+
+    // The sub-slot must stay inside the LockScreen band: it has to clear every
+    // lower band including the capture mask sub-slot, and stay below the next band.
+    QVERIFY2(wrapperZ > stackingZ(StackingLayer::Capture, CaptureMaskZOffset),
+             "lock surface wrapper must stay above the capture mask sub-slot");
+    QVERIFY2(wrapperZ > stackingZ(StackingLayer::Capture),
+             "lock surface wrapper must stay above the Capture band base");
+    QVERIFY2(wrapperZ < stackingZ(StackingLayer::GlobalOverlay),
+             "lock surface wrapper must stay below the next band");
 }
 
 void TestStackingOrder::randomizedStressKeepsInvariants()

@@ -44,6 +44,12 @@ inline constexpr int CaptureMaskZOffset = 10;
 inline constexpr int LockScreenLoginViewZOffset = 10;
 inline constexpr int DockPreviewZOffset = 10;
 inline constexpr int LayerTopMenuBarZOffset = 10;
+// Lock surface wrappers sit below the lock-screen root UI host, which shares the
+// LockScreen band. syncStackingBand() only reorders wrappers, so two items at
+// the same z would otherwise fall back to childItems() insertion order, which
+// nothing guarantees: the host is created with the LockScreen object, the
+// wrapper later from onLockSurfaceAdded().
+inline constexpr int LockScreenSurfaceZOffset = -10;
 
 // Global QtQuick z for a layer, optionally shifted into a band sub-slot.
 inline int stackingZ(StackingLayer layer, int subOffset = 0)

@@ -423,6 +423,11 @@ public:
     void setHiddenByLockScreen(bool hide);
     bool isHiddenByLockScreen() const { return m_hiddenByLockScreen; }
     bool isLockScreenExempt() const;
+    // Whether any auxiliary item (window/geometry/minimize/show-desktop
+    // animation, launchpad cover) is currently alive as a sibling of this
+    // wrapper under root. Exposed for regression tests: these items are not
+    // children of the wrapper, so hiding the wrapper does not hide them.
+    bool hasLiveAuxiliaryItems() const { return hasAuxiliaryItems(); }
 
     bool alwaysOnTop() const;
     bool effectiveAlwaysOnTop() const;
@@ -668,6 +673,11 @@ private:
     void syncRenderingState();
     void suspendAnimations();
     void retireAnimation(QPointer<QQuickItem> &animation);
+    // True while an auxiliary item must not be created: rendering is off, a
+    // session-wide visibility change is in flight, or the lock screen hides this
+    // wrapper through the pure flag (its aux items are root children and would
+    // keep painting above the lock screen).
+    bool auxiliaryItemsSuppressed() const;
     void bindVisibilitySocket(WAYLIB_SERVER_NAMESPACE::WSocket *socket);
     void restackAuxiliaryItemAbove(QQuickItem *item);
     void restackAuxiliaryItemBelow(QQuickItem *item);
@@ -766,6 +776,7 @@ private:
     QPointer<QQuickItem> m_decoration;
     QPointer<QQuickItem> m_geometryAnimation;
     QPointer<QQuickItem> m_coverContent;
+    bool m_coverVisibleBeforeLock = false;
     QPointer<QQuickItem> m_prelaunchSplash; // Pre-launch splash item
     QList<WOutput *> m_prelaunchOutputs;    // Outputs for pre-launch splash
     OutputsDiagnostics m_outputsDiagnostics;

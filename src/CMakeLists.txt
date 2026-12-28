@@ -172,6 +172,7 @@ qt_add_qml_module(libtreeland
         core/surfacepolicy.h
         core/surfacepolicycoordinator.cpp
         core/surfacepolicycoordinator.h
+        core/surfacepolicyqueue.h
         core/treelandinit.cpp
         core/waylandserver.cpp
         core/waylandserver.h
