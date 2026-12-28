@@ -30,14 +30,11 @@ void protocol_test_setup(WaylandServer *server)
                      });
 }
 
-// E-level read: report the production WXdgToplevelSurface's tag.  Treeland's
-// WXdgToplevelTagManagerV1 stores the client's set_toplevel_tag value here via
-// WXdgToplevelSurface::setTag().
+// E-level read: report the native tag and the wrapper's interactive resize policy.
 void xdg_toplevel_tag_read_server_state(void *data)
 {
     auto *state = static_cast<struct xdg_toplevel_tag_server_state *>(data);
-    state->valid = 0;
-    state->tag[0] = '\0';
+    *state = {};
 
     if (!g_wrapper)
         return;
@@ -48,6 +45,9 @@ void xdg_toplevel_tag_read_server_state(void *data)
         return;
 
     state->valid = 1;
+    state->candidate_panel = g_wrapper->isIMCandidatePanel();
+    state->is_resizable = g_wrapper->isResizable();
+    state->has_resize_capability = g_wrapper->hasCapability(WToplevelSurface::Capability::Resize);
     const QByteArray utf8 = xdgSurface->tag().toUtf8();
     std::strncpy(state->tag, utf8.constData(), sizeof(state->tag) - 1);
     state->tag[sizeof(state->tag) - 1] = '\0';

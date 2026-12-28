@@ -1671,6 +1671,7 @@ void SurfaceWrapper::setIMCandidatePanel(bool isIMCandidatePanel)
     if (m_isIMCandidatePanel == isIMCandidatePanel)
         return;
     m_isIMCandidatePanel = isIMCandidatePanel;
+    updateSizeCapabilities();
     Q_EMIT isIMCandidatePanelChanged();
 }
 
@@ -4047,10 +4048,8 @@ void SurfaceWrapper::updateSizeCapabilities()
         return;
     }
 
-    const bool resizable =
-        !m_isSnapMask && m_shellSurface->hasCapability(WToplevelSurface::Capability::Resize);
-    const bool maximizable =
-        !m_isSnapMask && m_shellSurface->hasCapability(WToplevelSurface::Capability::Maximized);
+    const bool resizable = hasCapability(WToplevelSurface::Capability::Resize);
+    const bool maximizable = hasCapability(WToplevelSurface::Capability::Maximized);
 
     if (m_resizable != resizable) {
         m_resizable = resizable;
@@ -4119,6 +4118,9 @@ bool SurfaceWrapper::hasCapability(WToplevelSurface::Capability cap) const
         // Focus, Maximized, FullScreen, Resize
         return false;
     }
+    // Input-method overlays size themselves and must not acquire resize handles.
+    if (isIMCandidatePanel() && cap == WToplevelSurface::Capability::Resize)
+        return false;
     if (m_isSnapMask
         && (cap == WToplevelSurface::Capability::Maximized
             || cap == WToplevelSurface::Capability::Resize))
