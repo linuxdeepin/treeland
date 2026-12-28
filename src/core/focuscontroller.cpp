@@ -231,7 +231,7 @@ void FocusController::setActivatedSurface(SurfaceWrapper *newActivateSurface, WS
     if (newActivateSurface) {
         if (m_server->showDesktopState() == ShowDesktop::State::Show) {
             m_server->cancelShowDesktop(newActivateSurface);
-            newActivateSurface->setHideByShowDesk(true);
+            newActivateSurface->setHiddenByShowDesk(false);
             wasShowingDesktop = true;
         }
 

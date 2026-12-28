@@ -57,7 +57,7 @@ void TestSurfacePolicy::visibilityMatrix()
     QVERIFY(computeSurfaceVisible(in));
 
     in = base;
-    in.hideByShowDesk = false;
+    in.hiddenByShowDesk = true;
     QVERIFY(!computeSurfaceVisible(in));
 
     in = base;

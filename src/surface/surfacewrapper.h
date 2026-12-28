@@ -512,7 +512,8 @@ public:
     void setInitialized(bool value);
     void disableWindowAnimation(bool disable = true);
     WindowTransitionTarget *windowTransition() const;
-    void setHideByShowDesk(bool show);
+    bool isHiddenByShowDesk() const;
+    void setHiddenByShowDesk(bool hidden);
     void setHideByLockScreen(bool hide);
 
     void destroy();
@@ -862,7 +863,7 @@ private:
     uint m_wrapperAboutToRemove : 1;
     uint m_isProxy : 1;
     uint m_hideByWorkspace : 1;
-    uint m_hideByshowDesk : 1;
+    uint m_hiddenByShowDesk : 1;
     uint m_hideByLockScreen : 1;
     uint m_hiddenByLockScreen : 1;
     uint m_confirmHideByLockScreen : 1;

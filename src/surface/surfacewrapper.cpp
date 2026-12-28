@@ -13,6 +13,7 @@
 #include "core/surfacepolicy.h"
 #include "core/surfacepolicycoordinator.h"
 #include "output/output.h"
+#include "output/outputmanager.h"
 #include "placement/placement.h"
 #include "core/waylandserver.h"
 #include "surface/surfacewindowtransition.h"
@@ -74,7 +75,7 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_wrapperAboutToRemove(false)
     , m_isProxy(false)
     , m_hideByWorkspace(false)
-    , m_hideByshowDesk(true)
+    , m_hiddenByShowDesk(false)
     , m_hideByLockScreen(false)
     , m_hiddenByLockScreen(false)
     , m_confirmHideByLockScreen(false)
@@ -122,7 +123,9 @@ SurfaceWrapper::SurfaceWrapper(SurfaceWrapper *original, QQuickItem *parent)
     , m_wrapperAboutToRemove(false)
     , m_isProxy(true)
     , m_hideByWorkspace(false)
-    , m_hideByshowDesk(true)
+    // Proxies do not mirror the show-desktop flag: preview/capture must keep
+    // sampling the source window even while the desktop is shown.
+    , m_hiddenByShowDesk(false)
     , m_hideByLockScreen(false)
     , m_hiddenByLockScreen(false)
     , m_confirmHideByLockScreen(false)
@@ -212,7 +215,7 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_wrapperAboutToRemove(false)
     , m_isProxy(false)
     , m_hideByWorkspace(false)
-    , m_hideByshowDesk(true)
+    , m_hiddenByShowDesk(false)
     , m_hideByLockScreen(false)
     , m_hiddenByLockScreen(false)
     , m_confirmHideByLockScreen(false)
@@ -1961,7 +1964,7 @@ bool SurfaceWrapper::expectedVisible() const
     in.minimized = isMinimized();
     in.hiddenByWorkspace = m_hideByWorkspace;
     in.showOnAllWorkspace = showOnAllWorkspace();
-    in.hideByShowDesk = m_hideByshowDesk;
+    in.hiddenByShowDesk = m_hiddenByShowDesk;
     in.socketEnabled = m_socketEnabled;
     in.confirmHideByLockScreen = m_confirmHideByLockScreen;
     in.hiddenByLockScreen = m_hiddenByLockScreen;
@@ -2463,6 +2466,19 @@ void SurfaceWrapper::onMappedChanged()
         m_coverContent->setProperty("mapped", mapped);
     }
 
+    // A workspace window that maps while the desktop is shown belongs to the
+    // hidden set: setState(Show) only covers windows already mapped. Reuse
+    // workspaceSurfaces() so the hidden set matches the show/cancel loops
+    // exactly (scene-level surfaces, masks and popups stay visible). Proxies
+    // deliberately keep their own visibility so preview/capture can still
+    // sample the source window.
+    if (!m_isProxy && mapped && WaylandServer::instance()
+        && WaylandServer::instance()->showDesktopState() == ShowDesktop::State::Show
+        && WaylandServer::instance()->outputHardware()
+        && WaylandServer::instance()->outputHardware()->workspaceSurfaces().contains(this)) {
+        setHiddenByShowDesk(true);
+    }
+
     // Splash can't call onMappedChanged, just use mapped state to update
     updateHasActiveCapability(ActiveControlState::MappedOrSplash, mapped);
     updateFocusControlState(FocusControlState::Mapped, mapped);
@@ -2543,12 +2559,17 @@ void SurfaceWrapper::startMinimizeAnimation(const QRectF &iconGeometry, uint dir
     Q_ASSERT(ok);
 }
 
-void SurfaceWrapper::setHideByShowDesk(bool show)
+bool SurfaceWrapper::isHiddenByShowDesk() const
 {
-    if (m_hideByshowDesk == show)
+    return m_hiddenByShowDesk;
+}
+
+void SurfaceWrapper::setHiddenByShowDesk(bool hidden)
+{
+    if (m_hiddenByShowDesk == hidden)
         return;
 
-    m_hideByshowDesk = show;
+    m_hiddenByShowDesk = hidden;
     updateVisible();
 }
 
@@ -2619,8 +2640,7 @@ void SurfaceWrapper::startShowDesktopAnimation(bool show)
     // Unlike the other entries this one commits state in the guarded branch, so
     // suppress only the animation, never the state change.
     if (auxiliaryItemsSuppressed()) {
-        setHideByShowDesk(show);
-        updateVisible();
+        setHiddenByShowDesk(!show);
         return;
     }
 
@@ -2630,14 +2650,12 @@ void SurfaceWrapper::startShowDesktopAnimation(bool show)
         m_showDesktopAnimation = nullptr;
     }
 
-    setHideByShowDesk(show);
+    setHiddenByShowDesk(!show);
 
-    // The final visibility is driven by m_hideByshowDesk, so the disabled path
+    // The final visibility is driven by m_hiddenByShowDesk, so the disabled path
     // finishes exactly like the animation's finished handler.
-    if (!isEffectEnabled(show ? EffectLevel::RestoreShowDesktop : EffectLevel::ShowDesktop)) {
-        updateVisible();
+    if (!isEffectEnabled(show ? EffectLevel::RestoreShowDesktop : EffectLevel::ShowDesktop))
         return;
-    }
 
     m_showDesktopAnimation = m_engine->createShowDesktopAnimation(this, rootContainer(), show);
     restackAuxiliaryItemAbove(m_showDesktopAnimation);
@@ -2940,12 +2958,21 @@ void SurfaceWrapper::doRestoreMinimized(bool onAnimation, bool requestActivation
     if (m_wrapperAboutToRemove)
         return;
 
-    if (!m_minimized && m_hideByshowDesk) {
+    // Restoring a show-desktop-hidden window leaves the mode first so the other
+    // hidden windows are minimized like every other exit path, then falls
+    // through to this surface's own restore below.
+    if (auto *server = WaylandServer::instance();
+        server && m_hiddenByShowDesk
+        && server->showDesktopState() == ShowDesktop::State::Show) {
+        server->cancelShowDesktop(this);
+    }
+
+    if (!m_minimized && !m_hiddenByShowDesk) {
         syncXWaylandShellState();
         return;
     }
-    if (!m_hideByshowDesk)
-        setHideByShowDesk(true);
+    if (m_hiddenByShowDesk)
+        setHiddenByShowDesk(false);
 
     m_minimized = false;
 

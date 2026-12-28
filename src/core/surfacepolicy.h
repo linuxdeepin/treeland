@@ -15,7 +15,7 @@ struct SurfaceVisibilityInputs
     bool minimized = false;
     bool hiddenByWorkspace = false;
     bool showOnAllWorkspace = false;
-    bool hideByShowDesk = true;
+    bool hiddenByShowDesk = false;
     bool socketEnabled = true;
     bool confirmHideByLockScreen = false;
     bool hiddenByLockScreen = false;
@@ -28,7 +28,7 @@ inline constexpr bool computeSurfaceVisible(const SurfaceVisibilityInputs &in)
         return false;
     return in.renderingEnabled && !(in.hiddenByWorkspace && !in.showOnAllWorkspace)
         && !in.minimized && (in.mapped || in.splashVisible)
-        && in.socketEnabled && in.hideByShowDesk && !in.confirmHideByLockScreen
+        && in.socketEnabled && !in.hiddenByShowDesk && !in.confirmHideByLockScreen
         && !in.hiddenByLockScreen && in.hasInputPopupParent;
 }
 

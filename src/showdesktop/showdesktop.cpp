@@ -92,10 +92,11 @@ void ShowDesktop::cancelShowDesktop(SurfaceWrapper *excludeSurface)
     for (auto &surface : surfaces) {
         if (surface == excludeSurface)
             continue;
-        if (!surface->isMinimized() && !surface->isVisible()) {
-            surface->setHideByShowDesk(true);
+        if (!surface->isHiddenByShowDesk())
+            continue;
+        if (!surface->isMinimized())
             surface->minimize(/*onAnimation=*/ false);
-        }
+        surface->setHiddenByShowDesk(false);
     }
 }
 
