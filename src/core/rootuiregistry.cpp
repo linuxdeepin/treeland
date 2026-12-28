@@ -84,6 +84,21 @@ constexpr std::array<RootUiSpec, 9> kRootUiSpecs = {{
 }};
 }
 
+// A new RootUiRole must come with a spec: without this the release build would
+// let rootUiSpec() fall back to kRootUiSpecs.front() (LockScreenRoot, z 1300) and
+// silently paint the unknown item above the lock screen.
+static_assert(kRootUiSpecs.size() == static_cast<std::size_t>(RootUiRole::Count),
+              "kRootUiSpecs must have one entry per RootUiRole");
+static_assert([] {
+    for (std::size_t i = 0; i < kRootUiSpecs.size(); ++i) {
+        for (std::size_t j = i + 1; j < kRootUiSpecs.size(); ++j) {
+            if (kRootUiSpecs[i].role == kRootUiSpecs[j].role)
+                return false;
+        }
+    }
+    return true;
+}(), "kRootUiSpecs must not repeat a RootUiRole");
+
 const std::array<RootUiSpec, 9> &rootUiSpecs()
 {
     return kRootUiSpecs;

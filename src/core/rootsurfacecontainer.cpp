@@ -142,7 +142,9 @@ void RootSurfaceContainer::init(WServer *server)
 
 SurfaceWrapper *RootSurfaceContainer::getSurface(WSurface *surface) const
 {
-    const auto surfaces = this->surfaces();
+    // surfaces() returns a const reference; copying it here would make every
+    // lookup an O(n) allocation on top of the O(n) scan.
+    const auto &surfaces = this->surfaces();
     for (const auto &wrapper : surfaces) {
         if (wrapper->surface() == surface)
             return wrapper;
@@ -152,7 +154,7 @@ SurfaceWrapper *RootSurfaceContainer::getSurface(WSurface *surface) const
 
 SurfaceWrapper *RootSurfaceContainer::getSurface(WToplevelSurface *surface) const
 {
-    const auto surfaces = this->surfaces();
+    const auto &surfaces = this->surfaces();
     for (const auto &wrapper : surfaces) {
         if (wrapper->shellSurface() == surface)
             return wrapper;
@@ -284,11 +286,15 @@ void RootSurfaceContainer::onFlushStackingUpdates(const QSet<StackingLayer> &dir
             syncStackingBand(band);
     }
 
-    const QList<QObject *> currentOrder = m_stackingOrder.ordered();
-    bool orderChanged = (m_lastFlushedOrder.size() != currentOrder.size());
+    // Compare against entries() (a const reference) rather than ordered(), which
+    // would allocate a whole QList on every flush just to detect a change. The
+    // signal is still only emitted when the derived order really differs, so
+    // SurfaceListModel does not re-broadcast orderIndex on a no-op flush.
+    const auto &entries = m_stackingOrder.entries();
+    bool orderChanged = (m_lastFlushedOrder.size() != entries.size());
     if (!orderChanged) {
-        for (int i = 0; i < currentOrder.size(); ++i) {
-            if (m_lastFlushedOrder.at(i).data() != currentOrder.at(i)) {
+        for (int i = 0; i < entries.size(); ++i) {
+            if (m_lastFlushedOrder.at(i).data() != entries.at(i).item.data()) {
                 orderChanged = true;
                 break;
             }
@@ -296,10 +302,19 @@ void RootSurfaceContainer::onFlushStackingUpdates(const QSet<StackingLayer> &dir
     }
     if (orderChanged) {
         m_lastFlushedOrder.clear();
-        m_lastFlushedOrder.reserve(currentOrder.size());
-        for (QObject *obj : currentOrder)
-            m_lastFlushedOrder.append(obj);
+        m_lastFlushedOrder.reserve(entries.size());
+        for (const auto &entry : entries)
+            m_lastFlushedOrder.append(entry.item.data());
         Q_EMIT stackingOrderChanged();
+
+        // The stacking table no longer prunes on every mutation, and entries
+        // whose QPointer went null are filtered out on read, so an object
+        // destroyed without an explicit remove() (a pending parent link, an
+        // aborted wrapper) would keep its slot forever. Reclaim them once per
+        // flush that actually changed the order, which keeps the derived
+        // recompute from scanning a growing tail without paying the O(table)
+        // scan on every single mutation or no-op flush.
+        m_stackingOrder.prune();
     }
 }
 

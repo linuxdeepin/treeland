@@ -440,7 +440,6 @@ void StackingOrder::insert(QObject *item, StackingLayer newLayer, QObject *paren
 {
     if (!item || stackingLayerIndex(newLayer) < 0)
         return;
-    prune();
 
     m_baseOrder.insert(item, newLayer);
     // Re-inserting an existing item keeps its parent link unless the caller
@@ -453,7 +452,6 @@ void StackingOrder::insert(QObject *item, StackingLayer newLayer, QObject *paren
 
 void StackingOrder::remove(QObject *item)
 {
-    prune();
     if (!m_baseOrder.contains(item))
         return;
     // Children of the removed item become independent so they keep their own
@@ -488,7 +486,6 @@ StackingLayer StackingOrder::layer(QObject *item) const
 
 void StackingOrder::setLayer(QObject *item, StackingLayer newLayer)
 {
-    prune();
     if (!m_baseOrder.contains(item) || stackingLayerIndex(newLayer) < 0)
         return;
     if (m_baseOrder.layer(item) == newLayer)
@@ -503,7 +500,6 @@ void StackingOrder::setParent(QObject *item, QObject *parent)
 {
     if (!item)
         return;
-    prune();
     if (m_constraints.setParent(item, parent)) {
         m_warnedInversions.remove(item);
         markDerivedDirty();
@@ -692,8 +688,12 @@ int StackingOrder::directChildCount(const QObject *item) const
 
 QObject *StackingOrder::sameLayerGroupRoot(QObject *item) const
 {
+    // setParent() rejects cycles, so this terminates; the bound matches
+    // StackingConstraints::isDescendantOf() so a constraint table that somehow
+    // got a cycle cannot hang the compositor.
+    const int limit = static_cast<int>(m_constraints.linkCount());
     QObject *root = item;
-    while (root) {
+    for (int step = 0; root && step <= limit; ++step) {
         QObject *parent = sameBandParent(root);
         if (!parent)
             break;

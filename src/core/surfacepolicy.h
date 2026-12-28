@@ -69,6 +69,17 @@ struct LockScreenPolicyInputs
     bool isPrivilegedOverlay = false;
 };
 
+// Whether a surface is exempt from the pure lock-screen flag, independent of the
+// current lock state. SurfaceWrapper::isLockScreenExempt() and the channel
+// routing in computeLockScreenPolicy() both derive from this, so they cannot
+// drift; the lock-state-dependent `hide` value must not be reused for it.
+inline constexpr bool isLockScreenPureFlagExempt(bool isLayerSurface, bool isPrivilegedOverlay)
+{
+    // Layer surfaces are hidden through the mapped channel instead, and a
+    // privileged overlay is never hidden by the lock screen.
+    return isLayerSurface || isPrivilegedOverlay;
+}
+
 inline constexpr LockScreenPolicyDecision computeLockScreenPolicy(const LockScreenPolicyInputs &in)
 {
     if (in.isLayerSurface)
@@ -115,6 +126,31 @@ inline constexpr bool computeSurfaceInputAllowed(const SurfaceInputPolicyInputs 
 inline constexpr bool computeSurfaceActivationAllowed(const SurfaceInputPolicyInputs &in)
 {
     return !in.isIMCandidatePanel && computeSurfaceInputAllowed(in);
+}
+
+// Why computeSurfaceActivationAllowed() refused, for diagnostics only. Kept next
+// to the predicate and mirroring its branch order, so the two cannot drift; the
+// consistency check in tests/test_surface_policy walks every input combination.
+inline constexpr const char *surfaceActivationRefusalReason(const SurfaceInputPolicyInputs &in)
+{
+    if (in.isIMCandidatePanel)
+        return "IM candidate panel";
+    if (in.aboutToRemove)
+        return "surface about to be removed";
+    if (!in.renderingEnabled)
+        return "rendering disabled (inactive session)";
+    // Mirrors computeSurfaceModeInputAllowed(): a lock surface is allowed exactly
+    // when the lock UI is visible, a privileged overlay always, and anything else
+    // only while the lock screen is inactive. The verdict is asserted to agree for
+    // all 128 input combinations in tests/test_surface_policy; only the message
+    // picked when several conditions fail at once depends on this order.
+    if (in.isLockScreenSurface)
+        return in.lockScreenUiVisible ? nullptr : "lock surface while lock UI is hidden";
+    if (in.isPrivilegedOverlay)
+        return nullptr;
+    if (in.lockScreenActive)
+        return "lock screen active";
+    return nullptr;
 }
 
 inline constexpr bool computeSurfaceEffectiveEnabled(bool renderingEnabled, bool inputAllowed)

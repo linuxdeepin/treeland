@@ -47,6 +47,7 @@ private Q_SLOTS:
     void childCountTracksLinks();
     void parentCycleIsRejected();
     void prunePendingParentKeyAfterEntryRemoval();
+    void deadEntriesStayFilteredWithoutWritePathPrune();
     void transactionFlushesImmediatelyWhenUnblocked();
     void transactionNestedBlockersCoalesceToSingleFlush();
     void transactionEmptyBlockDoesNotFlush();
@@ -898,6 +899,56 @@ void TestStackingOrder::prunePendingParentKeyAfterEntryRemoval()
     delete livePending;
     order.prune();
     QCOMPARE(order.directChildCount(&parent), 0);
+}
+
+void TestStackingOrder::deadEntriesStayFilteredWithoutWritePathPrune()
+{
+    // The write path (insert/remove/setLayer/setParent) no longer prunes: doing
+    // so was an O(table) scan per mutation, so bulk-creating N windows cost
+    // O(N^2). This pins the invariant that makes that safe: every read path
+    // skips entries whose QPointer went null, so dead objects never surface in
+    // the derived order, the index, the parent lookup or the child count.
+    StackingOrder order;
+    QObject live;
+    order.insert(&live, StackingLayer::Normal);
+
+    for (int i = 0; i < 500; ++i) {
+        auto *dead = new QObject;
+        order.insert(dead, StackingLayer::Normal);
+        order.setParent(dead, &live);
+        delete dead;
+    }
+
+    const auto items = order.ordered();
+    QCOMPARE(items.size(), 1);
+    QCOMPARE(items.first(), &live);
+    QCOMPARE(order.indexOf(&live), 0);
+    QCOMPARE(order.parentOf(&live), nullptr);
+    QCOMPARE(order.directChildCount(&live), 0);
+
+    // A dead entry must not resolve through the index either.
+    QCOMPARE(order.indexOf(nullptr), -1);
+
+    // entries() is what onFlushStackingUpdates() and lowestXWaylandSurfaceAbove()
+    // walk, so it must not hand out dead entries to those callers.
+    const auto &entries = order.entries();
+    QCOMPARE(entries.size(), 1);
+    QVERIFY(entries.first().item);
+    QCOMPARE(entries.first().item.data(), &live);
+
+    // prune() stays public with unchanged semantics for callers that want it, and
+    // RootSurfaceContainer::onFlushStackingUpdates() calls it at the end of every
+    // flush that changed the order so dead slots cannot accumulate forever.
+    order.prune();
+    QCOMPARE(order.ordered().size(), 1);
+    QCOMPARE(order.directChildCount(&live), 0);
+
+    // Reclaiming must not disturb the live entries or their index.
+    const auto &afterPrune = order.entries();
+    QCOMPARE(afterPrune.size(), 1);
+    QVERIFY(afterPrune.first().item);
+    QCOMPARE(afterPrune.first().item.data(), &live);
+    QCOMPARE(order.indexOf(&live), 0);
 }
 
 void TestStackingOrder::transactionFlushesImmediatelyWhenUnblocked()

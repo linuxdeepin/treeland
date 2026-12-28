@@ -29,6 +29,10 @@ enum class RootUiRole
     CaptureSourceSelector,
     QuickOverlay,
     EdgeTilePreview,
+    // Sentinel: must stay last. It sizes kRootUiSpecs from the enum, so adding
+    // a role without a spec fails the static_assert in rootuiregistry.cpp
+    // instead of silently falling back to kRootUiSpecs.front().
+    Count
 };
 
 struct RootUiSpec

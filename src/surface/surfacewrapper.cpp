@@ -45,10 +45,6 @@
 
 #define OPEN_ANIMATION 1
 #define CLOSE_ANIMATION 2
-#define ALWAYSONTOPLAYER 1
-#define ALWAYSONBOTTOMLAYER -1
-#define OVERLAYLAYER 2
-#define PRIVILEGEDOVERLAYLAYER 3
 
 SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
                                WToplevelSurface *shellSurface,
@@ -2558,11 +2554,11 @@ void SurfaceWrapper::setHideByShowDesk(bool show)
 
 bool SurfaceWrapper::isLockScreenExempt() const
 {
-    // Privileged overlay and layer-shell panels keep their own lock-screen
-    // visibility rules; everything else (including session-lock surfaces, which
-    // LockScreen::setVisible() toggles) is hidden by the pure flag.
-    return m_surfaceRole == SurfaceRole::PrivilegedOverlay
-        || m_type == Type::Layer;
+    // Shares the predicate with computeLockScreenPolicy()'s channel routing so
+    // the two cannot drift; it must not depend on the current lock state, which
+    // is why it uses isLockScreenPureFlagExempt() rather than the decision.
+    return isLockScreenPureFlagExempt(m_type == Type::Layer,
+                                      m_surfaceRole == SurfaceRole::PrivilegedOverlay);
 }
 
 void SurfaceWrapper::setHiddenByLockScreen(bool hide)
@@ -3663,7 +3659,10 @@ bool SurfaceWrapper::computeShowOnAllWorkspace() const
 
 bool SurfaceWrapper::showOnAllWorkspace() const
 {
-    return computeShowOnAllWorkspace();
+    // Read the cached flag: it is refreshed by updateShowOnAllWorkspace() on
+    // every input change, so QML bindings do not re-walk the role/type/mask
+    // chain on each evaluation.
+    return m_showOnAllWorkspace;
 }
 
 void SurfaceWrapper::updateShowOnAllWorkspace()
@@ -3672,6 +3671,8 @@ void SurfaceWrapper::updateShowOnAllWorkspace()
     if (m_showOnAllWorkspace == nowOnAll)
         return;
     m_showOnAllWorkspace = nowOnAll;
+    // expectedVisible() reads showOnAllWorkspace(), so this has to run after the
+    // flag is stored.
     updateVisible();
     Q_EMIT showOnAllWorkspaceChanged();
 }
@@ -4102,6 +4103,12 @@ void SurfaceWrapper::setCaptureMask(bool captureMask)
     updateShowOnAllWorkspace();
     applyStackingLayer();
     Q_EMIT captureMaskChanged();
+    // updateShowOnAllWorkspace() only calls updateVisible() when the derived
+    // flag flips, and computeShowOnAllWorkspace() is an OR over the workspace id,
+    // type, IM/snap/capture masks and role: for a surface that already satisfies
+    // another term, toggling the capture mask leaves it true and the early return
+    // skips the refresh. expectedVisible() reads showOnAllWorkspace(), so the
+    // explicit call keeps this path correct rather than relying on the flip.
     updateVisible();
 }
 
@@ -4295,8 +4302,10 @@ SurfaceWrapper *SurfaceWrapper::lowestXWaylandSurfaceAbove() const
     const StackingLayer myLayer = stackingLayer();
     SurfaceWrapper *lowest = nullptr;
     int lowestRank = 0;
-    for (QObject *obj : order.ordered()) {
-        auto *wrapper = qobject_cast<SurfaceWrapper *>(obj);
+    // entries() is a const reference; ordered() would allocate a whole QList on
+    // every X11 activation just to walk it.
+    for (const auto &entry : order.entries()) {
+        auto *wrapper = qobject_cast<SurfaceWrapper *>(entry.item.data());
         if (!wrapper || wrapper == this || wrapper->m_isProxy || wrapper->m_type != Type::XWayland
             || !wrapper->surface() || !wrapper->surface()->mapped()) {
             continue;

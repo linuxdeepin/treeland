@@ -171,6 +171,7 @@ private:
     using SurfaceListModel::removeSurface;
 
     void initForSourceSurface(SurfaceWrapper *surface);
+    void onSourceSurfaceRemoved(SurfaceWrapper *surface);
     void makeBindingForSourceSurface(SurfaceWrapper *surface);
     void updateSurfaceVisibility(SurfaceWrapper *surface);
 

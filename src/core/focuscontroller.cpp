@@ -90,9 +90,12 @@ void FocusController::activateSurface(SurfaceWrapper *wrapper,
         return;
     }
 
-    if (wrapper && m_server->policyCoordinator()
-        && !m_server->policyCoordinator()->canActivateSurface(wrapper)) {
-        return;
+    if (wrapper && m_server->policyCoordinator()) {
+        if (const char *reason = m_server->policyCoordinator()->activationRefusalReason(wrapper)) {
+            qCDebug(lcTlShell) << "Refusing to activate surface, policy refused:" << reason
+                               << "surface =" << wrapper;
+            return;
+        }
     }
 
     if (!wrapper || wrapper->hasActiveCapability()) {
@@ -119,9 +122,12 @@ void FocusController::forceActivateSurface(SurfaceWrapper *wrapper, Qt::FocusRea
         qCWarning(lcTlShell) << "Try to force activate a destroyed surface!";
         return;
     }
-    if (m_server->policyCoordinator()
-        && !m_server->policyCoordinator()->canActivateSurface(wrapper)) {
-        return;
+    if (m_server->policyCoordinator()) {
+        if (const char *reason = m_server->policyCoordinator()->activationRefusalReason(wrapper)) {
+            qCDebug(lcTlShell) << "Refusing to force activate surface, policy refused:" << reason
+                               << "surface =" << wrapper;
+            return;
+        }
     }
 
     // Forced activation: the modal's minimized state is irrelevant — the caller explicitly
@@ -268,9 +274,12 @@ void FocusController::requestKeyboardFocus(SurfaceWrapper *wrapper, Qt::FocusRea
 {
     if (wrapper && !m_server->sessionManager()->isActiveWindow(wrapper))
         return;
-    if (wrapper && m_server->policyCoordinator()
-        && !m_server->policyCoordinator()->canActivateSurface(wrapper)) {
-        return;
+    if (wrapper && m_server->policyCoordinator()) {
+        if (const char *reason = m_server->policyCoordinator()->activationRefusalReason(wrapper)) {
+            qCDebug(lcTlShell) << "Refusing keyboard focus, policy refused:" << reason
+                               << "surface =" << wrapper;
+            return;
+        }
     }
     if (wrapper) {
         // Pop up through parent hierarchy until we find a non-popup surface or grabbed popup
@@ -287,9 +296,14 @@ void FocusController::requestKeyboardFocus(SurfaceWrapper *wrapper, Qt::FocusRea
                                  << "surface =" << wrapper;
             return;
         }
-        if (m_server->policyCoordinator()
-            && !m_server->policyCoordinator()->canActivateSurface(wrapper)) {
-            return;
+        if (m_server->policyCoordinator()) {
+            if (const char *reason =
+                    m_server->policyCoordinator()->activationRefusalReason(wrapper)) {
+                qCDebug(lcTlShell) << "Refusing keyboard focus for resolved popup ancestor, "
+                                      "policy refused:"
+                                   << reason << "surface =" << wrapper;
+                return;
+            }
         }
     }
 

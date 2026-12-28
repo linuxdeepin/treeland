@@ -40,6 +40,9 @@ public:
     void refreshAll();
 
     bool canActivateSurface(const SurfaceWrapper *surface) const;
+    // Why canActivateSurface() refused, or nullptr when it allowed. For
+    // diagnostics: a refused unlock-time focus restore is otherwise invisible.
+    const char *activationRefusalReason(const SurfaceWrapper *surface) const;
     uint64_t refreshAllCount() const { return m_refreshAllCount; }
     // Consecutive overflowed runs; exposed for diagnostics and tests.
     int consecutiveOverflows() const { return m_queue.consecutiveOverflows(); }

@@ -21,6 +21,7 @@ private Q_SLOTS:
     void queuePassBudgetOverflowsAndKeepsPending();
     void queueOverflowRetryCoalescesAndIsCapped();
     void queueShutdownRefusesEverything();
+    void activationRefusalReasonMatchesPredicate();
 };
 
 void TestSurfacePolicy::visibilityMatrix()
@@ -376,6 +377,40 @@ void TestSurfacePolicy::queueShutdownRefusesEverything()
     QVERIFY(!q.queueSurface(&surface));
     q.requestRefreshAll();
     QVERIFY(!q.hasPendingRefreshAll());
+}
+
+void TestSurfacePolicy::activationRefusalReasonMatchesPredicate()
+{
+    // surfaceActivationRefusalReason() exists only for diagnostics, so it must
+    // never disagree with computeSurfaceActivationAllowed() about the verdict.
+    // Walk every combination of the seven inputs instead of hand-picking cases.
+    for (int mask = 0; mask < 128; ++mask) {
+        SurfaceInputPolicyInputs in;
+        in.aboutToRemove = mask & 1;
+        in.renderingEnabled = mask & 2;
+        in.lockScreenActive = mask & 4;
+        in.lockScreenUiVisible = mask & 8;
+        in.isLockScreenSurface = mask & 16;
+        in.isPrivilegedOverlay = mask & 32;
+        in.isIMCandidatePanel = mask & 64;
+
+        const bool allowed = computeSurfaceActivationAllowed(in);
+        const char *reason = surfaceActivationRefusalReason(in);
+        QVERIFY2(allowed == (reason == nullptr),
+                 qPrintable(QStringLiteral("mask %1: allowed=%2 reason=%3")
+                                .arg(mask)
+                                .arg(allowed)
+                                .arg(QLatin1String(reason ? reason : "(null)"))));
+    }
+
+    // A refusal must name a reason, never return an empty string.
+    SurfaceInputPolicyInputs refused;
+    refused.renderingEnabled = true;
+    refused.lockScreenActive = true;
+    QVERIFY(!computeSurfaceActivationAllowed(refused));
+    const char *reason = surfaceActivationRefusalReason(refused);
+    QVERIFY(reason);
+    QVERIFY(QLatin1String(reason).size() > 0);
 }
 
 QTEST_MAIN(TestSurfacePolicy)

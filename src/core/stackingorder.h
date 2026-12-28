@@ -228,11 +228,15 @@ static_assert(kAllStackingLayers.size()
 // per-band bucket index cannot drift apart.
 inline constexpr int stackingLayerIndex(StackingLayer layer)
 {
-    for (std::size_t i = 0; i < kAllStackingLayers.size(); ++i) {
-        if (kAllStackingLayers[i] == layer)
-            return static_cast<int>(i);
-    }
-    return -1;
+    // stackingLayerTableIsValid() static_asserts that kAllStackingLayers[i] has
+    // rank i * 100, so the dense index is rank / 100 and no lookup is needed.
+    if (layer == StackingLayer::Unset)
+        return -1;
+    const int rank = stackingRank(layer);
+    if (rank < 0 || rank % 100 != 0)
+        return -1;
+    const int index = rank / 100;
+    return index < static_cast<int>(kAllStackingLayers.size()) ? index : -1;
 }
 
 struct StackingEntry
@@ -290,6 +294,10 @@ public:
     bool isDirectChild(const QObject *item, const QObject *parent) const;
     bool isDescendantOf(const QObject *item, const QObject *ancestor) const;
     int directChildCount(const QObject *parent, const StackingBaseOrder &base) const;
+    // Upper bound for walking the parent chain; also used as the cycle guard in
+    // StackingOrder::sameLayerGroupRoot(). Includes links to destroyed objects
+    // until prune() runs, so it also bounds the dead-link accumulation.
+    int linkCount() const { return static_cast<int>(m_links.size()); }
     bool prune();
 
 private:

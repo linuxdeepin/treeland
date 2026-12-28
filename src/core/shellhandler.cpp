@@ -227,14 +227,24 @@ void ShellHandler::onRootSurfaceAboutToRemove(SurfaceWrapper *surface)
 void ShellHandler::updateWrapperParent(SurfaceWrapper *wrapper, WSurface *parentSurface)
 {
     RootSurfaceContainer::StackingUpdateBlocker blocker(m_rootSurfaceContainer);
+
+    // Refuse a cross-session parent before detaching from the current one: after
+    // removeSubSurface() the wrapper is a parentless top-level, and returning
+    // there would leave its derived band and workspace membership stale. The
+    // stacking band is inherited from the parent, so bailing out half-way is not
+    // recoverable by a later refresh.
+    if (parentSurface) {
+        auto *parent = m_rootSurfaceContainer->getSurface(parentSurface);
+        if (parent && parent->session() != wrapper->session()) {
+            qCWarning(lcTlShell) << "Refusing cross-session parent for surface" << wrapper
+                                 << "parent =" << parent;
+            return;
+        }
+    }
+
     if (wrapper->parentSurface())
         wrapper->parentSurface()->removeSubSurface(wrapper);
 
-    if (parentSurface) {
-        auto *parent = m_rootSurfaceContainer->getSurface(parentSurface);
-        if (parent && parent->session() != wrapper->session())
-            return;
-    }
     wrapper->updateXWaylandPopupLike();
 #ifndef DISABLE_XWAYLAND
     if (auto *x11Surface = qobject_cast<WXWaylandSurface *>(wrapper->shellSurface());

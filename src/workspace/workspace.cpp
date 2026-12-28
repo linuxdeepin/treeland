@@ -107,6 +107,13 @@ void Workspace::moveSurfaceTo(SurfaceWrapper *surface, int workspaceId)
     if (from == to)
         return;
 
+    // Both halves refresh the policy on their own: removeSurface() sets
+    // workspaceId to -1 and refreshes, which computes hiddenByWorkspace == false
+    // and would make the window flash visible mid-move. One block around the
+    // pair applies the policy once, with the destination id already set.
+    SurfacePolicyCoordinator::RefreshBlocker blocker(
+        WaylandServer::instance() ? WaylandServer::instance()->policyCoordinator() : nullptr);
+
     from->removeSurface(surface);
     to->addSurface(surface);
 

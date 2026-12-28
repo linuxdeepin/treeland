@@ -99,10 +99,19 @@ SurfaceFilterModel::SurfaceFilterModel(SurfaceListModel *parent)
             &SurfaceListModel::surfaceAdded,
             this,
             &SurfaceFilterModel::initForSourceSurface);
-    connect(parent, &SurfaceListModel::surfaceRemoved, this, [this](SurfaceWrapper *surface) {
-        removeSurface(surface);
-        m_properties.erase(surface);
-    });
+    connect(parent,
+            &SurfaceListModel::surfaceRemoved,
+            this,
+            &SurfaceFilterModel::onSourceSurfaceRemoved);
+}
+
+void SurfaceFilterModel::onSourceSurfaceRemoved(SurfaceWrapper *surface)
+{
+    removeSurface(surface);
+    // The binding captures `surface` by pointer, so it must not outlive the
+    // entry here; the source model only emits surfaceRemoved for surfaces it
+    // still owns.
+    m_properties.erase(surface);
 }
 
 void SurfaceFilterModel::setFilter(std::function<bool(SurfaceWrapper *)> filter)
