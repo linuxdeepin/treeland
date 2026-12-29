@@ -296,6 +296,8 @@ public:
     std::shared_ptr<WSGViewport> m_layerCompositorViewport = std::make_shared<WSGViewport>();
     QPointer<QQuickItem> m_layerPorxyContainer;
     QList<QPointer<BufferRendererProxy>> m_layerProxys;
+    // The frame to commit without the cursor that compositeLayers() put into it
+    WBufferUnlockPtr m_cursorlessBuffer;
 };
 
 class Q_DECL_HIDDEN OutputLayer
@@ -964,6 +966,8 @@ WOutputBufferRenderer *OutputHelper::afterRender(bool forceRender)
     if (m_highlight)
         m_highlight->sync();
 
+    m_cursorlessBuffer.reset();
+
     if (m_layers.isEmpty()) {
         cleanLayerCompositor();
         return bufferRenderer();
@@ -1224,6 +1228,16 @@ WOutputBufferRenderer *OutputHelper::compositeLayers(const QList<LayerData*> lay
         // stop primary render
         if (bufferRenderer()->currentBuffer())
             bufferRenderer()->endRender();
+
+        // The primary render is the same frame without the composited layers.
+        // If the cursor is the only one of them, it is what a screen capture
+        // without cursors has to show.
+        const bool onlyCursors = std::all_of(layers.cbegin(), layers.cend(),
+                                             [](const LayerData *layer) {
+            return layer->layer->layer->flags().testFlag(WOutputLayer::Cursor);
+        });
+        if (auto *primary = bufferRenderer()->lastBuffer(); primary && onlyCursors)
+            m_cursorlessBuffer.reset(wlr_buffer_lock(primary));
         return m_layerCompositor;
     }
 
@@ -1243,6 +1257,12 @@ bool OutputHelper::commit(WOutputBufferRenderer *renderer)
     }
 
     wlr_buffer *buffer = renderer->currentBuffer();
+    // Screen captures copy the frame while it is committed. A pending extra
+    // state is committed alone, without the frame.
+    if (buffer && renderer == m_layerCompositor && !extraState())
+        wlr_output_set_cursorless_buffer(output(), m_cursorlessBuffer.get());
+    m_cursorlessBuffer.reset();
+
     bool ok = false;
     if (buffer) {
         setBuffer(buffer);
@@ -1263,6 +1283,8 @@ bool OutputHelper::commit(WOutputBufferRenderer *renderer)
     } else {
         ok = WOutputHelper::commit();
     }
+    if (output())
+        wlr_output_set_cursorless_buffer(output(), nullptr);
 
     return ok;
 }
