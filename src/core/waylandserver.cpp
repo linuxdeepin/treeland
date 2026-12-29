@@ -839,6 +839,10 @@ void WaylandServer::prepareLockScreenTransition(bool isShutdownView)
     }
     deleteTaskSwitch();
     m_rootSurfaceContainer->dismissAllPopups();
+    // Clear any hover preview: DockPreview may be gone without calling
+    // stopPreviewing(), leaving the surface stuck previewing after unlock.
+    if (auto *ws = workspace())
+        ws->stopPreviewing();
     if (isShutdownView) {
         return;
     }

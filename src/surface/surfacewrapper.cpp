@@ -2976,12 +2976,12 @@ void SurfaceWrapper::doRestoreMinimized(bool onAnimation, bool requestActivation
     if (m_wrapperAboutToRemove)
         return;
 
-    // Restoring a show-desktop-hidden window leaves the mode first so the other
-    // hidden windows are minimized like every other exit path, then falls
-    // through to this surface's own restore below.
+    // Restoring while the desktop is shown must leave the mode first, otherwise
+    // this surface pops out of the hidden set while the others stay hidden.
+    // cancelShowDesktop() excludes this surface and drops the mode, so the
+    // restore below cannot re-enter here.
     if (auto *server = WaylandServer::instance();
-        server && m_hiddenByShowDesk
-        && server->showDesktopState() == ShowDesktop::State::Show) {
+        server && server->showDesktopState() == ShowDesktop::State::Show) {
         server->cancelShowDesktop(this);
     }
 
