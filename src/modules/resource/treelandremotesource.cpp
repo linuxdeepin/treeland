@@ -16,6 +16,7 @@
 #include "lockscreen/lockscreenmanager.h"
 #include "surface/surfacecontainer.h"
 #include "surface/surfacewrapper.h"
+#include "treelandconfig.hpp"
 #include "workspace/workspace.h"
 #include "workspace/workspacemodel.h"
 
@@ -513,7 +514,57 @@ int qtKeyToEvdev(int qtKey, wlr_keyboard *keyboard)
     return 0;
 }
 
+// Keep listening for configuration changes even while the source is disabled.
+class RemoteSourceController final : public QObject
+{
+public:
+    RemoteSourceController(TreelandConfig *config, WaylandServer *server)
+        : QObject(server)
+        , m_config(config)
+    {
+        connect(config, &TreelandConfig::remoteDebugChanged, this, &RemoteSourceController::sync);
+        connect(config, &TreelandConfig::configInitializeSucceed, this, &RemoteSourceController::sync);
+
+        // A failed publication can be retried without toggling the global switch.
+        connect(server, &WaylandServer::activeSessionChanged, this, &RemoteSourceController::sync);
+        connect(server, &WaylandServer::configChanged, this, &RemoteSourceController::sync);
+        sync();
+    }
+
+private:
+    void sync()
+    {
+        if (!m_config->isInitializeSucceeded())
+            return;
+
+#ifndef TREELAND_DEBUG_DEV_BUILD
+        // Development builds always publish their separate developer socket.
+        if (!m_config->remoteDebug()) {
+            delete std::exchange(m_source, nullptr);
+            return;
+        }
+#endif
+        if (m_source)
+            return;
+
+        auto *source = new TreelandRemoteSource(this);
+        if (!source->isPublished()) {
+            delete source;
+            return;
+        }
+        m_source = source;
+    }
+
+    TreelandConfig *const m_config;
+    TreelandRemoteSource *m_source = nullptr;
+};
+
 } // namespace
+
+void TreelandRemoteSource::initialize(TreelandConfig *config, WaylandServer *server)
+{
+    new RemoteSourceController(config, server);
+}
 
 // Process-global log-stream state: qInstallMessageHandler is process-wide, so
 // the active source, category filter, owner token and previous handler are
@@ -694,7 +745,7 @@ void TreelandRemoteSource::closeNoAuthWindow()
 {
     // The constructor creates the timer last, so every early return (no runtime
     // directory, no free socket name, bind/chmod/enableRemoting failure) leaves
-    // it null -- and such a source is deleted by WaylandServer to be retried.
+    // it null when the controller discards an unpublished source.
     if (!m_noAuthIdleTimer)
         return;
     m_noAuthIdleTimer->stop();

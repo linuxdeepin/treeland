@@ -134,7 +134,6 @@ class SurfaceContainer;
 class SurfaceWrapper;
 class TreelandConfig;
 class TreelandUserConfig;
-class TreelandRemoteSource;
 class Session;
 class DesktopEnvironment;
 Q_MOC_INCLUDE("session/session.h")
@@ -496,9 +495,6 @@ private:
 
     bool m_noAnimation{ false };
     bool m_isDDMDisplay{ false };
-    void tryInitRemoteSource();
-
-    TreelandRemoteSource *m_treelandRemoteSource = nullptr;
 
     SeatManager *m_seatManager = nullptr;
     SurfaceProtocolController *m_surfaceProtocols = nullptr;
