@@ -13,6 +13,7 @@
 #include "wqmlhelper_p.h"
 #include "woutputlayer.h"
 #include "wbufferrenderer_p.h"
+#include "private/wcursorbufferrenderer_p.h"
 #include "private/woutputbufferrenderer_p.h"
 #include "wquicktextureproxy.h"
 #include "wpointer.h"
@@ -186,6 +187,8 @@ public:
     inline void init() {
         // TODO: pre update scale after WOutputHelper::setScale
         QObject::connect(outputViewport()->output(), &WOutput::scaleChanged, this, &OutputHelper::updateSceneDPR);
+        QObject::connect(outputViewport()->output(), &WOutput::forceSoftwareCursorChanged,
+                         this, &OutputHelper::update);
         updateHighlightItem();
     }
 
@@ -213,6 +216,7 @@ public:
     inline void invalidate() {
         delete m_highlight;
         m_highlight = nullptr;
+        clearCursor();
         WOutputHelper::invalidate();
         m_output = nullptr;
         cleanLayerCompositor();
@@ -235,8 +239,8 @@ public:
     void cleanCursorRender();
     void updateHighlightItem();
 
-    wlr_buffer *render(WOutputBufferRenderer *renderer, uint32_t format,
-                       WOutputBufferRenderer::RenderFlags flags = {},
+    wlr_buffer *render(WSwapchainBufferRenderer *renderer, uint32_t format,
+                       WSwapchainBufferRenderer::RenderFlags flags = {},
                        WGlobal::ColorLoadPolicy mode = WGlobal::ColorLoadPolicy::DontCare);
     // Feeds the settled cycle flush to the damage highlight overlay. Call
     // after the output renderer's endRender(). Flush is pure scene damage;
@@ -272,18 +276,23 @@ public:
     WOutputBufferRenderer *compositeLayers(const QList<LayerData*> layers,
                                            bool forceRender);
     bool commit(WOutputBufferRenderer *renderer);
+    wlr_buffer *renderCursorBuffer(const LayerData *layer, const QSize &pixelSize);
     bool tryToHardwareCursor(const LayerData *layer);
 
     WOutputViewport *m_output = nullptr;
     QPointer<WRegionHighlightItem> m_highlight;
     std::shared_ptr<WSGViewport> m_cursorViewport = std::make_shared<WSGViewport>();
     QList<LayerData*> m_layers;
-    // only for render cursor
-    QPointer<WOutputBufferRenderer> m_cursorRenderer;
+    QPointer<WCursorBufferRenderer> m_cursorRenderer;
     BufferRendererProxy *m_cursorLayerProxy = nullptr;
-    uint m_hardwareCursorRenderComplete:1 = false;
+    WPointer<wlr_output> m_cursorOutput;
+    wlr_output_cursor *m_planeCursor = nullptr;
+    const LayerData *m_cursorLayer = nullptr;
+    void clearCursor();
+    void setCursorFrontBuffer(wlr_buffer *buffer);
     // The layer changes in the main scene
     uint layerStateDirty:1 = false;
+    bool softwareCursorLocked = false;
     // A rendered buffer was not committed: the next commit must present a
     // buffer with full damage so the backend cannot rely on partial damage
     // that was computed for a frame the output never received.
@@ -621,9 +630,8 @@ void OutputHelper::detachLayer(OutputLayer *layer)
             primary->markFullDamage();
     }
 
-    if (m_cursorLayerProxy && m_cursorLayerProxy->sourceItem() == l->renderer) {
-        // Clear hardware cursor
-        tryToHardwareCursor(nullptr);
+    if (m_cursorLayer == l) {
+        clearCursor();
         cleanCursorRender();
     }
 
@@ -676,8 +684,8 @@ void OutputHelper::cleanCursorRender()
     }
 }
 
-wlr_buffer *OutputHelper::render(WOutputBufferRenderer *renderer, uint32_t format,
-                                 WOutputBufferRenderer::RenderFlags flags,
+wlr_buffer *OutputHelper::render(WSwapchainBufferRenderer *renderer, uint32_t format,
+                                 WSwapchainBufferRenderer::RenderFlags flags,
                                  WGlobal::ColorLoadPolicy mode)
 {
     renderWindowD()->pushRenderer(renderer);
@@ -690,6 +698,9 @@ wlr_buffer *OutputHelper::render(WOutputBufferRenderer *renderer, uint32_t forma
 
 bool OutputHelper::isDirty() const
 {
+    if (m_cursorLayer && softwareCursorLocked != (output()->software_cursor_locks > 0))
+        return true;
+
     if (bufferRenderer()->isDirty() || layerStateDirty || extraState() != nullptr)
         return true;
 
@@ -965,6 +976,7 @@ WOutputBufferRenderer *OutputHelper::afterRender(bool forceRender)
         m_highlight->sync();
 
     if (m_layers.isEmpty()) {
+        clearCursor();
         cleanLayerCompositor();
         return bufferRenderer();
     }
@@ -1018,9 +1030,7 @@ WOutputBufferRenderer *OutputHelper::afterRender(bool forceRender)
     if (layers.isEmpty()) {
         cleanLayerCompositor();
         cleanCursorRender();
-        if (m_hardwareCursorRenderComplete) {
-            tryToHardwareCursor(nullptr);
-        }
+        clearCursor();
         return bufferRenderer();
     }
 
@@ -1037,23 +1047,21 @@ WOutputBufferRenderer *OutputHelper::afterRender(bool forceRender)
     int needsSoftwareCompositeBeginIndex = -1;
     int needsSoftwareCompositeEndIndex = -1;
     bool forceShadowRender = false;
-    bool hasHardwareCursor = false;
+    bool hasSoftwareCursor = false;
 
     {
-        // try fallback to cursor plane for the top layer
+        // Prefer the dedicated cursor plane over a generic overlay.
         auto topLayer = needsCompositeLayers.last();
-        if ((!outputViewport()->disableHardwareLayers() || topLayer->layer->forceLayer())
-            && !(ok && layers.last().accepted)
-            && (topLayer->layer->layer->flags() & WOutputLayer::Cursor)) {
+        if (topLayer->layer->layer->flags() & WOutputLayer::Cursor) {
             if (tryToHardwareCursor(topLayer)) {
                 Q_ASSERT(topLayer->renderer->lastBuffer() == layers.last().buffer);
-                Q_ASSERT(!hasHardwareCursor);
-                hasHardwareCursor = true;
                 bool ok = topLayer->layer->accept(outputViewport(), true);
                 Q_ASSERT(ok);
                 needsCompositeLayers.removeLast();
                 layers.removeLast();
             }
+        } else {
+            clearCursor();
         }
     }
 
@@ -1067,7 +1075,9 @@ WOutputBufferRenderer *OutputHelper::afterRender(bool forceRender)
         // A software-cursor lock forbids the cursor plane (capture with
         // cursors and WLR_NO_HARDWARE_CURSORS both raise it), so the cursor
         // has to be composited instead of accepted as a layer.
-        const bool isSoftwareCursor = cursor && output()->software_cursor_locks > 0;
+        const bool isSoftwareCursor = cursor && (output()->software_cursor_locks > 0
+            || needsCompositeLayers[i] == m_cursorLayer);
+        hasSoftwareCursor |= isSoftwareCursor;
         // A capture reads only the primary buffer, so regular non-cursor
         // layers have to be composited into it while the output is locked.
         // Forced layers are the damage-highlight debug overlay and stay on
@@ -1109,12 +1119,6 @@ WOutputBufferRenderer *OutputHelper::afterRender(bool forceRender)
         }
     }
 
-    if (!hasHardwareCursor && m_cursorRenderer) {
-        // Clear hardware cursor
-        tryToHardwareCursor(nullptr);
-        // Don't cleanCursorRender(), maybe will use in next frame
-    }
-
     if (needsSoftwareCompositeEndIndex == -1) // All layers need software composite
         needsSoftwareCompositeEndIndex = needsCompositeLayers.size() - 1;
     const int needsCompositeCount = needsSoftwareCompositeBeginIndex >= 0
@@ -1135,7 +1139,7 @@ WOutputBufferRenderer *OutputHelper::afterRender(bool forceRender)
 
     if (needsCompositeLayers.isEmpty()
         // Don't do anyting if this output viewport wants ignore software layers
-        || (outputViewport()->ignoreSoftwareLayers() && !captureLocked)) {
+        || (outputViewport()->ignoreSoftwareLayers() && !captureLocked && !hasSoftwareCursor)) {
         Q_ASSERT(!forceShadowRender);
         cleanLayerCompositor();
         return bufferRenderer();
@@ -1267,158 +1271,140 @@ bool OutputHelper::commit(WOutputBufferRenderer *renderer)
     return ok;
 }
 
+void OutputHelper::setCursorFrontBuffer(wlr_buffer *buffer)
+{
+    auto *out = m_cursorOutput.get();
+    if (out->cursor_front_buffer == buffer)
+        return;
+    auto *previous = out->cursor_front_buffer;
+    out->cursor_front_buffer = buffer ? wlr_buffer_lock(buffer) : nullptr;
+    wlr_buffer_unlock(previous);
+}
+
+void OutputHelper::clearCursor()
+{
+    if (m_cursorOutput) {
+        if (m_planeCursor)
+            wlr_output_cursor_destroy(m_planeCursor);
+        if (!m_cursorOutput->hardware_cursor)
+            setCursorFrontBuffer(nullptr);
+    }
+    m_planeCursor = nullptr;
+    m_cursorOutput = nullptr;
+    m_cursorLayer = nullptr;
+}
+
+wlr_buffer *OutputHelper::renderCursorBuffer(const LayerData *layer, const QSize &pixelSize)
+{
+    auto *buffer = layer->renderer->lastBuffer();
+    if (!m_cursorRenderer) {
+        m_cursorRenderer = new WCursorBufferRenderer(renderWindow()->contentItem());
+        if (visualizeLayers())
+            m_cursorRenderer->setClearColor(Qt::cyan);
+        m_cursorLayerProxy = new BufferRendererProxy(m_cursorRenderer);
+        m_cursorRenderer->attachViewport(m_cursorViewport, m_cursorLayerProxy, false);
+        m_cursorRenderer->setOutput(m_output->output());
+        m_cursorRenderer->setVisible(false);
+    }
+    m_cursorLayerProxy->setRenderer(layer->renderer);
+    m_cursorLayerProxy->setWidth(buffer->width);
+    m_cursorLayerProxy->setHeight(buffer->height);
+
+    m_cursorRenderer->setPixelSize(pixelSize);
+    m_cursorRenderer->setDevicePixelRatio(1.0);
+    m_cursorViewport->setRenderParameters({});
+    renderWindowD()->updateDirtyNodes();
+
+    if (!m_cursorRenderer->settleDamage())
+        return m_cursorRenderer->lastBuffer();
+
+    auto *result = render(m_cursorRenderer, DRM_FORMAT_ARGB8888, {},
+                          WGlobal::ColorLoadPolicy::Clear);
+    if (result)
+        m_cursorRenderer->endRender();
+    return result;
+}
+
 bool OutputHelper::tryToHardwareCursor(const LayerData *layer)
 {
-    do {
-        auto set_cursor = output()->impl->set_cursor;
-        auto buffer = layer && layer->renderer->lastBuffer()
-                          ? layer->renderer->lastBuffer()
-                          : nullptr;
-        if (!buffer) {
-            if (!m_hardwareCursorRenderComplete)
-                return true;
+    auto *out = output();
+    auto *buffer = layer->renderer->lastBuffer();
+    if (!buffer || (out->hardware_cursor && out->hardware_cursor != m_planeCursor)) {
+        clearCursor();
+        return false;
+    }
 
-            if (set_cursor)
-                set_cursor(output(), buffer, 0, 0);
-            m_hardwareCursorRenderComplete = false;
-            return true;
-        }
+    m_cursorOutput = out;
+    m_cursorLayer = layer;
+    softwareCursorLocked = out->software_cursor_locks > 0;
+    const QSize imageSize(buffer->width, buffer->height);
+    QSize pixelSize = imageSize;
+    bool usePlane = out->impl->set_cursor && out->impl->move_cursor
+        && !softwareCursorLocked
+        && (!outputViewport()->disableHardwareLayers() || layer->layer->forceLayer());
 
-        if (output()->software_cursor_locks > 0)
-            break;
-
-        auto move_cursor = output()->impl->move_cursor;
-
-        if (!set_cursor || !move_cursor)
-            break;
-
-        QSize pixelSize = QSize(buffer->width, buffer->height);
-        auto get_cursor_sizes = output()->impl->get_cursor_sizes;
-        auto get_cursor_formsts = output()->impl->get_cursor_formats;
-        bool needsRepaintCursor = get_cursor_sizes && get_cursor_formsts;
-
-        if (Q_UNLIKELY(lcWlRenderer().isDebugEnabled()))
-            qCDebug(lcWlRenderer) << "Request cursor buffer size:" << pixelSize;
-
-        if (get_cursor_sizes) {
-            if (Q_UNLIKELY(lcWlRenderer().isDebugEnabled()))
-                qCDebug(lcWlRenderer) << "Supported cursor sizes for output" << outputViewport() << ":";
-
-            bool foundTargetSize = false;
-            size_t sizes_len = 0;
-            const auto sizes = get_cursor_sizes(output(), &sizes_len);
-            for (size_t i = 0; i < sizes_len; ++i) {
-                if (Q_UNLIKELY(lcWlRenderer().isDebugEnabled()))
-                     qCDebug(lcWlRenderer) << "    " << sizes[i].width << "x" << sizes[i].height;
-
-                if (sizes[i].width == pixelSize.width()
-                    && sizes[i].height == pixelSize.height()) {
-                    foundTargetSize = true;
-                    if (Q_UNLIKELY(lcWlRenderer().isDebugEnabled()))
-                        qCDebug(lcWlRenderer) << "    " << sizes[i].width << "x" << sizes[i].height << "(matched)";
-                    else
-                        break; //need continue to print other sizes when find matched size
-                }
-            }
-
-            if (!foundTargetSize && sizes_len > 0) {
-                // Use the wlroots's backend supported size to re-render the cursor
-                for (size_t i = 0; i < sizes_len; ++i) {
-                    if (sizes[i].width > pixelSize.width()
-                        && sizes[i].height > pixelSize.height()) {
-                        pixelSize.rwidth() = sizes[i].width;
-                        pixelSize.rheight() = sizes[i].height;
-                        if (Q_UNLIKELY(lcWlRenderer().isDebugEnabled()))
-                            qCDebug(lcWlRenderer) << "Re-render cursor with size" << pixelSize
-                                                 << "because the original cursor size"
-                                                 << QSize(buffer->width, buffer->height)
-                                                 << "is not supported by wlroots backend";
-                        needsRepaintCursor = true;
-                        break;
-                    }
-                }
-
-                if (Q_UNLIKELY(!needsRepaintCursor)) {
-                    qCWarning(lcWlRenderer) << "Can't find suitable cursor size for" << pixelSize;
-                    return false;
-                }
-            } else {
-                needsRepaintCursor = false;
+    if (out->impl->get_cursor_sizes) {
+        size_t count = 0;
+        const auto *sizes = out->impl->get_cursor_sizes(out, &count);
+        size_t i = 0;
+        for (; i < count; ++i) {
+            if (sizes[i].width >= buffer->width && sizes[i].height >= buffer->height) {
+                pixelSize = QSize(sizes[i].width, sizes[i].height);
+                break;
             }
         }
+        if (i == count)
+            usePlane = false;
+    }
 
-        if (needsRepaintCursor) {
-            // needs render cursor again
-            if (!m_cursorRenderer) {
-                m_cursorRenderer = new WOutputBufferRenderer(renderWindow()->contentItem());
-                if (visualizeLayers())
-                    m_cursorRenderer->setClearColor(Qt::cyan);
-                m_cursorLayerProxy = new BufferRendererProxy(m_cursorRenderer);
-                m_cursorRenderer->attachViewport(m_cursorViewport, m_cursorLayerProxy, false);
-                m_cursorRenderer->setOutput(m_output->output());
-                m_cursorRenderer->setVisible(false);
-                // for the new WBufferRenderer and WQuickTextureProxy
-                renderWindowD()->updateDirtyNodes();
-            }
-            m_cursorLayerProxy->setRenderer(layer->renderer);
-            // Ensure render size same as source buffer size
-            m_cursorLayerProxy->setWidth(buffer->width);
-            m_cursorLayerProxy->setHeight(buffer->height);
-
-            m_cursorRenderer->setPixelSize(pixelSize);
-            m_cursorRenderer->setDevicePixelRatio(1.0);
-            m_cursorViewport->setRenderParameters({});
-
-            auto newBuffer = m_cursorRenderer->lastBuffer();
-            // When the cursor moves to the edge of the screen, it will be truncated by default,
-            // and the part beyond the screen will not be included in the pixelSize. In this case,
-            // the pixelSize is inconsistent with the newBuffer size, and it needs to be redrawn.
-            if (m_cursorRenderer->settleDamage()) {
-                newBuffer = render(m_cursorRenderer, DRM_FORMAT_ARGB8888,
-                                   WOutputBufferRenderer::UseCursorFormats,
-                                   WGlobal::ColorLoadPolicy::Clear);
-                if (newBuffer)
-                    m_cursorRenderer->endRender();
-            } else {
-                Q_ASSERT(newBuffer);
-            }
-
-            if (newBuffer) {
-                Q_ASSERT(pixelSize.width() == newBuffer->width);
-                Q_ASSERT(pixelSize.height() == newBuffer->height);
-                buffer = newBuffer;
-            } else {
-                buffer = nullptr;
-            }
+    auto *woutput = outputViewport()->output();
+    const bool configured = woutput->configureCursorSwapchain(pixelSize, DRM_FORMAT_ARGB8888,
+                                                             &out->cursor_swapchain);
+    const bool needsRender = pixelSize != imageSize || out->impl->get_cursor_formats;
+    auto *candidate = (configured && needsRender) ? renderCursorBuffer(layer, pixelSize) : buffer;
+    if (!configured || !candidate) {
+        usePlane = false;
+        if (!WCursorBufferRenderer::prepareSoftwareCapture(woutput, imageSize)) {
+            clearCursor();
+            return false;
         }
+    } else {
+        buffer = candidate;
+    }
 
-        const auto hotSpot = layer->renderMatrix.map(layer->layer->layer->cursorHotSpot()
-                                                     * devicePixelRatio()).toPoint();
-        if (!set_cursor(output(), buffer, hotSpot.x(), hotSpot.y())) {
-            break;
-        } else {
-            m_hardwareCursorRenderComplete = true;
-            resetGlState();
-        }
+    const auto hotSpot = layer->renderMatrix.map(layer->layer->layer->cursorHotSpot()
+                                                 * devicePixelRatio()).toPoint();
+    const auto pos = layer->mapToOutput.topLeft() + hotSpot;
+    wlr_box point { .x = pos.x(), .y = pos.y(), .width = 0, .height = 0 };
+    const auto size = outputViewport()->output()->size();
+    wlr_box_transform(&point, &point, out->transform, size.width(), size.height());
 
-        const auto pos = layer->mapToOutput.topLeft() + hotSpot;
-        wlr_box cleanTransform {.x = pos.x(), .y = pos.y(), .width = 0, .height = 0};
-        const auto outputSize = outputViewport()->output()->size();
-        // the layer->mapRect has been transform in renderLayer, but
-        // wlroot's move_cursor also will transform the cursor's position.
-        // so revert transform here.
-        wlr_box_transform(&cleanTransform, &cleanTransform,
-                          output()->transform,
-                          outputSize.width(), outputSize.height());
-        if (!move_cursor(output(), cleanTransform.x, cleanTransform.y)) {
-            break;
-        }
-
+    if (usePlane && !m_planeCursor)
+        m_planeCursor = wlr_output_cursor_create(out);
+    if (usePlane && m_planeCursor && out->impl->move_cursor(out, point.x, point.y)
+        && out->impl->set_cursor(out, buffer, hotSpot.x(), hotSpot.y())) {
+        m_planeCursor->enabled = true;
+        m_planeCursor->visible = true;
+        m_planeCursor->width = buffer->width;
+        m_planeCursor->height = buffer->height;
+        m_planeCursor->x = point.x;
+        m_planeCursor->y = point.y;
+        m_planeCursor->hotspot_x = hotSpot.x();
+        m_planeCursor->hotspot_y = hotSpot.y();
+        out->hardware_cursor = m_planeCursor;
+        setCursorFrontBuffer(buffer);
+        wlr_output_update_needs_frame(out);
+        resetGlState();
         return true;
-    } while (false);
+    }
 
+    if (m_planeCursor) {
+        wlr_output_cursor_destroy(m_planeCursor);
+        m_planeCursor = nullptr;
+    }
+
+    setCursorFrontBuffer(buffer);
     resetGlState();
-
     return false;
 }
 

@@ -15,6 +15,14 @@ OutputItem {
 
     devicePixelRatio: output?.scale ?? devicePixelRatio
 
+    function updateSoftwareCursor() {
+        if (output)
+            output.forceSoftwareCursor = forceSoftwareCursor
+    }
+
+    onOutputChanged: updateSoftwareCursor()
+    onForceSoftwareCursorChanged: updateSoftwareCursor()
+
     cursorDelegate: Cursor {
         id: cursorItem
 
@@ -37,7 +45,7 @@ OutputItem {
         x: position.x - hotSpot.x
         y: position.y - hotSpot.y
         visible: valid && outputCursor.visible
-        OutputLayer.enabled: !outputCursor.output.forceSoftwareCursor
+        OutputLayer.enabled: true
         OutputLayer.keepLayer: true
         OutputLayer.outputs: [screenViewport]
         OutputLayer.flags: OutputLayer.Cursor
