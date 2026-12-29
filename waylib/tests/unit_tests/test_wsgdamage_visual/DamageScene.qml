@@ -19,6 +19,13 @@ Item {
     property alias frostBehind: frostBehind
     property alias lockScene: lockScene
 
+    Text {
+        objectName: "clock"
+        x: 80; y: 320; z: 500
+        font.pixelSize: 48
+        renderType: Text.QtRendering
+    }
+
     // Same photo as examples/test_glass, not a flat color or star grid.
     // Behind the opaque wallpaper. A blur that samples through it is wrong.
     // Keep the fixture inside the scene for every output rotation: the scene

@@ -260,7 +260,7 @@ public:
     }
 
     bool isDirty() const;
-    void inspectDirty();
+    void prepareDamage(QList<WBufferRenderer *> &buffers);
     void markFullDamage();
     void update();
 
@@ -472,7 +472,9 @@ public:
     void sortOutputs();
 
     void requestInspectScene();
-    void inspectSceneAndScheduleFrames(OutputHelper *currentFrameOutput = nullptr);
+    void beginFrameWithoutSync();
+    void inspectSceneAndScheduleFrames(OutputHelper *currentFrameOutput = nullptr,
+                                       bool forceExplicitSync = false);
     void render(OutputHelper *helper, bool doCommit);
     void doRender(OutputHelper *helper, bool doCommit, bool forceRender = false);
 
@@ -498,6 +500,7 @@ public:
     uint inRendering : 1 = false;         // inside doRender
     uint pendingSceneInspectRequestAfterRender : 1 = false; // a sync request is waiting
     uint sceneGraphNeedsSync : 1 = false; // sceneChanged changed; next inspect must sync
+    uint renderRequested : 1 = false;
     uint animatorRunning : 1 = false;       // QQuickAnimatorController has running animators
     uint renderEnabled : 1 = true;        // doRender/inspect no-op while false
     uint disableLayers : 1 = false;       // skip output layers unless a layer forces itself
@@ -720,7 +723,7 @@ static inline QRectF scaleRect(const QRectF &r, qreal xScale, qreal yScale) {
     return QRectF(r.x() * xScale, r.y() * yScale, r.width() * xScale, r.height() * yScale);
 }
 
-void OutputHelper::inspectDirty()
+void OutputHelper::prepareDamage(QList<WBufferRenderer *> &buffers)
 {
     auto *primary = bufferRenderer();
     const QSize bufferSize = outputViewport()->output()->size();
@@ -733,7 +736,7 @@ void OutputHelper::inspectDirty()
                                       m_output->targetRect());
     }
 
-    primary->settleDamage();
+    buffers.append(primary);
 
     for (auto *layer : std::as_const(m_layers)) {
         if (!ensureLayerRenderer(layer)) {
@@ -753,7 +756,7 @@ void OutputHelper::inspectDirty()
         if (auto viewport = layer->renderer->viewport().lock())
             viewport->setRenderParameters(layer->renderMatrix, sourceRect, targetRect);
 
-        layer->renderer->settleDamage();
+        buffers.append(layer->renderer);
     }
 }
 
@@ -1500,9 +1503,10 @@ void WOutputRenderWindowPrivate::init()
     // TODO: Get damage regions from the Qt, and use WOutputDamage::add instead of WOutput::update.
     // sceneChanged: polish+sync then inspect which outputs need a frame.
     // renderRequested: SG already in sync, only redraw/present (Qt: no sync()).
-    bool ok = QObject::connect(rc(), SIGNAL(renderRequested()),
-                               q, SLOT(requestInspectScene()));
-    Q_ASSERT(ok);
+    QObject::connect(rc(), &QQuickRenderControl::renderRequested, q, [this] {
+        renderRequested = true;
+        requestInspectScene();
+    });
     QObject::connect(rc(), &QQuickRenderControl::sceneChanged,
                      q, [this] {
         sceneGraphNeedsSync = true;
@@ -1675,7 +1679,19 @@ static bool QQuickAnimatorController_advance(QQuickAnimatorController *ac)
     return running;
 }
 
-void WOutputRenderWindowPrivate::inspectSceneAndScheduleFrames(OutputHelper *currentFrameOutput)
+void WOutputRenderWindowPrivate::beginFrameWithoutSync()
+{
+    if (!rhi)
+        return;
+    W_Q(WOutputRenderWindow);
+    rc()->beginFrame();
+    // Normally syncSceneGraph supplies the command buffer used by dynamic textures.
+    context->prepareSync(q->effectiveDevicePixelRatio(), rc()->commandBuffer(),
+                         q->graphicsConfiguration());
+}
+
+void WOutputRenderWindowPrivate::inspectSceneAndScheduleFrames(OutputHelper *currentFrameOutput,
+                                                                bool forceExplicitSync)
 {
     if (!renderEnabled || outputs.isEmpty()) {
         if (inspectSceneStage == InspectSceneStage::RequestPosted)
@@ -1702,7 +1718,9 @@ void WOutputRenderWindowPrivate::inspectSceneAndScheduleFrames(OutputHelper *cur
     if (animationDriver->isRunning())
         animationDriver->advance(); // maybe make sceneGraphNeedsSync to true
 
-    if (sceneGraphNeedsSync) {
+    const bool redrawRequested = renderRequested || sceneGraphNeedsSync;
+    renderRequested = false;
+    if (sceneGraphNeedsSync || forceExplicitSync) {
         inspectSceneStage = InspectSceneStage::BeforePolishItems;
         rc()->polishItems();
         inspectSceneStage = InspectSceneStage::AfterPolishItems;
@@ -1714,23 +1732,29 @@ void WOutputRenderWindowPrivate::inspectSceneAndScheduleFrames(OutputHelper *cur
         rc()->sync();
         inspectSceneStage = InspectSceneStage::AfterSync;
 
-        if (rhi)
-            rc()->endFrame();
-        resetGlState();
-        if (glContext)
-            glContext->doneCurrent();
-
         sceneGraphNeedsSync = false;
+    } else {
+        beginFrameWithoutSync();
     }
 
     // Commit animator values after sync, before damage settle, so updatePaintNode
     // cannot clobber them and settleDamage still sees the matrix change.
     // Inspect does not need this: beforeNodeSync already update()s while jobs run.
     animatorRunning = QQuickAnimatorController_advance(animationController.get());
+
+    QList<WBufferRenderer *> buffers;
+    for (auto *helper : std::as_const(outputs))
+        helper->prepareDamage(buffers);
+    WBufferRendererPrivate::settleDamage(buffers, redrawRequested);
+
+    if (rhi)
+        rc()->endFrame();
+    resetGlState();
+    if (glContext)
+        glContext->doneCurrent();
     inspectSceneStage = InspectSceneStage::EndInspect;
 
     for (auto *helper : std::as_const(outputs)) {
-        helper->inspectDirty();
         if (helper != currentFrameOutput && helper->isDirty())
             helper->scheduleFrame();
     }
@@ -1798,9 +1822,7 @@ void WOutputRenderWindowPrivate::doRender(OutputHelper *helper, bool doCommit, b
 
     W_Q(WOutputRenderWindow);
 
-    if (rhi)
-        rc()->beginFrame();
-
+    beginFrameWithoutSync();
     Q_EMIT q->beforeRendering();
     runAndClearJobs(&beforeRenderingJobs);
 
@@ -2362,8 +2384,7 @@ void WOutputRenderWindow::render(WOutputViewport *output, bool doCommit)
     auto outputHelper = d->outputs.at(index);
     // Explicit renders must process pending scene graph work (for example
     // grabToImage) and draw a frame even when the scene is idle.
-    d->sceneGraphNeedsSync = true;
-    d->inspectSceneAndScheduleFrames(outputHelper);
+    d->inspectSceneAndScheduleFrames(outputHelper, true);
     d->doRender(outputHelper, doCommit, true);
 
     if (d->pendingSceneInspectRequestAfterRender)

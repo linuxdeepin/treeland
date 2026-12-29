@@ -1149,9 +1149,8 @@ struct Renderer::DamageTree
     // Per-tracker state. Keeping it here makes DamageMode::Off release all
     // damage regions, scissor storage, and diagnostic lists.
     bool modeSwitchFull = false;
-    // markFull() runs while the renderer preprocesses the scene, after this
-    // frame's setDamage() already ran. Keep the request until the next
-    // setDamage() consumes it, and wake the registered viewports meanwhile.
+    bool preprocessed = false;
+    // Keep a full redraw request until setDamage() consumes it.
     bool fullRequested = false;
     bool scissorEnabled = false;
     // A preserved render target still needs its damaged area cleared before
@@ -2411,6 +2410,25 @@ const WDamageRegion &Renderer::lastFlushRegion() const
     return m_damageTree->lastFlushRegion();
 }
 
+void Renderer::preprocessForDamage()
+{
+    if (!m_damageTree || !rootNode())
+        return;
+
+    // A clean inspection may never reach renderScene() to clear the change flag.
+    const QSignalBlocker blocker(this);
+    QSGRenderer::preprocess();
+    clearChangedFlag();
+    m_damageTree->preprocessed = true;
+}
+
+void Renderer::preprocess()
+{
+    if (m_damageTree && m_damageTree->preprocessed && isCompositorOutputPass())
+        return;
+    QSGRenderer::preprocess();
+}
+
 WSGDamageTracker *Renderer::damageTracker() const
 {
     return m_damageTree ? &m_damageTree->tracker : nullptr;
@@ -2645,6 +2663,7 @@ void Renderer::nodeChanged(QSGNode *node, QSGNode::DirtyState state)
     // setRootNode() on a reused renderer must not retarget the tracker to
     // an offscreen WRenderBufferNode tree.
     if (m_damageTree) {
+        m_damageTree->preprocessed = false;
         if (QSGNode *root = rootNode()) {
             if (!m_damageTrackedRoot)
                 m_damageTrackedRoot = root;
