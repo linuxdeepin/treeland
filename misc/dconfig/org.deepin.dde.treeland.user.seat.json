@@ -74,8 +74,8 @@
             "flags": ["user-public"],
             "name": "Mouse Scroll Method",
             "name[zh_CN]": "鼠标滚动方式",
-            "description": "Scroll method applied to mice on this seat. Valid values: 0 (NoScroll, do not convert pointer motion into scrolling; wheel scrolling still works), 1 (TwoFinger), 2 (Edge), 4 (OnButtonDown, scroll while the configured mouse button is held), 8 (Circular). Mice that do not support the selected method are left unchanged. Changes take effect immediately.",
-            "description[zh_CN]": "应用于此 seat 上鼠标的滚动方式。可选值：0（NoScroll，不将指针移动转换为滚动；滚轮滚动仍然可用）、1（TwoFinger，双指滚动）、2（Edge，边缘滚动）、4（OnButtonDown，按住配置的鼠标按键时滚动）、8（Circular，环形滚动）。不支持所选方式的鼠标保持不变。修改立即生效。",
+            "description": "Scroll method applied to mice on this seat. Valid values: 0 (NoScroll, do not convert pointer motion into scrolling; wheel scrolling still works), 1 (TwoFinger), 2 (Edge), 4 (OnButtonDown, scroll while the configured mouse button is held). Mice that do not support the selected method are left unchanged. Changes take effect immediately.",
+            "description[zh_CN]": "应用于此 seat 上鼠标的滚动方式。可选值：0（NoScroll，不将指针移动转换为滚动；滚轮滚动仍然可用）、1（TwoFinger，双指滚动）、2（Edge，边缘滚动）、4（OnButtonDown，按住配置的鼠标按键时滚动）。不支持所选方式的鼠标保持不变。修改立即生效。",
             "permissions": "readwrite",
             "visibility": "public"
         },

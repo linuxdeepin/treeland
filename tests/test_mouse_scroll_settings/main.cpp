@@ -140,10 +140,10 @@ void MouseScrollSettingsTest::valueValidation()
     QVERIFY(isValidMouseScrollMethod(LIBINPUT_CONFIG_SCROLL_2FG));
     QVERIFY(isValidMouseScrollMethod(LIBINPUT_CONFIG_SCROLL_EDGE));
     QVERIFY(isValidMouseScrollMethod(LIBINPUT_CONFIG_SCROLL_ON_BUTTON_DOWN));
-    QVERIFY(isValidMouseScrollMethod(LIBINPUT_CONFIG_SCROLL_CIRCULAR));
 
     QVERIFY(!isValidMouseScrollMethod(3));
     QVERIFY(!isValidMouseScrollMethod(5));
+    QVERIFY(!isValidMouseScrollMethod(8));
     QVERIFY(!isValidMouseScrollMethod(9));
     QVERIFY(!isValidMouseScrollMethod(16));
 

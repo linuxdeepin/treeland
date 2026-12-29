@@ -281,7 +281,6 @@ bool isValidMouseScrollMethod(uint32_t method)
     case LIBINPUT_CONFIG_SCROLL_2FG:
     case LIBINPUT_CONFIG_SCROLL_EDGE:
     case LIBINPUT_CONFIG_SCROLL_ON_BUTTON_DOWN:
-    case LIBINPUT_CONFIG_SCROLL_CIRCULAR:
         return true;
     default:
         return false;
