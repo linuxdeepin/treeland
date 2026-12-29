@@ -96,7 +96,6 @@
 
 #include <QLoggingCategory>
 #include <QQmlContext>
-#include <QQuickWindow>
 
 #include <unistd.h>
 #include <utility>
@@ -127,6 +126,7 @@ WaylandServer::WaylandServer(QObject *parent)
     m_rootSurfaceContainer->setFlag(QQuickItem::ItemIsFocusScope, true);
     m_rootSurfaceContainer->setFocusPolicy(Qt::StrongFocus);
 
+    m_seatManager = new SeatManager(m_server, this);
     m_focusController = new FocusController(this);
     connect(m_sessionManager, &SessionManager::sessionChanged, this, &WaylandServer::activeSessionChanged);
     connect(m_sessionManager, &SessionManager::sessionChanged, this, &WaylandServer::desktopChanged);
@@ -579,10 +579,6 @@ void WaylandServer::init(Treeland::Treeland *treeland, uint initialUid)
     connect(m_sessionManager, &SessionManager::sessionChanged, this, &WaylandServer::applyActiveSessionConfig);
     connect(configManager, &DConfigManager::configReady,
             this, &WaylandServer::applyCurrentUserConfig);
-    connect(m_renderWindow,
-            &QQuickWindow::activeFocusItemChanged,
-            this,
-            &WaylandServer::onRenderWindowActiveFocusItemChanged);
 
     m_treeland = treeland;
     connect(m_sessionManager, &SessionManager::sessionChanged, treeland, &Treeland::Treeland::SessionChanged);
@@ -613,7 +609,6 @@ void WaylandServer::init(Treeland::Treeland *treeland, uint initialUid)
     m_rootSurfaceContainer->init(server());
 
     createBackend();
-    m_seatManager = new SeatManager(server(), this);
     m_dragController = new DragController(m_seatManager, this);
 
     auto *xdgOutputManager = installDesktopProtocols(engine);
@@ -1064,11 +1059,6 @@ SurfaceWrapper *WaylandServer::activatedSurface() const
 void WaylandServer::setActivatedSurface(SurfaceWrapper *surface, WSeat *seat, bool raise)
 {
     m_focusController->setActivatedSurface(surface, seat, raise);
-}
-
-void WaylandServer::onRenderWindowActiveFocusItemChanged()
-{
-    m_focusController->onRenderWindowActiveFocusItemChanged();
 }
 
 WSeat *WaylandServer::getLastInteractingSeat(SurfaceWrapper *surface) const
