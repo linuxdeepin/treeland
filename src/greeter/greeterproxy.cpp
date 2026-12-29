@@ -123,6 +123,9 @@ static inline SessionModel *sessionModel()
 GreeterProxy::GreeterProxy(QObject *parent)
     : QObject(parent)
 {
+    // The selected user determines whether to show a locked session or the login screen.
+    connect(userModel(), &UserModel::currentUserNameChanged, this, &GreeterProxy::syncHasActiveSession);
+
     m_socket = new QLocalSocket(this);
     auto conn = QDBusConnection::systemBus();
     auto *displayManagerWatcher =
