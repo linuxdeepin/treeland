@@ -557,7 +557,6 @@ void WBufferRenderer::render(const WDamageRegion &bufferAgeDamage)
     const auto viewportRect = scaleToRect(viewport->targetRect(), d->devicePixelRatio);
 
     auto softwareRenderer = dynamic_cast<QSGSoftwareRenderer*>(d->renderer);
-    const bool isVulkanRhi = wd->rhi && wd->rhi->backend() == QRhi::Vulkan;
     { // before render
         if (softwareRenderer) {
             // Qt's software renderer clears only its dirty region through the
@@ -716,10 +715,11 @@ void WBufferRenderer::render(const WDamageRegion &bufferAgeDamage)
     d->state.context->renderNextFrame(d->renderer);
     if (tracksDamage)
         d->batchRenderer->setDamageScissorTarget(nullptr);
-#ifdef ENABLE_VULKAN_RENDER
+    // Submit the commands of this target now, its consumers (e.g. the hardware
+    // cursor or capture/readback) may use the buffer before the frame ends.
+    // WOutputRenderWindow waits for their completion once per frame.
     if (d->renderHelper)
-        d->renderHelper->finishVulkanRenderTarget(d->state.sgRenderTarget.cb, d->state.renderTarget);
-#endif
+        d->renderHelper->finishRenderTarget(d->state.sgRenderTarget.cb, d->state.renderTarget);
 
     { // after render
         if (!softwareRenderer) {
@@ -743,16 +743,6 @@ void WBufferRenderer::render(const WDamageRegion &bufferAgeDamage)
                 d->lastRenderRegion.isFull = true;
                 d->lastFlushRegion.isFull = true;
             }
-            // ###: maybe Qt bug? Before executing QRhi::endOffscreenFrame, we may
-            // use the same QSGRenderer for multiple drawings. This can lead to
-            // rendering the same content for different QSGRhiRenderTarget instances
-            // when using the RhiGles backend. Additionally, considering that the
-            // result of the current drawing may be needed when drawing the next
-            // sourceIndex, we should let the RHI (Rendering Hardware Interface)
-            // complete the results of this drawing here to ensure the current
-            // drawing result is available for use.
-            if (!isVulkanRhi)
-                wd->rhi->finish();
         } else {
             d->lastFlushRegion.region = WPixmanRegion::fromQRegion(softwareRenderer->flushRegion());
             d->lastRenderRegion.region = WPixmanRegion::fromQRegion(softwareRenderer->flushRegion());
