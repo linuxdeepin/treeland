@@ -128,6 +128,7 @@ WaylandServer::WaylandServer(QObject *parent)
 
     m_seatManager = new SeatManager(m_server, this);
     m_focusController = new FocusController(this);
+    m_dragController = new DragController(m_seatManager, this);
     connect(m_sessionManager, &SessionManager::sessionChanged, this, &WaylandServer::activeSessionChanged);
     connect(m_sessionManager, &SessionManager::sessionChanged, this, &WaylandServer::desktopChanged);
 
@@ -146,10 +147,8 @@ WaylandServer::WaylandServer(QObject *parent)
     m_showDesktop = new ShowDesktop(this, m_outputManager);
     connect(m_showDesktop, &ShowDesktop::stateChanged,
             this, &WaylandServer::showDesktopStateChanged);
-    m_bootstrapInputFilter = new CompositorInputFilter(
-        new SessionInputContext(nullptr, this, this), this, m_idleManager, m_captureManager, m_outputManager);
-    connect(m_bootstrapInputFilter, &CompositorInputFilter::modifierKeyReleased,
-            this, &WaylandServer::modifierKeyReleased);
+    m_bootstrapInputFilter = createInputFilter(
+        new SessionInputContext(nullptr, this, this), nullptr, nullptr, this);
 }
 
 WaylandServer::~WaylandServer()
@@ -609,7 +608,6 @@ void WaylandServer::init(Treeland::Treeland *treeland, uint initialUid)
     m_rootSurfaceContainer->init(server());
 
     createBackend();
-    m_dragController = new DragController(m_seatManager, this);
 
     auto *xdgOutputManager = installDesktopProtocols(engine);
 
