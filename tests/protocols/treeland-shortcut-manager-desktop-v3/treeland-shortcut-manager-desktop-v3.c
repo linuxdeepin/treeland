@@ -7,6 +7,7 @@
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 
 #include <fcntl.h>
+#include <linux/input-event-codes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -147,11 +148,17 @@ static const struct treeland_shortcut_capture_v3_listener capture_listener = {
     .failed = capture_failed,
 };
 
-static int send_keymap(struct zwp_virtual_keyboard_v1 *keyboard)
+static int send_keymap(struct zwp_virtual_keyboard_v1 *keyboard, const char *options)
 {
-    struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    const struct xkb_rule_names names = {
+        .rules = "evdev",
+        .model = "pc105",
+        .layout = "us",
+        .options = options,
+    };
+    struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_ENVIRONMENT_NAMES);
     struct xkb_keymap *keymap = context
-        ? xkb_keymap_new_from_names(context, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS)
+        ? xkb_keymap_new_from_names(context, &names, XKB_KEYMAP_COMPILE_NO_FLAGS)
         : NULL;
     char *keymap_text = keymap
         ? xkb_keymap_get_as_string(keymap, XKB_KEYMAP_FORMAT_TEXT_V1)
@@ -192,6 +199,33 @@ static void send_key(struct zwp_virtual_keyboard_v1 *keyboard, uint32_t key, uin
     zwp_virtual_keyboard_v1_key(keyboard, 0, key, state);
 }
 
+static int check_shortcuts(struct wl_display *display, struct zwp_virtual_keyboard_v1 *keyboard,
+                           const struct shortcut_client *client, const char *kp4, const char *kp6)
+{
+    const struct {
+        uint32_t key;
+        const char *name;
+    } shortcuts[] = {
+        { KEY_KP4, kp4 },
+        { KEY_KP6, kp6 },
+        { KEY_LEFT, "left" },
+        { KEY_RIGHT, "right" },
+    };
+    for (size_t i = 0; i < sizeof(shortcuts) / sizeof(shortcuts[0]); ++i) {
+        const int previous = client->activated;
+        send_key(keyboard, shortcuts[i].key, WL_KEYBOARD_KEY_STATE_PRESSED);
+        send_key(keyboard, shortcuts[i].key, WL_KEYBOARD_KEY_STATE_RELEASED);
+        if (!TEST_CHECK(wl_display_roundtrip(display) >= 0)
+            || !TEST_CHECK(client->activated == previous + 1)
+            || !TEST_CHECK(strcmp(client->activated_name, shortcuts[i].name) == 0)
+            || !TEST_CHECK(client->activated_flags == TREELAND_SHORTCUT_MANAGER_V3_KEYBIND_FLAG_KEY_PRESS)) {
+            TEST_LOG("Key %u expected shortcut %s", shortcuts[i].key, shortcuts[i].name);
+            return 0;
+        }
+    }
+    return 1;
+}
+
 int protocol_test_run(const char *socket_name)
 {
     struct client_connection connection;
@@ -230,7 +264,7 @@ int protocol_test_run(const char *socket_name)
 
     virtual_keyboard = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(
         virtual_keyboard_manager, seat);
-    if (!virtual_keyboard || !send_keymap(virtual_keyboard)
+    if (!virtual_keyboard || !send_keymap(virtual_keyboard, "numpad:pc")
         || wl_display_roundtrip(connection.display) < 0
         || !(seat_events.capabilities & WL_SEAT_CAPABILITY_KEYBOARD))
         goto failed;
@@ -279,7 +313,60 @@ int protocol_test_run(const char *socket_name)
         || strcmp(client.activated_name, "desktop-shortcut") != 0
         || client.activated_flags != TREELAND_SHORTCUT_MANAGER_V3_KEYBIND_FLAG_KEY_PRESS)
         goto failed;
+    send_key(virtual_keyboard, KEY_F2, WL_KEYBOARD_KEY_STATE_RELEASED);
+
+    // With PC keypad rules and NumLock on, Shift turns KP4/KP6 into KP_Left/KP_Right.
+    // Only the dedicated arrows should activate the non-keypad bindings.
     stage = 6;
+    treeland_shortcut_manager_v3_bind_key(
+        manager, "left", "Meta+Shift+Left", TREELAND_SHORTCUT_MANAGER_V3_KEYBIND_FLAG_KEY_PRESS,
+        TREELAND_SHORTCUT_MANAGER_V3_ACTION_NOTIFY);
+    treeland_shortcut_manager_v3_bind_key(
+        manager, "right", "Meta+Shift+Right", TREELAND_SHORTCUT_MANAGER_V3_KEYBIND_FLAG_KEY_PRESS,
+        TREELAND_SHORTCUT_MANAGER_V3_ACTION_NOTIFY);
+    const uint32_t shift_meta = (1u << 0) | (1u << 6); // Shift + Mod4
+    const uint32_t num_lock = 1u << 4; // Mod2
+    zwp_virtual_keyboard_v1_modifiers(virtual_keyboard, shift_meta, 0, num_lock, 0);
+    send_key(virtual_keyboard, KEY_KP4, WL_KEYBOARD_KEY_STATE_PRESSED);
+    send_key(virtual_keyboard, KEY_KP4, WL_KEYBOARD_KEY_STATE_RELEASED);
+    send_key(virtual_keyboard, KEY_KP6, WL_KEYBOARD_KEY_STATE_PRESSED);
+    send_key(virtual_keyboard, KEY_KP6, WL_KEYBOARD_KEY_STATE_RELEASED);
+    if (!TEST_CHECK(wl_display_roundtrip(connection.display) >= 0)
+        || !TEST_CHECK(client.bind_failure == 0) || !TEST_CHECK(client.activated == 1))
+        goto failed;
+
+    stage = 7;
+    treeland_shortcut_manager_v3_bind_key(
+        manager, "keypad-left", "Meta+Shift+Num+Left",
+        TREELAND_SHORTCUT_MANAGER_V3_KEYBIND_FLAG_KEY_PRESS,
+        TREELAND_SHORTCUT_MANAGER_V3_ACTION_NOTIFY);
+    treeland_shortcut_manager_v3_bind_key(
+        manager, "keypad-right", "Meta+Shift+Num+Right",
+        TREELAND_SHORTCUT_MANAGER_V3_KEYBIND_FLAG_KEY_PRESS,
+        TREELAND_SHORTCUT_MANAGER_V3_ACTION_NOTIFY);
+    treeland_shortcut_manager_v3_bind_key(
+        manager, "keypad-4", "Meta+Shift+Num+4",
+        TREELAND_SHORTCUT_MANAGER_V3_KEYBIND_FLAG_KEY_PRESS,
+        TREELAND_SHORTCUT_MANAGER_V3_ACTION_NOTIFY);
+    treeland_shortcut_manager_v3_bind_key(
+        manager, "keypad-6", "Meta+Shift+Num+6",
+        TREELAND_SHORTCUT_MANAGER_V3_KEYBIND_FLAG_KEY_PRESS,
+        TREELAND_SHORTCUT_MANAGER_V3_ACTION_NOTIFY);
+    if (!TEST_CHECK(wl_display_roundtrip(connection.display) >= 0)
+        || !TEST_CHECK(client.bind_failure == 0))
+        goto failed;
+
+    stage = 8;
+    if (!check_shortcuts(connection.display, virtual_keyboard, &client, "keypad-left", "keypad-right"))
+        goto failed;
+
+    // Mac keypad rules keep KP4/KP6 as digits even with Shift held.
+    stage = 9;
+    if (!TEST_CHECK(send_keymap(virtual_keyboard, "numpad:mac")))
+        goto failed;
+    zwp_virtual_keyboard_v1_modifiers(virtual_keyboard, shift_meta, 0, num_lock, 0);
+    if (!check_shortcuts(connection.display, virtual_keyboard, &client, "keypad-4", "keypad-6"))
+        goto failed;
 
     treeland_shortcut_capture_v3_destroy(capture);
     zwp_virtual_keyboard_v1_destroy(virtual_keyboard);

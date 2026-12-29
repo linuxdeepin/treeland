@@ -83,7 +83,7 @@ private Q_SLOTS:
     void testCompletionFirstArgument();
     void testCompletionFirstArgumentPrefix();
     void testCompletionFreeFormArguments();
-    void testCompletionOnlyFirstArgument();
+    void testCompletionSubcommandArguments();
     void testCompletionLogCategories();
     void testCompletionLogLevels();
     void testCompletionLogRules();
@@ -585,6 +585,8 @@ void TreelandDebugTest::testCompletionCommandWords()
     // An empty line offers every command the REPL accepts.
     QCOMPARE(completionCandidates({ QString() }), debugCommandNames());
     QVERIFY(debugCommandNames().contains(QStringLiteral("event")));
+    QVERIFY(debugCommandNames().contains(QStringLiteral("damage")));
+    QVERIFY(debugCommandNames().contains(QStringLiteral("buffernodes")));
     QVERIFY(debugCommandNames().contains(QStringLiteral("quit")));
 }
 
@@ -613,6 +615,9 @@ void TreelandDebugTest::testCompletionFirstArgument()
                            QStringLiteral("status") }));
     QCOMPARE(completionCandidates({ QStringLiteral("listen"), QString() }),
              (QStringList{ QStringLiteral("--port"), QStringLiteral("--host") }));
+    QCOMPARE(completionCandidates({ QStringLiteral("damage"), QString() }),
+             (QStringList{ QStringLiteral("highlight"), QStringLiteral("tracking"),
+                           QStringLiteral("record"), QStringLiteral("stop") }));
     // `log` adds the compositor's category list to its own word.
     QVERIFY(!logCategoryCandidates().isEmpty());
     QCOMPARE(completionCandidates({ QStringLiteral("log"), QString() }),
@@ -633,18 +638,48 @@ void TreelandDebugTest::testCompletionFreeFormArguments()
     // offered for them -- and the second word of a command that takes none.
     QVERIFY(completionCandidates({ QStringLiteral("activate"), QString() }).isEmpty());
     QVERIFY(completionCandidates({ QStringLiteral("tree"), QString() }).isEmpty());
+    QVERIFY(completionCandidates({ QStringLiteral("buffernodes"), QString() }).isEmpty());
     QVERIFY(completionCandidates({ QStringLiteral("move"), QStringLiteral("42") }).isEmpty());
 }
 
-void TreelandDebugTest::testCompletionOnlyFirstArgument()
+void TreelandDebugTest::testCompletionSubcommandArguments()
 {
-    // Only the first argument of a command is a fixed set (`log` is the one
-    // exception: its second word is the level); a third word is a value (event
-    // button's action, listen's port), so nothing is offered.
-    QVERIFY(completionCandidates({ QStringLiteral("event"), QStringLiteral("button"),
-                                   QString() }).isEmpty());
+    // Fixed words are offered past the first argument wherever parseCommand()
+    // takes them: the buttons and actions of `event`, the options of
+    // `screenshot output`, the actions of `damage` and `login`'s flag.
+    QCOMPARE(completionCandidates({ QStringLiteral("event"), QStringLiteral("button"), QString() }),
+             (QStringList{ QStringLiteral("left"), QStringLiteral("right"),
+                           QStringLiteral("middle") }));
+    QCOMPARE(completionCandidates({ QStringLiteral("event"), QStringLiteral("button"),
+                                    QStringLiteral("right"), QString() }),
+             (QStringList{ QStringLiteral("press"), QStringLiteral("release"),
+                           QStringLiteral("click") }));
+    QCOMPARE(completionCandidates({ QStringLiteral("event"), QStringLiteral("key"),
+                                    QStringLiteral("a"), QString() }),
+             (QStringList{ QStringLiteral("press"), QStringLiteral("release"),
+                           QStringLiteral("tap") }));
+    QCOMPARE(completionCandidates({ QStringLiteral("screenshot"), QStringLiteral("output"),
+                                    QString() }),
+             (QStringList{ QStringLiteral("--compose"), QStringLiteral("--layer") }));
+    QCOMPARE(completionCandidates({ QStringLiteral("damage"), QStringLiteral("highlight"),
+                                    QString() }),
+             (QStringList{ QStringLiteral("on"), QStringLiteral("off"),
+                           QStringLiteral("color"), QStringLiteral("outline-color"),
+                           QStringLiteral("fade") }));
+    QCOMPARE(completionCandidates({ QStringLiteral("damage"), QStringLiteral("tracking"),
+                                    QString() }),
+             (QStringList{ QStringLiteral("on"), QStringLiteral("off") }));
+    QCOMPARE(completionCandidates({ QStringLiteral("login"), QStringLiteral("bob"), QString() }),
+             QStringList{ QStringLiteral("--password-stdin") });
+    // A free-form value still offers nothing, and past a fixed word the words
+    // parseCommand() no longer takes are not offered either.
     QVERIFY(completionCandidates({ QStringLiteral("listen"), QStringLiteral("--port"),
                                    QStringLiteral("8080"), QString() }).isEmpty());
+    QVERIFY(completionCandidates({ QStringLiteral("damage"), QStringLiteral("highlight"),
+                                   QStringLiteral("color"), QString() }).isEmpty());
+    QVERIFY(completionCandidates({ QStringLiteral("event"), QStringLiteral("button"),
+                                   QStringLiteral("left"), QStringLiteral("click"),
+                                   QString() }).isEmpty());
 }
 
 void TreelandDebugTest::testCompletionLogCategories()
@@ -824,14 +859,14 @@ namespace {
 
 // completions/ spells the command table out once per shell, in that shell's own
 // syntax, so each file needs its own reader. The test below compares what they
-// list with debugCommandNames()/firstArgumentCandidates(), so adding a command or
-// a first argument without updating the scripts fails here instead of drifting
-// silently. The `log` category list is a data file instead (see
+// list with debugCommandNames()/fixedArgumentCandidates(), so adding a command or
+// a fixed argument at any depth without updating the scripts fails here instead of
+// drifting silently. The `log` category list is a data file instead (see
 // completions/treeland-debug-categories.txt), so the scripts only point at it.
 struct ScriptCompletions
 {
     QStringList commands;
-    QHash<QString, QStringList> firstArguments;
+    QList<QPair<QStringList, QStringList>> fixedTable;
 };
 
 QStringList matches(const QRegularExpression &regex, const QString &text, int group)
@@ -848,17 +883,54 @@ QStringList words(const QString &text)
     return text.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
 }
 
-// The scripts load the `log` categories at completion time (a command
-// substitution in zsh/fish), so a captured `$(...)`/`(...)`/`${...}` token is a
-// path or a function call, not a word the script offers.
-QStringList dropSubstitutions(const QStringList &captured)
+// All three scripts spell the fixed words out the same way: one rule per line
+// in `_treeland_debug_fixed_table` as `<typed words>|<next words>`, where `*`
+// stands for one free-form argument and a trailing `**` for any tail.
+QList<QPair<QStringList, QStringList>> readFixedTable(const QString &script)
 {
-    QStringList kept;
-    for (const QString &word : captured) {
-        if (!word.contains(QLatin1Char('$')) && !word.contains(QLatin1Char('(')))
-            kept.append(word);
+    QList<QPair<QStringList, QStringList>> table;
+    const auto match = QRegularExpression(
+        QStringLiteral("_treeland_debug_fixed_table[= ]+'([^']*)'")).match(script);
+    if (!match.hasMatch())
+        return table;
+    const QStringList lines = match.captured(1).split(QLatin1Char('\n'));
+    for (const QString &line : lines) {
+        const QString trimmed = line.trimmed();
+        if (trimmed.isEmpty())
+            continue;
+        const int bar = trimmed.indexOf(QLatin1Char('|'));
+        if (bar <= 0)
+            continue;
+        table.append({ words(trimmed.left(bar)), words(trimmed.mid(bar + 1)) });
     }
-    return kept;
+    return table;
+}
+
+// What a script would offer for the words already typed, using the same
+// single-match rule as the shell helper functions: the first rule whose path
+// matches the typed words and whose length is reached wins.
+QStringList tableCandidates(const QList<QPair<QStringList, QStringList>> &table,
+                            const QStringList &typed)
+{
+    for (const auto &rule : table) {
+        const QStringList &pattern = rule.first;
+        const bool tail = !pattern.isEmpty() && pattern.last() == QLatin1String("**");
+        const int count = pattern.size() - (tail ? 1 : 0);
+        if (!tail && typed.size() != count)
+            continue;
+        if (typed.size() < count)
+            continue;
+        bool match = true;
+        for (int i = 0; i < count; ++i) {
+            if (pattern.at(i) != QLatin1String("*") && pattern.at(i) != typed.at(i)) {
+                match = false;
+                break;
+            }
+        }
+        if (match)
+            return rule.second;
+    }
+    return {};
 }
 
 ScriptCompletions bashCompletions(const QString &script)
@@ -866,19 +938,10 @@ ScriptCompletions bashCompletions(const QString &script)
     ScriptCompletions result;
     // _treeland_debug_commands='tree cursor ...'
     const auto commands = QRegularExpression(QStringLiteral("_treeland_debug_commands='([^']*)'"));
-    // event) echo 'motion button key' ;;
-    const auto firstArguments = QRegularExpression(
-        QStringLiteral("^\\s*([a-z][a-z-]*)\\) echo '([^']*)'"),
-        QRegularExpression::MultilineOption);
-
     const auto commandMatch = commands.match(script);
     if (commandMatch.hasMatch())
         result.commands = words(commandMatch.captured(1));
-    auto it = firstArguments.globalMatch(script);
-    while (it.hasNext()) {
-        const auto match = it.next();
-        result.firstArguments.insert(match.captured(1), words(match.captured(2)));
-    }
+    result.fixedTable = readFixedTable(script);
     return result;
 }
 
@@ -889,24 +952,7 @@ ScriptCompletions zshCompletions(const QString &script)
     result.commands = matches(QRegularExpression(QStringLiteral("^\\s*'([a-z][a-z-]*):"),
                                                  QRegularExpression::MultilineOption),
                               script, 1);
-    // event) _values 'event' motion button key ;;
-    // log) compadd -- reset ... ;;
-    auto values = QRegularExpression(
-        QStringLiteral("^\\s*([a-z][a-z-]*)\\) (?:_values '[^']*'|compadd --) ([^;]*);;"),
-        QRegularExpression::MultilineOption).globalMatch(script);
-    while (values.hasNext()) {
-        const auto match = values.next();
-        result.firstArguments.insert(match.captured(1), dropSubstitutions(words(match.captured(2))));
-    }
-    // listen) _arguments '--port[port to bind]:port' '--host[address to bind]:address' ;;
-    auto options = QRegularExpression(QStringLiteral("^\\s*([a-z][a-z-]*)\\) _arguments (.*);;"),
-                                      QRegularExpression::MultilineOption).globalMatch(script);
-    while (options.hasNext()) {
-        const auto match = options.next();
-        result.firstArguments.insert(
-            match.captured(1),
-            matches(QRegularExpression(QStringLiteral("'(--[a-z-]+)")), match.captured(2), 1));
-    }
+    result.fixedTable = readFixedTable(script);
     return result;
 }
 
@@ -915,41 +961,8 @@ ScriptCompletions fishCompletions(const QString &script)
     ScriptCompletions result;
     result.commands = matches(
         QRegularExpression(QStringLiteral("-n '__fish_use_subcommand' -a ([a-z][a-z-]*)")), script, 1);
-    // -a 'motion button key'
-    auto values = QRegularExpression(
-        QStringLiteral("-n '__fish_seen_subcommand_from ([a-z][a-z-]*)' -a '([^']*)'"))
-                      .globalMatch(script);
-    while (values.hasNext()) {
-        const auto match = values.next();
-        // One command can carry several lines: `log` adds a category and a level
-        // call after its own words, and a call resolves at completion time, so it
-        // contributes nothing here.
-        QStringList &known = result.firstArguments[match.captured(1)];
-        const QStringList captured = dropSubstitutions(words(match.captured(2)));
-        for (const QString &word : captured) {
-            if (!known.contains(word))
-                known.append(word);
-        }
-    }
-    // listen's flags are fish options (-l port), i.e. the same word --port.
-    auto options = QRegularExpression(
-        QStringLiteral("-n '__fish_seen_subcommand_from ([a-z][a-z-]*)' -l ([a-z-]+)"))
-                       .globalMatch(script);
-    while (options.hasNext()) {
-        const auto match = options.next();
-        result.firstArguments[match.captured(1)].append(QStringLiteral("--") + match.captured(2));
-    }
+    result.fixedTable = readFixedTable(script);
     return result;
-}
-
-// "cmd: a b c" per command, sorted, so a mismatch prints something readable.
-QStringList describe(const QHash<QString, QStringList> &firstArguments)
-{
-    QStringList lines;
-    for (auto it = firstArguments.cbegin(); it != firstArguments.cend(); ++it)
-        lines.append(it.key() + QStringLiteral(": ") + it.value().join(QLatin1Char(' ')));
-    lines.sort();
-    return lines;
 }
 
 } // namespace
@@ -961,13 +974,6 @@ void TreelandDebugTest::testCompletionScriptsMatchCommandTable()
     QStringList expectedCommands = debugCommandNames();
     expectedCommands.removeAll(QStringLiteral("exit"));
     expectedCommands.removeAll(QStringLiteral("quit"));
-
-    QHash<QString, QStringList> expectedFirstArguments;
-    for (const QString &command : debugCommandNames()) {
-        const QStringList candidates = firstArgumentCandidates(command);
-        if (!candidates.isEmpty())
-            expectedFirstArguments.insert(command, candidates);
-    }
 
     struct Script
     {
@@ -989,7 +995,37 @@ void TreelandDebugTest::testCompletionScriptsMatchCommandTable()
         const ScriptCompletions parsed = script.read(text);
         QVERIFY2(!parsed.commands.isEmpty(), script.file);
         QCOMPARE(parsed.commands, expectedCommands);
-        QCOMPARE(describe(parsed.firstArguments), describe(expectedFirstArguments));
+        QVERIFY2(!parsed.fixedTable.isEmpty(), script.file);
+
+        // Each script's table must resolve the same words as
+        // fixedArgumentCandidates() for every path shape: the command alone,
+        // one free-form word after it, and every first word followed by
+        // free-form placeholders. `log` is the exception past its first word:
+        // the scripts resolve its categories, single rules and levels in their
+        // own branch, so only the verb is compared with the table.
+        const QString free = QStringLiteral("value");
+        auto check = [&](const QStringList &typed) {
+            const QStringList expected = fixedArgumentCandidates(typed);
+            const QStringList actual = tableCandidates(parsed.fixedTable, typed);
+            QVERIFY2(actual == expected,
+                     qPrintable(QString::fromLatin1(script.file) + QLatin1String(" `")
+                                + typed.join(QLatin1Char(' ')) + QLatin1String("`: ")
+                                + actual.join(QLatin1Char(' ')) + QLatin1String(" != ")
+                                + expected.join(QLatin1Char(' '))));
+        };
+        for (const QString &command : debugCommandNames()) {
+            check({ command });
+            if (command == QLatin1String("log"))
+                continue;
+            const QStringList seconds = QStringList{ free } + firstArgumentCandidates(command);
+            for (const QString &second : seconds) {
+                check({ command, second });
+                check({ command, second, free });
+                check({ command, second, free, free });
+            }
+            check({ command, free, free });
+        }
+        check({ QStringLiteral("unknown"), free });
 
         // The categories are a data file the REPL embeds, so a script must read
         // it instead of keeping a private copy; the level words have no such file

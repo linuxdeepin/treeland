@@ -148,8 +148,9 @@ treeland-debug log reset
 `treeland.*` 这类通配写法能输入但不会被补全。
 
 三份脚本与命令表由 `tests/test_treeland_debug` 的 `testCompletionScriptsMatchCommandTable()` 逐项
-比对（动词 = `debugCommandNames()` 去掉 REPL 专属的 `exit`/`quit`，首参 = `firstArgumentCandidates()`），
-所以**新增/改名命令或首参时必须同步改这三份脚本**，否则该测试失败。
+比对（动词 = `debugCommandNames()` 去掉 REPL 专属的 `exit`/`quit`，固定词表 `_treeland_debug_fixed_table`
+= `fixedArgumentCandidates()` 在各层路径上的结果），所以**新增/改名命令或固定参数时必须同步改这三份
+脚本和 `fixedArgumentCandidates()`**，否则该测试失败。
 
 对 `log` 这一部分，这个测试只能核实代码文本里能看出来的事：每份脚本指向那份分类文件而非自带副本、
 写全了 `parseLogLevel()` 接受的级别词、zsh 脚本没有用 `$0` 推导自身目录（zsh 函数里 `$0` 是函数名而

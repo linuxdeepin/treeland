@@ -19,7 +19,9 @@
 | 焦点进入 | 创建 text_input（toplevel 已聚焦） | 收到一次 `enter`；fake IM 收到一次 `activate` | E |
 | 转发 preedit | fake IM `set_preedit_string("pre",0,3)` + `commit` | 客户端依次收到 `preedit_string("pre")`、`done` | E |
 | 清空 preedit | fake IM 不发送 `set_preedit_string` 直接 `commit`（fcitx5 清空 preedit 时的行为） | 客户端收到一次空的 `preedit_string` 且文本为空（此前只在非空时转发，导致应用永远保留旧 preedit） | E |
-| 丢焦点时清 preedit | fake IM 被销毁，focused text-input 因此收到 `leave`（与切窗口时走同一条 `sendLeave()` 路径） | 客户端在 `leave` 之前依次收到空的 `preedit_string` 和 `done`（断言校验完整事件顺序 `epdpdpdl`），组合文本被清除而不是留给客户端自行处理 | E |
+| 没有组合文本时不转发空 preedit | 清空之后 fake IM 再次不带 `set_preedit_string` 直接 `commit`（fcitx5 对每个 `done` 都会这样回应） | 只收到 `done`，没有 `preedit_string`：该事件会替换客户端已选中的文本，用户拖动选择时选区会丢失 | E |
+| 重新 enable 后不清旧 preedit | 组合过程中 `disable` + `commit`、`enable` + `commit`，随后 fake IM 空 `commit` | 只收到 `done`：`enable` 已重置 preedit 状态 | E |
+| 丢焦点时清 preedit | 仍有组合文本时 fake IM 被销毁，focused text-input 因此收到 `leave`（与切窗口时走同一条 `sendLeave()` 路径） | 客户端在 `leave` 之前依次收到空的 `preedit_string` 和 `done`（断言校验完整事件顺序 `epdpddpddpdpdl`），组合文本被清除而不是留给客户端自行处理 | E |
 | 已 disable 时不发状态更新 | 客户端 `disable` + `commit`，再销毁 fake IM 触发丢焦点 | 只收到 `leave`，不补发 `preedit_string`/`done`：已经 disable 的客户端不应收到活动输入会话之外的状态更新 | E |
 | **输入法晚于文本框上线** | 没有任何 fake IM 时 `enable` + `commit`，之后才创建 fake IM（登录时首个窗口先 enable、fcitx5 后注册） | fake IM 收到一次 `activate`：该文本框不会再次 enable，合成器必须在输入法上线时补发激活 | E |
 | **输入法重启** | 文本框仍持有键盘焦点时销毁 fake IM（触发 `leave`），随后重建 fake IM | 新 fake IM 收到一次 `activate`：补发激活必须发生在 `resendKeyboardFocus()` 重新 `enter` 之后，否则重启后输入法失效 | E |

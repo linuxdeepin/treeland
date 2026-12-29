@@ -143,6 +143,8 @@ qt_add_qml_module(libtreeland
         ${APP_CONFIG}
         ${APP_USER_CONFIG}
         ${SEAT_USER_CONFIG}
+        appearance/fontmanager.cpp
+        appearance/fontmanager.h
         capture/capturemanager.cpp
         capture/capturemanager.h
         common/treelandlogging.cpp

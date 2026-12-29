@@ -4,6 +4,7 @@
 #include "treeland.h"
 #include "session/sessionmanager.h"
 
+#include "appearance/fontmanager.h"
 #include "core/qmlengine.h"
 #include "dconfig/dconfigmanager.h"
 #include "greeter/usermodel.h"
@@ -93,9 +94,10 @@ public:
         const auto user = userModel ? userModel->currentUser() : nullptr;
         const uint initialUid = user ? static_cast<uint>(user->UID()) : static_cast<uint>(getuid());
 #else
+        UserModel *userModel = nullptr;
         const uint initialUid = static_cast<uint>(getuid());
 #endif
-        auto initializeTreeland = [this, q, initialUid, onInitialized = std::move(onInitialized)] {
+        auto initializeTreeland = [this, q, initialUid, userModel, onInitialized = std::move(onInitialized)] {
             server = qmlEngine->singletonInstance<WaylandServer *>("Treeland", "WaylandServer");
             connect(server, &WaylandServer::requestQuit, q, &Treeland::quit, Qt::QueuedConnection);
 
@@ -103,6 +105,7 @@ public:
             if (qEnvironmentVariableIsEmpty("WLR_XWAYLAND"))
                 qputenv("WLR_XWAYLAND", QByteArray(LIBEXEC_DIR) + "/treeland-xwayland");
 #endif
+            new FontManager(server->sessionManager(), userModel, this);
             server->init(q, initialUid);
 
 #ifndef DISABLE_DDM

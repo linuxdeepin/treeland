@@ -15,7 +15,8 @@ Item {
     readonly property bool enableAnimation: multitaskview.enableAnimation
     required property QtObject output
     required property WorkspaceModel workspace
-    required property int workspaceListPadding
+    required property real workspaceListPadding
+    required property real highlightBorderWidth
     required property Item draggedParent
     required property QtObject dragManager
     required property Multitaskview multitaskview
@@ -109,6 +110,39 @@ Item {
         contentHeight: Math.max(height, surfaceModel.contentHeight)
         width: parent.width
         height: parent.height - workspaceListPadding
+
+        // Scrolling moves other delegates under a stationary pointer. Ignore
+        // the resulting hover changes until the new frame is rendered.
+        property bool positioning: false
+        Connections {
+            target: surfaceGridView.Window.window
+            enabled: surfaceGridView.positioning
+            function onAfterRendering() {
+                surfaceGridView.positioning = false
+            }
+        }
+
+        function ensureVisible(bounds: rect, margin: real) {
+            if (contentHeight <= height)
+                return
+            const top = bounds.y - margin
+            const bottom = bounds.y + bounds.height + margin
+            let target
+            if (top < contentY)
+                target = top
+            else if (bottom > contentY + height)
+                target = bottom - height
+            else
+                return
+
+            cancelFlick()
+            const bounded = Math.max(0, Math.min(target, contentHeight - height))
+            if (bounded !== contentY) {
+                positioning = true
+                contentY = bounded
+            }
+        }
+
         states: [
             State {
                 name: "initial"
@@ -183,8 +217,13 @@ Item {
                     readonly property rect initialGeometry: surfaceGridView.mapFromItem(multitaskview, wrapper.geometry)
                     property real ratio: wrapper.width / wrapper.height
                     property real fullY
+                    property bool focusingFromHover: false
 
                     focus: true
+                    onActiveFocusChanged: {
+                        if (activeFocus && !focusingFromHover && state === "taskview")
+                            surfaceGridView.ensureVisible(geometry, -surfaceCloseBtn.anchors.topMargin)
+                    }
                     visible: multitaskview.status == Multitaskview.Exited ? !minimized : true
                     clip: false
                     state:  {
@@ -287,9 +326,9 @@ Item {
                         frameRadius: surfaceProxy.effectiveRadius
                         padded: surfaceItemDelegate.needPadding
                         paddingRadius: paddingRect.radius
-                        border.width: root.multitaskview.desktop.config.highlightBorderWidth
+                        border.width: root.highlightBorderWidth
                         visible: highlighted
-                        anchors.margins: -root.multitaskview.desktop.config.highlightBorderWidth
+                        anchors.margins: -root.highlightBorderWidth
                         anchors.fill: parent
                     }
 
@@ -301,10 +340,12 @@ Item {
                     // During animation/exit, hover is driven by geometry changes;
                     // skip focus handling to avoid interfering with normal focus restoration.
                     onHoveredChanged: {
-                        if (root.exited || root.inProgress)
+                        if (root.exited || root.inProgress || surfaceGridView.positioning)
                             return;
                         if (hovered) {
+                            focusingFromHover = true
                             surfaceItemDelegate.forceActiveFocus()
+                            focusingFromHover = false
                         } else if (surfaceItemDelegate.activeFocus) {
                             root.forceActiveFocus()
                         }
@@ -396,7 +437,7 @@ Item {
                             workspace.moveSurfaceTo(wrapper, targetWorkspace.id)
                             return
                         }
-                        if (event.modifiers === Qt.NoModifier) {
+                        if ((event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier) {
                             if (event.key === Qt.Key_Enter || event.key === Qt.Key_Return) {
                                 multitaskview.exit(wrapper)
                             } else if (event.key === Qt.Key_Delete) {
@@ -541,7 +582,8 @@ Item {
         }
     }
     Keys.onPressed: function (event) {
-        if (event.modifiers === Qt.NoModifier) {
+        const modifiers = event.modifiers & ~Qt.KeypadModifier
+        if (modifiers === Qt.NoModifier) {
             if (event.key === Qt.Key_Home) {
                 windowLoader.item.itemAt(0)?.forceActiveFocus()
             } else if (event.key === Qt.Key_End) {
@@ -549,7 +591,7 @@ Item {
             } else if (event.key === Qt.Key_Escape) {
                 multitaskview.exit()
             }
-        } else if (event.modifiers === Qt.AltModifier) {
+        } else if (modifiers === Qt.AltModifier) {
             if (event.key === Qt.Key_Minus && root.multitaskview.desktop.workspace.count > 1) {
                 root.multitaskview.desktop.workspace.removeModel(root.multitaskview.desktop.workspace.currentIndex)
             } else if ((event.key === Qt.Key_Equal || event.key === Qt.Key_Plus) && root.multitaskview.desktop.workspace.count < root.multitaskview.desktop.config.maxWorkspace) {

@@ -1196,8 +1196,9 @@ WOutputBufferRenderer *OutputHelper::compositeLayers(const QList<LayerData*> lay
     }
 
     // Clean
-    for (int i = layers.count() + 1; i < m_layerProxys.count(); ++i) {
-        auto proxy = m_layerProxys.takeAt(i);
+    const int usedProxyCount = layers.count() + 1;
+    while (m_layerProxys.count() > usedProxyCount) {
+        auto proxy = m_layerProxys.takeLast();
         proxy->setVisible(false);
         proxy->deleteLater();
     }

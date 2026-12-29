@@ -194,7 +194,7 @@ treeland-debug log reset                   # 回到启动时的规则
 
 ## 规则
 - 需要解析的状态用 `--json`；控制窗口前先用 `windows`/`clients`/`top` 查到稳定的窗口 id。
-- 改 `treeland-debug` 的命令动词或某个命令的固定首参时，**必须同步** `tools/treeland-debug/completions/` 下的三份脚本（`treeland-debug`、`_treeland-debug`、`treeland-debug.fish`）和 `debughelpers.cpp` 里的 `debugCommandNames()`/`firstArgumentCandidates()`：`tests/test_treeland_debug` 的 `testCompletionScriptsMatchCommandTable()` 会逐项比对，漏改即测试失败。
+- 改 `treeland-debug` 的命令动词或某个命令的固定参数时，**必须同步** `tools/treeland-debug/completions/` 下的三份脚本（`treeland-debug`、`_treeland-debug`、`treeland-debug.fish` 里的 `_treeland_debug_fixed_table`）和 `debughelpers.cpp` 里的 `debugCommandNames()`/`fixedArgumentCandidates()`：`tests/test_treeland_debug` 的 `testCompletionScriptsMatchCommandTable()` 会逐项比对，漏改即测试失败。
 - `log` 的分类候选项只有一份：`completions/treeland-debug-categories.txt`（脚本读它、REPL 内嵌它），改分类后用它文件头的 grep 重新生成，不要在四处各改一遍；该文件是快照，不在里面的分类手写照样可用。
 - 截图是强证据：布局 `tree` 正确但图像不对，问题在渲染/QtQuick 场景，不在布局。
 - 优先修根因；实时工具用于观察与复现，不能替代阅读拥有该状态的那段代码路径。
