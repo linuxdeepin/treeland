@@ -178,8 +178,8 @@ bool applySavedOutputState(Output *output,
 OutputManager::OutputManager(RootSurfaceContainer *rootContainer,
                              TreelandConfig *config,
                              WOutputRenderWindow *renderWindow,
-                             QObject *parent)
-    : QObject(parent)
+                             WaylandServer *server)
+    : QObject(server)
     , m_rootContainer(rootContainer)
     , m_config(config)
     , m_renderWindow(renderWindow)
@@ -202,6 +202,7 @@ OutputManager::OutputManager(RootSurfaceContainer *rootContainer,
     connect(this, &OutputManager::modeChanged, this, &OutputManager::configurationChanged);
 
     m_placementTracker = std::make_unique<PlacementTracker>(m_rootContainer, this, this);
+    connect(this, &OutputManager::modeChanged, server, &WaylandServer::outputModeChanged);
 }
 
 OutputManager::PlacementInhibitor::PlacementInhibitor(OutputManager *owner)

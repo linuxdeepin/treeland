@@ -7,10 +7,12 @@
 
 #include <optional>
 
+class WaylandServer;
+
 class SessionManager : public QObject {
     Q_OBJECT
 public:
-    explicit SessionManager(QObject *parent = nullptr);
+    explicit SessionManager(WaylandServer *server);
     ~SessionManager();
 
     const QList<std::shared_ptr<Session>> &sessions() const { return m_sessions; };
