@@ -45,7 +45,6 @@ private Q_SLOTS:
         realWorkspace = std::make_unique<Workspace>(config.get());
         // Exercise real state and animations without a running compositor or surfaces.
         realWorkspace->setActive(false);
-        realWorkspace->setSwitcherEnabled(false);
         realWorkspace->animationController()->setRefWidth(1);
         realWorkspace->animationController()->setRefGap(0);
         engine = std::make_unique<QQmlEngine>();

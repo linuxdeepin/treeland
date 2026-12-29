@@ -13,6 +13,7 @@
 #include "modules/foreign-toplevel/foreigntoplevelmanagerv3.h"
 #include "surface/surfacewrapper.h"
 #include "workspace/workspace.h"
+#include "workspace/workspaceanimationcontroller.h"
 #include <woutputrenderwindow.h>
 
 DesktopEnvironment::DesktopEnvironment(TreelandUserConfig *config, Workspace *workspace,
@@ -38,10 +39,15 @@ DesktopEnvironment::DesktopEnvironment(TreelandUserConfig *config, Workspace *wo
     m_workspace->setWallpaperManager(m_wallpaper);
     connect(runtime, &WaylandServer::activatedSurfaceChanged,
             this, &DesktopEnvironment::updateActivatedWindow);
+    connect(m_workspace->animationController(), &WorkspaceAnimationController::runningChanged,
+            this, &DesktopEnvironment::updateWorkspaceSwitcher);
+    connect(m_workspace->models(), &QAbstractItemModel::rowsRemoved,
+            this, &DesktopEnvironment::onWorkspaceModelRemoved);
 }
 
 DesktopEnvironment::~DesktopEnvironment()
 {
+    destroyWorkspaceSwitcher(/*immediate=*/true);
     if (m_dockPreview) {
         m_dockPreview->setParentItem(nullptr);
         delete m_dockPreview.data();
@@ -110,6 +116,10 @@ void DesktopEnvironment::deactivate()
 {
     m_active = false;
     m_switcher->deactivate();
+    // Restore default on deactivate so a later session activation never inherits
+    // a stale disabled state left behind by an interrupted view transition.
+    m_workspaceSwitcherEnabled = true;
+    destroyWorkspaceSwitcher();
     closeDockPreview();
     setUiVisible(false);
 }
@@ -148,6 +158,52 @@ void DesktopEnvironment::setMultitaskViewItem(QQuickItem *item)
     if (item) {
         item->setEnabled(m_active);
         item->setVisible(m_active && item->isVisible());
+    }
+}
+
+void DesktopEnvironment::setWorkspaceSwitcherEnabled(bool enabled)
+{
+    m_workspaceSwitcherEnabled = enabled;
+    if (!enabled)
+        destroyWorkspaceSwitcher();
+}
+
+void DesktopEnvironment::onWorkspaceModelRemoved()
+{
+    destroyWorkspaceSwitcher();
+}
+
+void DesktopEnvironment::updateWorkspaceSwitcher()
+{
+    auto *controller = m_workspace ? m_workspace->animationController() : nullptr;
+    if (!m_active || !m_workspaceSwitcherEnabled || !controller || !controller->running()) {
+        destroyWorkspaceSwitcher();
+        return;
+    }
+    if (m_workspaceSwitcherItem)
+        return;
+    auto *root = m_runtime->rootSurfaceContainer();
+    auto *engine = m_runtime->qmlEngine();
+    if (!root || !engine)
+        return;
+    m_workspaceSwitcherItem = engine->createWorkspaceSwitcher(m_workspace, root);
+    if (!m_workspaceSwitcherItem)
+        return;
+    root->registerRootUiItem(RootUiRole::WorkspaceSwitcher, m_workspaceSwitcherItem, objectName());
+    m_workspaceSwitcherItem->setEnabled(m_active);
+}
+
+void DesktopEnvironment::destroyWorkspaceSwitcher(bool immediate)
+{
+    if (auto switcher = std::exchange(m_workspaceSwitcherItem, nullptr)) {
+        switcher->setVisible(false);
+        switcher->setParentItem(nullptr);
+        // Destructor teardown passes immediate=true because it cannot wait for
+        // the event loop and must finish before Workspace is destroyed.
+        if (immediate)
+            delete switcher.data();
+        else
+            switcher->deleteLater();
     }
 }
 

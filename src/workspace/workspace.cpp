@@ -42,14 +42,7 @@ Workspace::Workspace(TreelandUserConfig *config, QObject *parent)
             this, &Workspace::reloadFromConfig);
 }
 
-Workspace::~Workspace()
-{
-    if (auto switcher = std::exchange(m_switcher, nullptr)) {
-        switcher->disconnect(this);
-        switcher->setParentItem(nullptr);
-        delete switcher.data();
-    }
-}
+Workspace::~Workspace() = default;
 
 TreelandUserConfig *Workspace::config() const
 {
@@ -63,12 +56,6 @@ void Workspace::resetView()
     m_swipeFrom = 0;
     m_swipeOffset = 0;
     m_animationController->cancel();
-    m_switcherEnabled = true;
-    if (auto switcher = std::exchange(m_switcher, nullptr)) {
-        switcher->disconnect(this);
-        switcher->setVisible(false);
-        switcher->deleteLater();
-    }
 }
 
 void Workspace::moveSurfaceTo(SurfaceWrapper *surface, int workspaceId)
@@ -319,7 +306,6 @@ void Workspace::switchToNext()
     if (currentIndex() < m_models->rowCount() - 1) {
         switchTo(currentIndex() + 1);
     } else if (isActive() && m_animationController->bounceEnabled()) {
-        createSwitcher();
         m_animationController->bounce(currentIndex(), WorkspaceAnimationController::Right);
     }
 }
@@ -329,7 +315,6 @@ void Workspace::switchToPrev()
     if (currentIndex() > 0) {
         switchTo(currentIndex() - 1);
     } else if (isActive() && m_animationController->bounceEnabled()) {
-        createSwitcher();
         m_animationController->bounce(currentIndex(), WorkspaceAnimationController::Left);
     }
 }
@@ -356,7 +341,6 @@ void Workspace::switchTo(int index, bool animated)
         // Skip the switcher layer entirely when the switch animation is off: the
         // workspace change itself is already committed above.
         if (m_animationController->slideEnabled()) {
-            createSwitcher();
             m_animationController->slide(oldCurrentIndex, currentIndex());
         }
     }
@@ -376,7 +360,6 @@ void Workspace::updateSwipe(qreal offset)
         m_swipeActive = true;
         m_swipeFrom = currentIndex();
         m_animationController->slideNormal(m_swipeFrom);
-        createSwitcher();
         m_animationController->setRunning(true);
     }
     m_swipeOffset = offset;
@@ -536,27 +519,6 @@ void Workspace::setActive(bool active)
     m_active = active;
     if (!active)
         resetView();
-}
-
-void Workspace::createSwitcher()
-{
-    if (!isActive() || !m_switcherEnabled || m_switcher)
-        return;
-    auto *server = WaylandServer::instance();
-    auto *root = server->rootSurfaceContainer();
-    auto engine = server->qmlEngine();
-    m_switcher = engine->createWorkspaceSwitcher(this, root);
-    if (!m_switcher)
-        return;
-    root->registerRootUiItem(RootUiRole::WorkspaceSwitcher, m_switcher, objectName());
-    QPointer<QQuickItem> switcher = m_switcher;
-    connect(m_switcher, &QQuickItem::visibleChanged, this, [this, switcher] {
-        if (!switcher || switcher->isVisible())
-            return;
-        if (m_switcher == switcher)
-            m_switcher = nullptr;
-        switcher->deleteLater();
-    });
 }
 
 void Workspace::reloadFromConfig()
@@ -723,11 +685,6 @@ void Workspace::clearActivedSurface()
     m_showOnAllWorkspaceModel->clearActivedSurface();
 }
 
-void Workspace::setSwitcherEnabled(bool enabled)
-{
-    m_switcherEnabled = enabled;
-}
-
 int Workspace::nextWorkspaceId() const
 {
     static int globalWorkspaceId = 0;
@@ -781,11 +738,6 @@ void Workspace::doRemoveModel(int index)
     if (isActive()
         && WaylandServer::instance()->currentMode() != WaylandServer::CurrentMode::Multitaskview)
         WaylandServer::instance()->activateSurface(current->latestActiveSurface());
-
-    if (m_switcher) {
-        m_switcher->deleteLater();
-        m_switcher = nullptr;
-    }
 
     for (int i = 0; i < count(); ++i) {
         this->modelAt(i)->setVisible(i == currentIndex());

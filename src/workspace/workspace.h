@@ -102,10 +102,8 @@ public:
     void pushActivedSurface(SurfaceWrapper *surface);
     void removeActivedSurface(SurfaceWrapper *surface);
     void clearActivedSurface();
-    void setSwitcherEnabled(bool enabled);
 
     WorkspaceAnimationController *animationController() const;
-    void createSwitcher();
     void updateSurfaceOwnsOutput(SurfaceWrapper *surface);
 
 
@@ -133,12 +131,10 @@ private:
     QPointer<WallpaperManager> m_wallpaperManager;
     WorkspaceListModel *m_models;
     WorkspaceModel *m_showOnAllWorkspaceModel;
-    QPointer<QQuickItem> m_switcher;
     bool m_active = false;
     SurfaceFilterProxyModel *m_currentFilter;
     WorkspaceAnimationController *m_animationController;
     SurfaceListModel *m_surfaces;
-    bool m_switcherEnabled = true;
     bool m_swipeActive = false;
     int m_swipeFrom = 0;
     qreal m_swipeOffset = 0;

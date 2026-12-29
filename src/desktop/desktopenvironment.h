@@ -66,6 +66,7 @@ public:
     void attachMultitaskView(SessionMultitaskView *view);
     void setTaskSwitcherItem(QQuickItem *item);
     void setMultitaskViewItem(QQuickItem *item);
+    void setWorkspaceSwitcherEnabled(bool enabled);
     SessionOutputManager *outputs() const;
     ForeignToplevelManagerInterfaceV3 *windowManagement() const;
     SurfaceWrapper *activatedWindow() const;
@@ -84,6 +85,9 @@ Q_SIGNALS:
 
 private:
     void setUiVisible(bool visible);
+    void updateWorkspaceSwitcher();
+    void destroyWorkspaceSwitcher(bool immediate = false);
+    void onWorkspaceModelRemoved();
     void updateActivatedWindow();
     void closeDockPreview();
     void showDockPreview(std::vector<SurfaceWrapper *> surfaces,
@@ -107,6 +111,8 @@ private:
     QPointer<QQuickItem> m_dockPreview;
     QPointer<QQuickItem> m_multitaskViewItem;
     QPointer<QQuickItem> m_taskSwitcherItem;
+    QPointer<QQuickItem> m_workspaceSwitcherItem;
+    bool m_workspaceSwitcherEnabled = true;
     bool m_active = false;
     QPointer<SurfaceWrapper> m_activatedWindow;
 };
