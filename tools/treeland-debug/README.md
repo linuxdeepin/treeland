@@ -117,9 +117,10 @@ In a Debug build, Treeland always uses the current user's
 `/tmp/treeland-debug-<uid>` directory by default instead of publishing in
 `/run/treeland-debug`. The directory is owned by the current UID and mode
 `0700`, and its socket is mode `0600`, so other unprivileged UIDs cannot reach
-it (root retains privileged access). The Debug CLI checks this directory first,
-then the shared global and legacy locations and the current user's runtime
-directory; it does not enumerate other users' runtime directories. Release-socket fallback is preserved.
+it (root retains privileged access). The Debug CLI checks its own directory first.
+When run via sudo without a directory override, it next checks the private
+development directories of running Treeland UIDs. It then tries the shared
+global and legacy locations and its own runtime directory. Release fallback is preserved.
 
 For non-Debug compositors launched directly by a non-`dde` user without
 `TREELAND_RUN_MODE=user`, `/run/treeland-debug` is used only when writable;
@@ -179,10 +180,9 @@ another one off.
   its `$XDG_RUNTIME_DIR`) -- a session instance lives in `/run/user/<uid>`, which
   is never widened, so there root stays required (and `no-auth` fails).
 - **Debug builds** — the `-dev` socket is mode `0600` and normally lives in
-  `/tmp/treeland-debug-<uid>` (mode `0700`), so only the owning UID can reach it
-  and it does not add a socket to the host's `/run` directory. The Debug client
-  checks this directory first, then performs the existing shared-location
-  searches and release fallback. Explicit `TREELAND_DEBUG_DIR` can override the
+  `/tmp/treeland-debug-<uid>` (mode `0700`). The owner and root can connect.
+  Root checks compositor directories before the shared locations and release
+  fallback. Explicit `TREELAND_DEBUG_DIR` can override the
   server directory. The socket name keeps it separate from a release instance,
   whose sealed socket still requires root. Non-Debug session instances use their
   runtime directory and remain subject to that directory's permissions.
@@ -250,9 +250,10 @@ lock state has been cleared.
 ```
 --url <url>          Remote object host URL (default: $TREELAND_DEBUG_SOCKET,
                      else automatic probing; Debug builds check their own
-                     /tmp/treeland-debug-<uid> first, then shared global/legacy
-                     locations and their own runtime directory. They do not
-                     enumerate other UIDs' runtime directories.)
+                     /tmp/treeland-debug-<uid> first. Root also checks running
+                     compositors' private dev directories before shared
+                     global/legacy locations and its own runtime directory.
+                     Debug clients never enumerate other runtime directories.)
 --name <name>        Remote object name (default: WindowTree)
 --timeout-ms <n>     Request timeout in milliseconds (default: 30000)
 --connect-timeout-ms <n>

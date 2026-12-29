@@ -66,6 +66,11 @@ QString runtimeSocketDir()
 // compositor never publishes its socket in the host's /run namespace. The
 // sticky /tmp parent protects creation; the owned 0700 child is private to the
 // compositor's UID.
+QString developmentSocketPath(uid_t uid)
+{
+    return QStringLiteral("/tmp/treeland-debug-%1").arg(static_cast<qulonglong>(uid));
+}
+
 QString developmentSocketDir()
 {
     const QString override = qEnvironmentVariable("TREELAND_DEBUG_DIR");
@@ -73,8 +78,7 @@ QString developmentSocketDir()
         return QDir::cleanPath(override);
 
     const uid_t uid = ::geteuid();
-    const QString dir = QStringLiteral("/tmp/treeland-debug-%1")
-                            .arg(static_cast<qulonglong>(uid));
+    const QString dir = developmentSocketPath(uid);
     const QByteArray path = QFile::encodeName(dir);
     if (::mkdir(path.constData(), 0700) < 0 && errno != EEXIST)
         return {};
@@ -153,12 +157,26 @@ QString treelandDebugSocketDir()
 // A client probes its own development/runtime directories before the shared
 // global and legacy locations. Debug clients never enumerate another UID's
 // runtime directory; Release root clients retain the existing session scan.
-QStringList treelandDebugSocketDirs()
+QStringList treelandDebugSocketDirs(const QList<uid_t> &compositorUids)
 {
     QStringList dirs;
     const QString own = treelandDebugSocketDir();
     if (!own.isEmpty())
         dirs << own;
+#ifdef TREELAND_DEBUG_DEV_BUILD
+    if (::geteuid() == 0 && qEnvironmentVariableIsEmpty("TREELAND_DEBUG_DIR")) {
+        // Never create or chmod another user's directory, or follow a symlink in /tmp.
+        for (uid_t uid : compositorUids) {
+            const QString dir = developmentSocketPath(uid);
+            struct stat st {};
+            if (!dirs.contains(dir) && ::lstat(QFile::encodeName(dir).constData(), &st) == 0
+                && S_ISDIR(st.st_mode) && st.st_uid == uid && (st.st_mode & 0777) == 0700)
+                dirs << dir;
+        }
+    }
+#else
+    Q_UNUSED(compositorUids)
+#endif
     const QString globalDir = globalSocketDir();
     if (!dirs.contains(globalDir))
         dirs << globalDir;
@@ -208,7 +226,7 @@ QString treelandDebugSocketUrlFromEnv()
     return QStringLiteral("local:") + value;
 }
 
-QStringList treelandDebugCandidateSocketUrls()
+QStringList treelandDebugCandidateSocketUrls(const QStringList &dirs)
 {
 #ifdef TREELAND_DEBUG_DEV_BUILD
     const QStringList names{ treelandDebugDefaultSocketName(),
@@ -216,7 +234,6 @@ QStringList treelandDebugCandidateSocketUrls()
 #else
     const QStringList names{ treelandDebugDefaultSocketName() };
 #endif
-    const QStringList dirs = treelandDebugSocketDirs();
     QStringList urls;
     for (const QString &name : names) {
         for (const QString &dir : dirs)

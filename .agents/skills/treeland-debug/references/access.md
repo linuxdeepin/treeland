@@ -37,6 +37,7 @@
 候选后面跟它自己的 `-N` 实例：
 
 1. 自己的目录（Debug 构建是 `/tmp/treeland-debug-<uid>`；Release 构建是全局目录）
+   Debug 客户端以 root 运行且未指定 `TREELAND_DEBUG_DIR` 时，接着探测运行中 treeland 进程所属 UID 的开发目录，只接受属主匹配、权限为 `0700` 的真实目录。
 2. `/run/treeland-debug`
 3. `/run/treeland`（legacy 全局目录）
 4. runtime 目录：Debug 构建只加自己的；Release 构建扫描 `/run/user/*`（root 可访问任何用户的会话 socket）
