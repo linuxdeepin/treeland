@@ -37,6 +37,7 @@ struct cursor_commit_race {
 
 /* Defined in setup.cpp, for invoke_on_server_thread(). */
 void cursor_commit_read_state(void *data);
+void cursor_commit_warp_outside(void *data);
 void cursor_commit_warp_inside(void *data);
 void cursor_commit_run_race(void *data);
 
