@@ -576,7 +576,6 @@ void ShellHandler::applyPrivilegedOverlay(SurfaceWrapper *wrapper)
     wrapper->disableWindowAnimation();
     wrapper->setSurfaceRole(SurfaceWrapper::SurfaceRole::PrivilegedOverlay);
     wrapper->setPositionAutomatic(false);
-    wrapper->setInitialized(true);
     wrapper->setSkipDockPreView(true);
     wrapper->setSkipMutiTaskView(true);
 }
@@ -890,7 +889,6 @@ bool ShellHandler::checkAndApplySnapMask(SurfaceWrapper *wrapper)
     wrapper->disableWindowAnimation();
 
     wrapper->setSnapMask(true);
-    wrapper->setInitialized(true);
     return true;
 }
 
