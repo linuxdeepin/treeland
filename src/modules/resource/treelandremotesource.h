@@ -19,6 +19,8 @@
 
 class SurfaceWrapper;
 class SurfaceContainer;
+class TreelandConfig;
+class WaylandServer;
 class WorkspaceModel;
 
 WAYLIB_SERVER_BEGIN_NAMESPACE
@@ -32,6 +34,8 @@ class TreelandRemoteSource : public WindowTreeRemoteSource
     Q_OBJECT
 
 public:
+    static void initialize(TreelandConfig *config, WaylandServer *server);
+
     explicit TreelandRemoteSource(QObject *parent = nullptr);
     ~TreelandRemoteSource() override;
 

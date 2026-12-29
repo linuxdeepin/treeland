@@ -59,7 +59,6 @@
 #include "session/sessionswitcher.h"
 #include "surface/surfacecontainer.h"
 #include "surface/surfacewrapper.h"
-#include "treelandconfig.hpp"
 #include "treelanduserconfig.hpp"
 #include "utils/fpsdisplaymanager.h"
 #include "utils/graphicsplatform.h"
@@ -122,8 +121,7 @@ WaylandServer::WaylandServer(QObject *parent)
     Q_ASSERT(!m_instance);
     m_instance = this;
 
-    auto *configManager = DConfigManager::instance();
-    m_globalConfig = configManager->globalConfig();
+    m_globalConfig = DConfigManager::instance()->globalConfig();
     Q_ASSERT(m_globalConfig);
 
     m_renderWindow->setColor(Qt::black);
@@ -139,24 +137,7 @@ WaylandServer::WaylandServer(QObject *parent)
             this, &WaylandServer::lockScreenAvailableChanged);
     m_surfaceProtocols = new SurfaceProtocolController(this);
 
-    // Follow the remoteDebug master switch (off by default in release builds,
-    // always on in debug builds -- see misc/dconfig/org.deepin.dde.treeland.json),
-    // so the debug socket appears and disappears with it instead of only at
-    // startup. The stored value arrives asynchronously -- dtk reports
-    // configInitializeSucceed later -- so watch for changes first and only then
-    // read the value: reading it now would publish the socket for a user who
-    // stored `false`, until the value arrives.
-    connect(m_globalConfig,
-            &TreelandConfig::remoteDebugChanged,
-            this,
-            &WaylandServer::tryInitRemoteSource);
-    if (configManager->isInitializeSucceeded())
-        tryInitRemoteSource();
-    else
-        connect(configManager,
-                &DConfigManager::initializeSucceed,
-                this,
-                &WaylandServer::tryInitRemoteSource);
+    TreelandRemoteSource::initialize(m_globalConfig, this);
 
     m_outputManager = new OutputManager(m_rootSurfaceContainer,
                                         m_globalConfig,
@@ -254,42 +235,6 @@ void WaylandServer::syncPaletteTypeWithWindowColorScheme(int32_t colorScheme)
                                   << ", fallback to light.";
         guiHelper->setPaletteType(Dtk::Gui::DGuiApplicationHelper::LightType);
         break;
-    }
-}
-
-void WaylandServer::tryInitRemoteSource()
-{
-    // remoteDebug is a master switch -- off by default in release builds, so
-    // nothing is exposed until someone asks for it, and on means "serve
-    // debuggers". Toggling it creates or destroys the remote source without
-    // restarting the server. The source itself is a thin QObject that only does
-    // work per call, so keeping it while the switch is on costs nothing when no
-    // client is attached.
-    //
-    // A debug build never looks at the switch: that instance is the thing being
-    // developed, so waiting for a per-user key to be flipped there only costs
-    // time (and a stale `false` left by an earlier session looks like "debug is
-    // broken"). Its socket is the `-dev` one, so this cannot open a release
-    // instance's channel.
-#ifdef TREELAND_DEBUG_DEV_BUILD
-    const bool remoteDebug = true;
-#else
-    const bool remoteDebug = m_globalConfig->remoteDebug();
-#endif
-    if (m_treelandRemoteSource) {
-        if (!remoteDebug) {
-            delete m_treelandRemoteSource;
-            m_treelandRemoteSource = nullptr;
-        }
-    } else if (remoteDebug) {
-        auto *source = new TreelandRemoteSource(this);
-        // Binding or publishing can fail while the switch stays on; keep it
-        // retryable rather than caching an object that never published.
-        if (!source->isPublished()) {
-            delete source;
-            return;
-        }
-        m_treelandRemoteSource = source;
     }
 }
 
@@ -547,7 +492,6 @@ void WaylandServer::applyCurrentUserConfig(const QString &userName,
     }
     m_sessionManager->syncActiveSessionXSettings();
     syncPaletteTypeWithWindowColorScheme(m_config->windowColorScheme());
-    tryInitRemoteSource();
     session->workspace()->reloadFromConfig();
 }
 
