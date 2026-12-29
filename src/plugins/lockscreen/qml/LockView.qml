@@ -139,7 +139,11 @@ FocusScope {
 
         Image {
             id: logoPic
+            // Unlike an SVG, a bitmap is not rendered for the scale of the output.
+            readonly property bool isBitmap: !source.toString().toLowerCase().endsWith(".svg")
             source: logoProvider.logo
+            sourceSize: isBitmap ? Qt.size(0, 4 * height) : undefined
+            mipmap: isBitmap
             height: 32
             fillMode: Image.PreserveAspectFit
         }
