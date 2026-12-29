@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 
 #include "output/backlight.h"
+#include "output/lightness.h"
 
 #include <QDir>
 #include <QFile>
@@ -61,6 +62,12 @@ private Q_SLOTS:
             QTest::addRow("%s 75%%", name.constData()) << QByteArray(scale) << 0.75 << 375;
             QTest::addRow("%s 100%%", name.constData()) << QByteArray(scale) << 1.0 << 500;
         }
+        QTest::addRow("linear 0%%") << QByteArray("linear") << 0.0 << 0;
+        QTest::addRow("linear 10%%") << QByteArray("linear") << 0.1 << 6;
+        QTest::addRow("linear 30%%") << QByteArray("linear") << 0.3 << 32;
+        QTest::addRow("linear 50%%") << QByteArray("linear") << 0.5 << 93;
+        QTest::addRow("linear 75%%") << QByteArray("linear") << 0.75 << 242;
+        QTest::addRow("linear 100%%") << QByteArray("linear") << 1.0 << 500;
     }
 
     void writtenLevel()
@@ -83,7 +90,7 @@ private Q_SLOTS:
     {
         QTest::addColumn<QByteArray>("scale");
         QTest::addColumn<int>("maxLevel");
-        for (const char *scale : { "non-linear" }) {
+        for (const char *scale : { "non-linear", "linear" }) {
             for (int maxLevel : { 15, 255, 500, 1023 })
                 QTest::addRow("%s %d", scale, maxLevel) << QByteArray(scale) << maxLevel;
         }
@@ -112,6 +119,7 @@ private Q_SLOTS:
     {
         QTest::addColumn<QByteArray>("scale");
         QTest::addRow("non-linear") << QByteArray("non-linear");
+        QTest::addRow("linear") << QByteArray("linear");
     }
 
     void failedWrite()
@@ -136,6 +144,13 @@ private Q_SLOTS:
         QCOMPARE(backlight.brightness(), before);
     }
 
+    void lightnessEndpoints()
+    {
+        QCOMPARE(lightnessToLuminance(0.0), 0.0);
+        QCOMPARE(lightnessToLuminance(1.0), 1.0);
+        QCOMPARE(luminanceToLightness(0.0), 0.0);
+        QCOMPARE(luminanceToLightness(1.0), 1.0);
+    }
 };
 
 QTEST_APPLESS_MAIN(BacklightTest)

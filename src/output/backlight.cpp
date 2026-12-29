@@ -3,6 +3,8 @@
 
 #include "backlight.h"
 
+#include "lightness.h"
+
 #include "woutput.h"
 
 #include "common/treelandlogging.h"
@@ -25,6 +27,10 @@ Backlight::Backlight(const QString &name, const QString &directory)
     m_brightnessLevel = brightnessFile.readLine().trimmed().toLongLong(&ok);
     brightnessFile.close();
     Q_ASSERT(ok);
+
+    QFile scaleFile(m_path + "/scale");
+    if (scaleFile.open(QIODevice::ReadOnly))
+        m_linearScale = scaleFile.readLine().trimmed() == "linear";
 }
 
 Backlight::~Backlight()
@@ -34,12 +40,14 @@ Backlight::~Backlight()
 
 qreal Backlight::brightness() const
 {
-    return m_brightnessLevel / static_cast<qreal>(m_maxBrightness);
+    const qreal fraction = m_brightnessLevel / static_cast<qreal>(m_maxBrightness);
+    return m_linearScale ? luminanceToLightness(fraction) : fraction;
 }
 
 bool Backlight::setBrightness(qreal brightness)
 {
-    qlonglong brightnessLevel = qMin(qCeil(brightness * m_maxBrightness), m_maxBrightness);
+    const qreal fraction = m_linearScale ? lightnessToLuminance(qBound(0.0, brightness, 1.0)) : brightness;
+    qlonglong brightnessLevel = qMin(qCeil(fraction * m_maxBrightness), m_maxBrightness);
 
     if (brightnessLevel == m_brightnessLevel)
         return true;

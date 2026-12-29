@@ -23,5 +23,6 @@ public:
 private:
     qlonglong m_maxBrightness;
     qlonglong m_brightnessLevel;
+    bool m_linearScale = false;
     QString m_path;
 };
