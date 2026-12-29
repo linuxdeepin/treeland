@@ -164,6 +164,56 @@ void DConfigManager::onUserEffectLevelChanged()
     applyEffectMaskToConfig(config, effectMaskForLevel(config, level));
 }
 
+EffectMask DConfigManager::effectMask(const TreelandUserConfig *config)
+{
+    if (!config)
+        return kHighEffectMask;
+
+    const auto it = m_effectMasks.constFind(config);
+    if (it != m_effectMasks.constEnd())
+        return it.value();
+
+    const EffectMask mask = effectMaskForConfig(config);
+    m_effectMasks.insert(config, mask);
+
+    connect(config,
+            &TreelandUserConfig::valueChanged,
+            this,
+            &DConfigManager::onEffectConfigValueChanged);
+    connect(config,
+            &TreelandUserConfig::configInitializeSucceed,
+            this,
+            &DConfigManager::onEffectConfigInitialized);
+    connect(config,
+            &QObject::destroyed,
+            this,
+            &DConfigManager::onEffectConfigDestroyed);
+    return mask;
+}
+
+bool DConfigManager::isEffectEnabled(const TreelandUserConfig *config, EffectLevel::Feature feature)
+{
+    return isEffectBitEnabled(effectMask(config), feature);
+}
+
+void DConfigManager::onEffectConfigValueChanged(const QString &key, const QVariant &value)
+{
+    auto it = m_effectMasks.find(sender());
+    if (it != m_effectMasks.end())
+        it.value() = updateEffectMaskForKey(it.value(), key, value);
+}
+
+void DConfigManager::onEffectConfigInitialized()
+{
+    if (const auto *config = qobject_cast<const TreelandUserConfig *>(sender()))
+        m_effectMasks.insert(config, effectMaskForConfig(config));
+}
+
+void DConfigManager::onEffectConfigDestroyed(QObject *config)
+{
+    m_effectMasks.remove(config);
+}
+
 SeatUserDConfig *DConfigManager::userSeatConfig(uint uid, const QString &seatName)
 {
     if (seatName.isEmpty()) {
