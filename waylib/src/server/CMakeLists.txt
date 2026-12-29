@@ -164,7 +164,9 @@ set(SOURCES
     qtquick/private/wquicksocketattached.cpp
     qtquick/private/wqmlhelper.cpp
     qtquick/private/wbufferrenderer.cpp
+    qtquick/private/wswapchainbufferrenderer.cpp
     qtquick/private/woutputbufferrenderer.cpp
+    qtquick/private/wcursorbufferrenderer.cpp
     qtquick/private/wrenderbuffernode.cpp
     qtquick/scenegraph/wsgbatchrenderer.cpp
     qtquick/scenegraph/wsgrhivisualizer.cpp
