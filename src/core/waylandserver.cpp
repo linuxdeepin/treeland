@@ -150,8 +150,7 @@ WaylandServer::WaylandServer(QObject *parent)
 WaylandServer::~WaylandServer()
 {
     Q_ASSERT(m_instance == this);
-    if (m_policyCoordinator)
-        m_policyCoordinator->shutdown();
+    m_policyCoordinator->shutdown();
     if (m_layerShellArrangeCoordinator)
         m_layerShellArrangeCoordinator->shutdown();
     teardown();
@@ -850,7 +849,7 @@ void WaylandServer::prepareLockScreenTransition(bool isShutdownView)
     m_workspaceVisible = false;
     if (m_currentMode != CurrentMode::LockScreen)
         setCurrentMode(CurrentMode::LockScreen);
-    else if (wasVisible && m_policyCoordinator)
+    else if (wasVisible)
         m_policyCoordinator->refreshAll();
     cancelShowDesktop();
 }
@@ -1110,7 +1109,7 @@ void WaylandServer::endLockScreenMode()
     m_workspaceVisible = true;
     if (m_currentMode != CurrentMode::Normal)
         setCurrentMode(CurrentMode::Normal);
-    else if (!wasVisible && m_policyCoordinator)
+    else if (!wasVisible)
         m_policyCoordinator->refreshAll();
 #ifdef EXT_SESSION_LOCK_V1
     setNoAnimation(false);

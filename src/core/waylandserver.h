@@ -328,6 +328,10 @@ public:
     // Idle state and inhibit sources, as reported by the treeland-debug
     // ``idle`` command. Never null after initialization.
     IdleManager *idleManager() const { return m_idleManager; }
+    // Never null after initialization. Callers therefore skip the null check,
+    // but must still go through WaylandServer::instance(): m_instance is cleared
+    // before the QObject children are destroyed, so instance() is the only guard
+    // that covers teardown.
     SurfacePolicyCoordinator *policyCoordinator() const { return m_policyCoordinator; }
     LayerShellArrangeCoordinator *layerShellArrangeCoordinator() const { return m_layerShellArrangeCoordinator; }
     bool isWorkspaceVisible() const { return m_workspaceVisible; }

@@ -753,7 +753,7 @@ void SurfaceWrapper::convertToNormalSurface(WToplevelSurface *shellSurface, Type
 
     // Call setup() to initialize surfaceItem related features
     setup();
-    if (auto *server = WaylandServer::instance(); server && server->policyCoordinator())
+    if (auto *server = WaylandServer::instance())
         server->policyCoordinator()->refreshSurface(this);
 }
 
@@ -4538,7 +4538,7 @@ void SurfaceWrapper::setSurfaceRole(SurfaceRole role)
     // Privileged overlay is exempt from workspace hiding (scene-level window).
     updateShowOnAllWorkspace();
     updateStackingLayer();
-    if (auto *server = WaylandServer::instance(); server && server->policyCoordinator())
+    if (auto *server = WaylandServer::instance())
         server->policyCoordinator()->refreshSurface(this);
 
     if (wasAlwaysOnTop != alwaysOnTop())

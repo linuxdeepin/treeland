@@ -566,7 +566,7 @@ void RootSurfaceContainer::addSurface(SurfaceWrapper *surface)
         updateSurfaceOutputs(surface, SurfaceWrapper::OutputsUpdateReason::SurfaceAdded);
     }
 
-    if (auto *server = WaylandServer::instance(); server && server->policyCoordinator())
+    if (auto *server = WaylandServer::instance())
         server->policyCoordinator()->refreshSurface(surface);
 
     surface->updateStackingLayer();

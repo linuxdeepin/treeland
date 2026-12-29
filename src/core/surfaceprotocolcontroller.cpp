@@ -294,8 +294,7 @@ void SurfaceProtocolController::onSurfaceWrapperAdded(SurfaceWrapper *wrapper)
                                      updateDecorationTitleBar);
         updateDecorationTitleBar();
 
-        if (auto *policy = m_server->policyCoordinator())
-            policy->refreshSurface(wrapper);
+        m_server->policyCoordinator()->refreshSurface(wrapper);
 #endif
     }
 
@@ -307,8 +306,7 @@ void SurfaceProtocolController::onSurfaceWrapperAdded(SurfaceWrapper *wrapper)
     }
 
     if (isLayer) {
-        if (auto *policy = m_server->policyCoordinator())
-            policy->refreshSurface(wrapper);
+        m_server->policyCoordinator()->refreshSurface(wrapper);
     }
 
     if (!wrapper->skipDockPreView()) {

@@ -45,7 +45,7 @@ void WorkspaceModel::setVisible(bool visible)
     if (m_visible == visible)
         return;
     m_visible = visible;
-    if (auto *server = WaylandServer::instance(); server && server->policyCoordinator()) {
+    if (auto *server = WaylandServer::instance()) {
         server->policyCoordinator()->refreshWorkspaceModel(this);
     } else {
         for (auto surface : std::as_const(surfaces()))
@@ -75,7 +75,7 @@ void WorkspaceModel::addSurface(SurfaceWrapper *surface)
     surface->setWorkspaceId(m_id);
     if (!m_opaque)
         surface->setOpacity(0.0);
-    if (auto *server = WaylandServer::instance(); server && server->policyCoordinator())
+    if (auto *server = WaylandServer::instance())
         server->policyCoordinator()->refreshSurface(surface);
     else
         surface->setHideByWorkspace(!m_visible);
@@ -86,7 +86,7 @@ void WorkspaceModel::removeSurface(SurfaceWrapper *surface)
     surface->disconnect(this);
     SurfaceListModel::removeSurface(surface);
     surface->setWorkspaceId(-1);
-    if (auto *server = WaylandServer::instance(); server && server->policyCoordinator())
+    if (auto *server = WaylandServer::instance())
         server->policyCoordinator()->refreshSurface(surface);
     else
         surface->setHideByWorkspace(false);
