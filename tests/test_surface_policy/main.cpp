@@ -22,7 +22,7 @@ private Q_SLOTS:
     void queueOverflowRetryCoalescesAndIsCapped();
     void queueShutdownRefusesEverything();
     void activationRefusalReasonMatchesPredicate();
-    void previewingBypassesOnlyMinimizeAndShowDesktop();
+    void previewingBypassesOnlyTheThreeHidingTerms();
 };
 
 void TestSurfacePolicy::visibilityMatrix()
@@ -107,11 +107,9 @@ void TestSurfacePolicy::workspaceHidingDerivation()
     in.workspaceId = -1;
     QVERIFY(!computeHiddenByWorkspace(in));
 
-    in.workspaceId = 1;
-    in.previewing = true;
-    QVERIFY(!computeHiddenByWorkspace(in));
-
-    in.previewing = false;
+    // No previewing input here on purpose: computeSurfaceVisible() bypasses the
+    // workspace term itself, so this predicate must stay independent of it and
+    // SurfaceWrapper::m_previewing remains the single source of truth.
     in.hasWorkspaceModel = false;
     QVERIFY(!computeHiddenByWorkspace(in));
 }
@@ -414,15 +412,15 @@ void TestSurfacePolicy::activationRefusalReasonMatchesPredicate()
     QVERIFY(QLatin1String(reason).size() > 0);
 }
 
-void TestSurfacePolicy::previewingBypassesOnlyMinimizeAndShowDesktop()
+void TestSurfacePolicy::previewingBypassesOnlyTheThreeHidingTerms()
 {
     SurfaceVisibilityInputs base;
     base.renderingEnabled = true;
     base.mapped = true;
     QVERIFY(computeSurfaceVisible(base));
 
-    // A previewed surface must show through the two terms a taskbar hover is
-    // meant to peek past.
+    // A previewed surface must show through the three hiding terms a taskbar
+    // hover is meant to peek past: minimized, show-desktop and workspace.
     auto in = base;
     in.previewing = true;
     in.minimized = true;
@@ -478,15 +476,17 @@ void TestSurfacePolicy::previewingBypassesOnlyMinimizeAndShowDesktop()
     in.hasInputPopupParent = false;
     QVERIFY(!computeSurfaceVisible(in));
 
-    // Workspace hiding is deliberately not bypassed: startPreviewing() already
-    // clears it through computeHiddenByWorkspace(), so a previewed window in a
-    // hidden workspace stays hidden.
+    // Workspace hiding is bypassed too, so the preview flag is the single source
+    // of truth: expectedVisible() reads m_previewing and does not depend on
+    // computeHiddenByWorkspace() having cleared the workspace term first.
     in = base;
     in.previewing = true;
     in.hiddenByWorkspace = true;
-    QVERIFY(!computeSurfaceVisible(in));
-    in.showOnAllWorkspace = true;
     QVERIFY(computeSurfaceVisible(in));
+    in.showOnAllWorkspace = false;
+    QVERIFY(computeSurfaceVisible(in));
+    in.previewing = false;
+    QVERIFY(!computeSurfaceVisible(in));
 
     // Leaving the preview must restore the original verdict.
     in = base;

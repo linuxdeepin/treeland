@@ -21,9 +21,10 @@ struct SurfaceVisibilityInputs
     bool hiddenByLockScreen = false;
     bool hasInputPopupParent = true;
     // Taskbar hover preview: show this surface temporarily even while it is
-    // minimized or hidden by show-desktop. It only bypasses those two terms;
-    // every other gate below must still hold, otherwise a locked screen, an
-    // inactive session or a disabled socket would leak a window through it.
+    // minimized, hidden by show-desktop or hidden by workspace. It bypasses
+    // exactly those three terms; every other gate below must still hold,
+    // otherwise a locked screen, an inactive session or a disabled socket would
+    // leak a window through it.
     bool previewing = false;
 };
 
@@ -31,7 +32,8 @@ inline constexpr bool computeSurfaceVisible(const SurfaceVisibilityInputs &in)
 {
     if (in.aboutToRemove)
         return false;
-    return in.renderingEnabled && !(in.hiddenByWorkspace && !in.showOnAllWorkspace)
+    return in.renderingEnabled
+        && (!in.hiddenByWorkspace || in.showOnAllWorkspace || in.previewing)
         && (!in.minimized || in.previewing)
         && (in.mapped || in.splashVisible)
         && in.socketEnabled && (!in.hiddenByShowDesk || in.previewing)
@@ -42,14 +44,17 @@ inline constexpr bool computeSurfaceVisible(const SurfaceVisibilityInputs &in)
 struct WorkspaceVisibilityInputs
 {
     int workspaceId = -1;
-    bool previewing = false;
     bool hasWorkspaceModel = false;
     bool workspaceModelVisible = true;
 };
 
+// Single source of truth for the preview flag is SurfaceWrapper::m_previewing,
+// read by expectedVisible(). It deliberately does not take previewing here:
+// computeSurfaceVisible() bypasses the workspace term itself, so a previewed
+// surface stays visible even when this predicate would hide it.
 inline constexpr bool computeHiddenByWorkspace(const WorkspaceVisibilityInputs &in)
 {
-    if (in.workspaceId == -1 || in.previewing || !in.hasWorkspaceModel)
+    if (in.workspaceId == -1 || !in.hasWorkspaceModel)
         return false;
     return !in.workspaceModelVisible;
 }

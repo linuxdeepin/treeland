@@ -189,7 +189,6 @@ void SurfacePolicyCoordinator::applyRefreshSurface(SurfaceWrapper *surface)
     WorkspaceModel *model = (ws && wsId != -1) ? ws->modelFromId(wsId) : nullptr;
     WorkspaceVisibilityInputs wsIn;
     wsIn.workspaceId = wsId;
-    wsIn.previewing = (ws && ws->previewingSurface() == surface);
     wsIn.hasWorkspaceModel = (model != nullptr);
     wsIn.workspaceModelVisible = model ? model->visible() : true;
     surface->setHideByWorkspace(computeHiddenByWorkspace(wsIn));
