@@ -1384,11 +1384,14 @@ struct Renderer::DamageTree
         }
         if (auto *rect = dynamic_cast<QSGBasicInternalRectangleNode*>(sg)) {
             const QColor color = W_PRIVATE_MEMBER(*rect, WSG_QSGBasicInternalRect_m_color{ });
-            if (color.alpha() < 255)
-                return false;
-            if (!gradientStopsOpaque(
-                    W_PRIVATE_MEMBER(*rect, WSG_QSGBasicInternalRect_m_gradient_stops{ })))
-                return false;
+            // Do not fall back to the blending flag: it is off for an opaque
+            // border around a transparent fill.
+            if (color.alpha() < 255
+                || !gradientStopsOpaque(
+                    W_PRIVATE_MEMBER(*rect, WSG_QSGBasicInternalRect_m_gradient_stops{ }))) {
+                geo->setFullyOpaque(false);
+                return true;
+            }
             const qreal rad = internalRectangleRadius(*rect);
             const QRectF box = geo->boundingRect();
             const QRectF local(0, 0, box.width(), box.height());
@@ -1399,9 +1402,7 @@ struct Renderer::DamageTree
             return true;
         }
         if (auto *n = dynamic_cast<QSGRectangleNode*>(sg)) {
-            if (n->color().alpha() < 255)
-                return false;
-            geo->setFullyOpaque(true);
+            geo->setFullyOpaque(n->color().alpha() == 255);
             return true;
         }
         return false;
