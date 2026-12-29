@@ -214,11 +214,6 @@ public:
      */
     inline void setLockScreen(LockScreen *lockScreen) { m_lockScreen = lockScreen; };
 
-    /**
-     * @brief Recompute hasActiveSession and emit the change if it flipped
-     */
-    void syncHasActiveSession();
-
     void bindLockScreenManager(LockScreenManager *manager);
 
 public Q_SLOTS:
@@ -415,6 +410,11 @@ private:
      * @brief Check whether the user shown by the lockscreen has a session
      */
     bool currentUserHasSession() const;
+
+    /**
+     * @brief Recompute hasActiveSession and emit the change if it flipped
+     */
+    void syncHasActiveSession();
 
     /////////////////////
     // Property values //
