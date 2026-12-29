@@ -109,6 +109,10 @@ ShellHandler::ShellHandler(RootSurfaceContainer *rootContainer, [[maybe_unused]]
     m_privilegedOverlayContainer->setObjectName(QStringLiteral("PrivilegedOverlayContainer"));
     m_snapMaskContainer->setZ(RootSurfaceContainer::SnapMaskLayerZOrder);
     m_snapMaskContainer->setObjectName(QStringLiteral("SnapMaskContainer"));
+
+    auto *runtime = WaylandServer::instance();
+    connect(this, &ShellHandler::workspaceChanged, runtime, &WaylandServer::onWorkspaceChanged);
+    connect(this, &ShellHandler::workspaceAdded, runtime, &WaylandServer::workspaceAdded);
 #ifndef DISABLE_XWAYLAND
     connect(m_rootSurfaceContainer->outputModel(),
             &QAbstractItemModel::rowsInserted,
@@ -127,7 +131,7 @@ ShellHandler::ShellHandler(RootSurfaceContainer *rootContainer, [[maybe_unused]]
             &ShellHandler::updateXWaylandDesktopProperties);
     connect(m_workspace, &Workspace::currentIndexChanged,
             this, &ShellHandler::updateXWaylandDesktopProperties);
-    connect(WaylandServer::instance(), &WaylandServer::showDesktopStateChanged,
+    connect(runtime, &WaylandServer::showDesktopStateChanged,
             this, &ShellHandler::updateXWaylandDesktopProperties);
     connect(m_workspace, &Workspace::countChanged, this, &ShellHandler::onWorkspaceCountChanged);
     watchXWaylandWorkspaceNames();
