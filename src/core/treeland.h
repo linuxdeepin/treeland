@@ -10,14 +10,12 @@
 
 #include <QDBusContext>
 #include <QDBusUnixFileDescriptor>
-#include <QVariantMap>
 #include <qtclasshelpermacros.h>
 
 #include <memory>
 
 class QmlEngine;
 class QLocalSocket;
-class SeatUserDConfig;
 class WaylandServer;
 class PluginInterface;
 
@@ -53,14 +51,8 @@ public Q_SLOTS:
 #ifndef DISABLE_XWAYLAND
     void XWaylandName();
 #endif
-    QVariantMap GetMouseScrollSettings(const QString &seat);
-    bool SetMouseScrollSettings(const QString &seat,
-                                uint method,
-                                uint button,
-                                bool buttonLock);
 
 private:
-    SeatUserDConfig *mouseScrollConfigForSeat(const QString &seat);
     void releaseUserWaylandSocket(const QString &user, WAYLIB_SERVER_NAMESPACE::WSocket *expected);
     void initialize();
     void runPrestartScripts();

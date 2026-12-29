@@ -6,7 +6,6 @@ add_executable(test_mouse_scroll_settings main.cpp)
 target_link_libraries(test_mouse_scroll_settings PRIVATE libtreeland Qt6::Test)
 target_compile_definitions(test_mouse_scroll_settings PRIVATE
     TREELAND_DCONFIG_DIR="${PROJECT_SOURCE_DIR}/misc/dconfig"
-    TREELAND_DBUS_DIR="${PROJECT_SOURCE_DIR}/misc/dbus"
 )
 
 add_test(NAME test_mouse_scroll_settings COMMAND "$<TARGET_FILE:test_mouse_scroll_settings>")

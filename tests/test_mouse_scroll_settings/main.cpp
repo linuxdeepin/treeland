@@ -13,7 +13,6 @@
 #include <QSignalSpy>
 #include <QTest>
 #include <QVariantMap>
-#include <QXmlStreamReader>
 
 #include <linux/input-event-codes.h>
 
@@ -69,7 +68,6 @@ private Q_SLOTS:
     void schemaDefaultsAndFlags();
     void generatedPropertiesAndSignals();
     void valueValidation();
-    void dbusIntrospection();
 };
 
 void MouseScrollSettingsTest::schemaDefaultsAndFlags()
@@ -157,27 +155,6 @@ void MouseScrollSettingsTest::valueValidation()
     QVERIFY(!isValidMouseScrollButton(BTN_MISC - 1));
     QVERIFY(!isValidMouseScrollButton(BTN_JOYSTICK));
     QVERIFY(!isValidMouseScrollButton(BTN_TASK + 1));
-}
-
-void MouseScrollSettingsTest::dbusIntrospection()
-{
-    QFile file(QStringLiteral(TREELAND_DBUS_DIR "/org.deepin.compositor1.xml"));
-    QVERIFY(file.open(QIODevice::ReadOnly));
-    const QByteArray xml = file.readAll();
-
-    QXmlStreamReader reader(xml);
-    QStringList methods;
-    while (!reader.atEnd()) {
-        reader.readNext();
-        if (reader.isStartElement() && reader.name() == QLatin1String("method"))
-            methods.append(reader.attributes().value(QLatin1String("name")).toString());
-    }
-    QVERIFY2(!reader.hasError(), qPrintable(reader.errorString()));
-    QVERIFY(methods.contains(QStringLiteral("GetMouseScrollSettings")));
-    QVERIFY(methods.contains(QStringLiteral("SetMouseScrollSettings")));
-    QVERIFY(xml.contains("<arg type=\"a{sv}\" direction=\"out\" name=\"settings\"/>"));
-    QVERIFY(xml.contains("<arg type=\"u\" direction=\"in\" name=\"method\"/>"));
-    QVERIFY(xml.contains("<arg type=\"b\" direction=\"in\" name=\"buttonLock\"/>"));
 }
 
 QTEST_GUILESS_MAIN(MouseScrollSettingsTest)
