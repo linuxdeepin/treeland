@@ -418,9 +418,6 @@ private:
     void updateSurfaceSeatInteraction(SurfaceWrapper *surface, WSeat *seat);
     void switchWorkspaceForSeat(WSeat *seat, int index);
 
-private Q_SLOTS:
-    void onRenderWindowActiveFocusItemChanged();
-
 private:
     friend class PointerConstraintsManager;
     friend class SessionManager;

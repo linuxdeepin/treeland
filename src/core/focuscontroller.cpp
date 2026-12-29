@@ -25,11 +25,17 @@
 #include <wlr_all.h>
 
 #include <QDateTime>
+#include <QQuickWindow>
 
 FocusController::FocusController(WaylandServer *server)
     : QObject(server)
     , m_server(server)
-{}
+{
+    connect(m_server->window(),
+            &QQuickWindow::activeFocusItemChanged,
+            this,
+            &FocusController::onRenderWindowActiveFocusItemChanged);
+}
 
 void FocusController::activateSurface(SurfaceWrapper *wrapper,
                              Qt::FocusReason reason,

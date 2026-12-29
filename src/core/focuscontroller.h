@@ -39,9 +39,9 @@ public:
     void setActivatedSurface(SurfaceWrapper *wrapper, WSeat *seat, bool raise = true);
     WSeat *getLastInteractingSeat(SurfaceWrapper *surface) const;
     void updateSurfaceSeatInteraction(SurfaceWrapper *surface, WSeat *seat);
-    void onRenderWindowActiveFocusItemChanged();
 
 private:
+    void onRenderWindowActiveFocusItemChanged();
     bool canTransferActivation(WSurface *surface, WSeat *seat) const;
     void onActivationRequested(const QString &token,
                                ActivationManagerInterfaceV1::TokenDisposition disposition,
