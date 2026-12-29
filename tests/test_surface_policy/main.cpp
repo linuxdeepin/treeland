@@ -162,6 +162,45 @@ void TestSurfacePolicy::lockScreenPolicyChannels()
     decision = computeLockScreenPolicy(overlay);
     QCOMPARE(decision.channel, LockScreenHideChannel::PureFlag);
     QVERIFY(!decision.hide);
+
+    // Consistency between isLockScreenPureFlagExempt() and
+    // computeLockScreenPolicy() over every combination reachable in production.
+    // A lock surface never carries the PrivilegedOverlay role: that role is only
+    // applied through WXdgToplevelSurface::tag(), while lock surfaces are
+    // WSessionLockSurface, so those combinations are asserted separately below.
+    for (int mask = 0; mask < 32; ++mask) {
+        LockScreenPolicyInputs in;
+        in.lockScreenActive = mask & 1;
+        in.lockScreenUiVisible = mask & 2;
+        in.isLayerSurface = mask & 4;
+        in.isLockScreenSurface = mask & 8;
+        in.isPrivilegedOverlay = mask & 16;
+
+        const bool exempt = isLockScreenPureFlagExempt(in.isLayerSurface, in.isPrivilegedOverlay);
+        const auto res = computeLockScreenPolicy(in);
+        if (in.isLayerSurface) {
+            QVERIFY(exempt);
+            QCOMPARE(res.channel, LockScreenHideChannel::LayerMappedChannel);
+        } else if (in.isPrivilegedOverlay && !in.isLockScreenSurface) {
+            QVERIFY(exempt);
+            QCOMPARE(res.channel, LockScreenHideChannel::PureFlag);
+            QVERIFY(!res.hide);
+        } else if (!in.isLockScreenSurface) {
+            QVERIFY(!exempt);
+            QCOMPARE(res.channel, LockScreenHideChannel::PureFlag);
+            QCOMPARE(res.hide, in.lockScreenActive);
+        } else {
+            // Unreachable: a lock surface with the privileged-overlay role. The
+            // two predicates deliberately disagree here -- computeLockScreenPolicy()
+            // checks isLockScreenSurface before isPrivilegedOverlay, so it hides
+            // the surface when the lock UI is hidden while isLockScreenPureFlagExempt()
+            // still reports exempt. Pinned so the divergence stays visible if the
+            // role ever becomes reachable for lock surfaces.
+            QCOMPARE(res.channel, LockScreenHideChannel::PureFlag);
+            QCOMPARE(res.hide, !in.lockScreenUiVisible);
+            QCOMPARE(exempt, in.isPrivilegedOverlay);
+        }
+    }
 }
 
 void TestSurfacePolicy::inputAndActivationPolicyMatrix()

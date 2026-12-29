@@ -298,8 +298,11 @@ void SurfacePolicyCoordinator::refreshAll()
         return;
     }
 
-    m_queue.noteConverged();
-    if (!m_queue.isBlocked() && m_queue.hasPendingWork())
+    if (!m_queue.hasPendingWork()) {
+        m_queue.noteConverged();
+        return;
+    }
+    if (!m_queue.isBlocked())
         drainPendingRefreshes();
 }
 

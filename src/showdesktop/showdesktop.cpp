@@ -46,7 +46,7 @@ void ShowDesktop::setState(State state)
         // surface in the BackgroundDesktop band.
         SurfaceWrapper *desktopSurface = nullptr;
         for (SurfaceWrapper *w : std::as_const(m_server->rootContainer()->surfaces())) {
-            if (w->isDesktop()) {
+            if (w->isDesktop() && w->desktop() == m_server->desktop()) {
                 desktopSurface = w;
                 break;
             }
