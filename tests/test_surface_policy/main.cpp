@@ -22,6 +22,7 @@ private Q_SLOTS:
     void queueOverflowRetryCoalescesAndIsCapped();
     void queueShutdownRefusesEverything();
     void activationRefusalReasonMatchesPredicate();
+    void previewingBypassesOnlyMinimizeAndShowDesktop();
 };
 
 void TestSurfacePolicy::visibilityMatrix()
@@ -411,6 +412,90 @@ void TestSurfacePolicy::activationRefusalReasonMatchesPredicate()
     const char *reason = surfaceActivationRefusalReason(refused);
     QVERIFY(reason);
     QVERIFY(QLatin1String(reason).size() > 0);
+}
+
+void TestSurfacePolicy::previewingBypassesOnlyMinimizeAndShowDesktop()
+{
+    SurfaceVisibilityInputs base;
+    base.renderingEnabled = true;
+    base.mapped = true;
+    QVERIFY(computeSurfaceVisible(base));
+
+    // A previewed surface must show through the two terms a taskbar hover is
+    // meant to peek past.
+    auto in = base;
+    in.previewing = true;
+    in.minimized = true;
+    QVERIFY(computeSurfaceVisible(in));
+
+    in = base;
+    in.previewing = true;
+    in.hiddenByShowDesk = true;
+    QVERIFY(computeSurfaceVisible(in));
+
+    in = base;
+    in.previewing = true;
+    in.minimized = true;
+    in.hiddenByShowDesk = true;
+    QVERIFY(computeSurfaceVisible(in));
+
+    // ...but nothing else. Each of these must still win over the preview,
+    // otherwise a locked screen, an inactive session or a disabled socket would
+    // leak a window through it.
+    in = base;
+    in.previewing = true;
+    in.aboutToRemove = true;
+    QVERIFY(!computeSurfaceVisible(in));
+
+    in = base;
+    in.previewing = true;
+    in.renderingEnabled = false;
+    QVERIFY(!computeSurfaceVisible(in));
+
+    in = base;
+    in.previewing = true;
+    in.mapped = false;
+    in.splashVisible = false;
+    QVERIFY(!computeSurfaceVisible(in));
+
+    in = base;
+    in.previewing = true;
+    in.socketEnabled = false;
+    QVERIFY(!computeSurfaceVisible(in));
+
+    in = base;
+    in.previewing = true;
+    in.confirmHideByLockScreen = true;
+    QVERIFY(!computeSurfaceVisible(in));
+
+    in = base;
+    in.previewing = true;
+    in.hiddenByLockScreen = true;
+    QVERIFY(!computeSurfaceVisible(in));
+
+    in = base;
+    in.previewing = true;
+    in.hasInputPopupParent = false;
+    QVERIFY(!computeSurfaceVisible(in));
+
+    // Workspace hiding is deliberately not bypassed: startPreviewing() already
+    // clears it through computeHiddenByWorkspace(), so a previewed window in a
+    // hidden workspace stays hidden.
+    in = base;
+    in.previewing = true;
+    in.hiddenByWorkspace = true;
+    QVERIFY(!computeSurfaceVisible(in));
+    in.showOnAllWorkspace = true;
+    QVERIFY(computeSurfaceVisible(in));
+
+    // Leaving the preview must restore the original verdict.
+    in = base;
+    in.minimized = true;
+    QVERIFY(!computeSurfaceVisible(in));
+    in.previewing = true;
+    QVERIFY(computeSurfaceVisible(in));
+    in.previewing = false;
+    QVERIFY(!computeSurfaceVisible(in));
 }
 
 QTEST_MAIN(TestSurfacePolicy)

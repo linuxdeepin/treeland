@@ -20,6 +20,11 @@ struct SurfaceVisibilityInputs
     bool confirmHideByLockScreen = false;
     bool hiddenByLockScreen = false;
     bool hasInputPopupParent = true;
+    // Taskbar hover preview: show this surface temporarily even while it is
+    // minimized or hidden by show-desktop. It only bypasses those two terms;
+    // every other gate below must still hold, otherwise a locked screen, an
+    // inactive session or a disabled socket would leak a window through it.
+    bool previewing = false;
 };
 
 inline constexpr bool computeSurfaceVisible(const SurfaceVisibilityInputs &in)
@@ -27,9 +32,11 @@ inline constexpr bool computeSurfaceVisible(const SurfaceVisibilityInputs &in)
     if (in.aboutToRemove)
         return false;
     return in.renderingEnabled && !(in.hiddenByWorkspace && !in.showOnAllWorkspace)
-        && !in.minimized && (in.mapped || in.splashVisible)
-        && in.socketEnabled && !in.hiddenByShowDesk && !in.confirmHideByLockScreen
-        && !in.hiddenByLockScreen && in.hasInputPopupParent;
+        && (!in.minimized || in.previewing)
+        && (in.mapped || in.splashVisible)
+        && in.socketEnabled && (!in.hiddenByShowDesk || in.previewing)
+        && !in.confirmHideByLockScreen && !in.hiddenByLockScreen
+        && in.hasInputPopupParent;
 }
 
 struct WorkspaceVisibilityInputs

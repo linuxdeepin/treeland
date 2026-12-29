@@ -423,6 +423,14 @@ public:
     void setHiddenByLockScreen(bool hide);
     bool isHiddenByLockScreen() const { return m_hiddenByLockScreen; }
     bool isLockScreenExempt() const;
+    // Taskbar hover preview: bypass only the minimized / show-desktop terms in
+    // expectedVisible(). Callers must set it explicitly rather than relying on a
+    // coordinator refresh: setHideByWorkspace() early-returns on an unchanged
+    // value, so a previewed window in the current workspace would never be
+    // re-evaluated. Never touches m_minimized or the protocol minimize state, so
+    // leaving the preview cannot disturb focus fallback or show-desktop state.
+    void setPreviewing(bool previewing);
+    bool isPreviewing() const { return m_previewing; }
     // Whether any auxiliary item (window/geometry/minimize/show-desktop
     // animation, launchpad cover) is currently alive as a sibling of this
     // wrapper under root. Exposed for regression tests: these items are not
@@ -864,6 +872,7 @@ private:
     uint m_isProxy : 1;
     uint m_hideByWorkspace : 1;
     uint m_hiddenByShowDesk : 1;
+    uint m_previewing : 1;
     uint m_hideByLockScreen : 1;
     uint m_hiddenByLockScreen : 1;
     uint m_confirmHideByLockScreen : 1;

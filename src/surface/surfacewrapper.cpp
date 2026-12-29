@@ -76,6 +76,7 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_isProxy(false)
     , m_hideByWorkspace(false)
     , m_hiddenByShowDesk(false)
+    , m_previewing(false)
     , m_hideByLockScreen(false)
     , m_hiddenByLockScreen(false)
     , m_confirmHideByLockScreen(false)
@@ -126,6 +127,7 @@ SurfaceWrapper::SurfaceWrapper(SurfaceWrapper *original, QQuickItem *parent)
     // Proxies do not mirror the show-desktop flag: preview/capture must keep
     // sampling the source window even while the desktop is shown.
     , m_hiddenByShowDesk(false)
+    , m_previewing(false)
     , m_hideByLockScreen(false)
     , m_hiddenByLockScreen(false)
     , m_confirmHideByLockScreen(false)
@@ -216,6 +218,7 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_isProxy(false)
     , m_hideByWorkspace(false)
     , m_hiddenByShowDesk(false)
+    , m_previewing(false)
     , m_hideByLockScreen(false)
     , m_hiddenByLockScreen(false)
     , m_confirmHideByLockScreen(false)
@@ -1969,6 +1972,7 @@ bool SurfaceWrapper::expectedVisible() const
     in.confirmHideByLockScreen = m_confirmHideByLockScreen;
     in.hiddenByLockScreen = m_hiddenByLockScreen;
     in.hasInputPopupParent = (m_type != Type::InputPopup || m_parentSurface != nullptr);
+    in.previewing = m_previewing;
     return computeSurfaceVisible(in);
 }
 
@@ -2611,6 +2615,20 @@ void SurfaceWrapper::setHiddenByLockScreen(bool hide)
     // the lock instead of forcing it visible.
     if (m_coverContent)
         m_coverContent->setVisible(m_coverVisibleBeforeLock);
+}
+
+void SurfaceWrapper::setPreviewing(bool previewing)
+{
+    if (m_previewing == previewing)
+        return;
+
+    m_previewing = previewing;
+    // Always refresh: the preview flag bypasses the minimized / show-desktop
+    // terms, so visibility can change without any other input moving. A
+    // coordinator refresh is not enough because setHideByWorkspace()
+    // early-returns when the value is unchanged, which is exactly the case for a
+    // window in the current workspace.
+    updateVisible();
 }
 
 void SurfaceWrapper::setHideByLockScreen(bool hide)

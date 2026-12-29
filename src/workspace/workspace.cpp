@@ -611,6 +611,11 @@ void Workspace::startPreviewing(SurfaceWrapper *previewingItem)
         auto model = modelFromId(previous->workspaceId());
         previous->setOpacity(model->opaque() ? 1.0 : 0.0);
         m_previewingItem = previewingItem;
+        // Drop the preview bypass explicitly. Relying on the policy refresh is
+        // not enough: for a minimized or show-desktop-hidden surface it only
+        // writes setHideByWorkspace(), which early-returns on an unchanged value
+        // and would leave the surface stuck temporarily visible.
+        previous->setPreviewing(false);
         if (policy)
             policy->refreshSurface(previous);
         else
@@ -620,6 +625,9 @@ void Workspace::startPreviewing(SurfaceWrapper *previewingItem)
     }
     current()->setOpaque(false);
     previewingItem->setOpacity(1);
+    // Bypass only the minimized / show-desktop terms; every other visibility
+    // gate (lock screen, inactive session, disabled socket) still applies.
+    previewingItem->setPreviewing(true);
     if (policy)
         policy->refreshSurface(previewingItem);
     else
@@ -635,6 +643,10 @@ void Workspace::stopPreviewing()
         auto model = modelFromId(previous->workspaceId());
         previous->setOpacity(model->opaque() ? 1.0 : 0.0);
         m_previewingItem = nullptr;
+        // Explicit fallback, same reason as in startPreviewing(): the policy
+        // refresh alone leaves a minimized or show-desktop-hidden surface stuck
+        // visible because setHideByWorkspace() early-returns.
+        previous->setPreviewing(false);
         if (policy)
             policy->refreshSurface(previous);
         else
