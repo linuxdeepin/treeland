@@ -100,13 +100,17 @@ public:
         auto initializeTreeland = [this, q, initialUid, userModel, onInitialized = std::move(onInitialized)] {
             server = qmlEngine->singletonInstance<WaylandServer *>("Treeland", "WaylandServer");
             connect(server, &WaylandServer::requestQuit, q, &Treeland::quit, Qt::QueuedConnection);
+            connect(server->sessionManager(), &SessionManager::sessionChanged,
+                    q, &Treeland::SessionChanged);
+            connect(server->sessionManager(), &SessionManager::xwaylandAuthChanged,
+                    q, &Treeland::XWaylandAuthChanged);
 
 #ifndef DISABLE_XWAYLAND
             if (qEnvironmentVariableIsEmpty("WLR_XWAYLAND"))
                 qputenv("WLR_XWAYLAND", QByteArray(LIBEXEC_DIR) + "/treeland-xwayland");
 #endif
             new FontManager(server->sessionManager(), userModel, this);
-            server->init(q, initialUid);
+            server->init(initialUid);
 
 #ifndef DISABLE_DDM
             connect(userModelForTranslations(),
