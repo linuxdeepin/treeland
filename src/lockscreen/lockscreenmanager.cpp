@@ -36,6 +36,8 @@ LockScreenManager::LockScreenManager(WaylandServer *server)
             this, &LockScreenManager::onSessionLock);
     connect(server->sessionManager(), &SessionManager::sessionUnlock,
             this, &LockScreenManager::onSessionUnlock);
+    connect(this, &LockScreenManager::lockScreenAvailableChanged,
+            server, &WaylandServer::lockScreenAvailableChanged);
 }
 
 LockScreenManager::~LockScreenManager() = default;

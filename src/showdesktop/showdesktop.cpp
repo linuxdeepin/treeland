@@ -14,7 +14,9 @@ ShowDesktop::ShowDesktop(WaylandServer *server, OutputManager *outputManager)
     : QObject(server),
     m_server(server),
     m_outputManager(outputManager)
-{}
+{
+    connect(this, &ShowDesktop::stateChanged, server, &WaylandServer::showDesktopStateChanged);
+}
 
 ShowDesktop::State ShowDesktop::state() const
 {

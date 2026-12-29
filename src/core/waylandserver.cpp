@@ -129,12 +129,8 @@ WaylandServer::WaylandServer(QObject *parent)
     m_seatManager = new SeatManager(m_server, this);
     m_focusController = new FocusController(this);
     m_dragController = new DragController(m_seatManager, this);
-    connect(m_sessionManager, &SessionManager::sessionChanged, this, &WaylandServer::activeSessionChanged);
-    connect(m_sessionManager, &SessionManager::sessionChanged, this, &WaylandServer::desktopChanged);
 
     m_lockScreenManager = new LockScreenManager(this);
-    connect(m_lockScreenManager, &LockScreenManager::lockScreenAvailableChanged,
-            this, &WaylandServer::lockScreenAvailableChanged);
     m_surfaceProtocols = new SurfaceProtocolController(this);
 
     TreelandRemoteSource::initialize(m_globalConfig, this);
@@ -143,10 +139,7 @@ WaylandServer::WaylandServer(QObject *parent)
                                         m_globalConfig,
                                         m_renderWindow,
                                         this);
-    connect(m_outputManager, &OutputManager::modeChanged, this, &WaylandServer::outputModeChanged);
     m_showDesktop = new ShowDesktop(this, m_outputManager);
-    connect(m_showDesktop, &ShowDesktop::stateChanged,
-            this, &WaylandServer::showDesktopStateChanged);
     m_bootstrapInputFilter = createInputFilter(
         new SessionInputContext(nullptr, this, this), nullptr, nullptr, this);
 }
@@ -575,7 +568,6 @@ void WaylandServer::init(Treeland::Treeland *treeland, uint initialUid)
     Q_ASSERT(m_config);
 
     m_shellHandler = new ShellHandler(m_rootSurfaceContainer, server());
-    connect(m_sessionManager, &SessionManager::sessionChanged, this, &WaylandServer::applyActiveSessionConfig);
     connect(configManager, &DConfigManager::configReady,
             this, &WaylandServer::applyCurrentUserConfig);
 

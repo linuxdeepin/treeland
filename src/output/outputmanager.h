@@ -31,6 +31,7 @@ class SurfaceWrapper;
 class TreelandConfig;
 class Session;
 class WallpaperManager;
+class WaylandServer;
 class Workspace;
 struct wlr_output;
 struct wlr_gamma_control_manager_v1;
@@ -62,7 +63,7 @@ public:
     explicit OutputManager(RootSurfaceContainer *rootContainer,
                            TreelandConfig *config,
                            WAYLIB_SERVER_NAMESPACE::WOutputRenderWindow *renderWindow,
-                           QObject *parent = nullptr);
+                           WaylandServer *server);
     ~OutputManager() override;
 
     QList<Output *> activeLayoutOutputs() const;

@@ -128,9 +128,12 @@ bool SessionManager::isActiveWindow(SurfaceWrapper *window) const
     return !activeSessionObject();
 }
 
-SessionManager::SessionManager(QObject *parent)
-    : QObject(parent)
+SessionManager::SessionManager(WaylandServer *server)
+    : QObject(server)
 {
+    connect(this, &SessionManager::sessionChanged, server, &WaylandServer::activeSessionChanged);
+    connect(this, &SessionManager::sessionChanged, server, &WaylandServer::desktopChanged);
+    connect(this, &SessionManager::sessionChanged, server, &WaylandServer::applyActiveSessionConfig);
 }
 
 void SessionManager::setBootstrapUidOverrideForTesting(std::optional<uid_t> uid)
