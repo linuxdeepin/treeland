@@ -86,6 +86,12 @@ void cursor_commit_read_state(void *data)
     state->shows_client_cursor = clientCursorItem() ? 1 : 0;
 }
 
+void cursor_commit_warp_outside(void *data)
+{
+    auto *state = static_cast<struct cursor_commit_state *>(data);
+    WaylandServer::instance()->setCursorPosition(QPointF(state->outside_x, state->outside_y));
+}
+
 void cursor_commit_warp_inside(void *data)
 {
     auto *state = static_cast<struct cursor_commit_state *>(data);

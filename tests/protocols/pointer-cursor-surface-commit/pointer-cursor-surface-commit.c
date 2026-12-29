@@ -166,6 +166,15 @@ static void send_commit(void *data)
 static int run_race(struct wl_pointer *pointer, struct pointer_probe *probe,
 		    struct cursor_client *client, struct cursor_commit_state *state)
 {
+	/* The cursor may already be over the toplevel: both are centered on the
+	 * primary output, for example. Move it off first so that the warp back
+	 * in produces a fresh wl_pointer.enter. */
+	if (!invoke_on_server_thread(cursor_commit_warp_outside, state)) {
+		TEST_ERROR("cursor-surface-commit: failed to move the pointer out\n");
+		return 1;
+	}
+	if (!TEST_CHECK(wl_display_roundtrip(client->display) >= 0))
+		return 1;
 	const unsigned enters_before = probe->enter_count;
 	if (!invoke_on_server_thread(cursor_commit_warp_inside, state)) {
 		TEST_ERROR("cursor-surface-commit: failed to move the pointer\n");
