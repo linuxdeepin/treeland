@@ -150,10 +150,6 @@ class WallpaperItem;
 class TreelandInputManagerInterfaceV1;
 class InputManager;
 
-namespace Treeland {
-class Treeland;
-}
-
 class WaylandServer : public QObject, public WAYLIB_SERVER_NAMESPACE::WObject
 {
     Q_OBJECT
@@ -236,7 +232,7 @@ public:
     Workspace *workspace() const;
     WXdgOutputManager *xwaylandOutputManager() const;
 
-    void init(Treeland::Treeland *treeland, uint initialUid);
+    void init(uint initialUid);
 
     RootSurfaceContainer *rootSurfaceContainer() const;
     WServer *server() const;
@@ -435,7 +431,6 @@ private:
     static WaylandServer *m_instance;
     TreelandUserConfig *m_config = nullptr;
     TreelandConfig *m_globalConfig = nullptr;
-    Treeland::Treeland *m_treeland = nullptr;
     FpsDisplayManager *m_fpsManager = nullptr;
     SessionManager *m_sessionManager = nullptr;
     bool m_wallpaperInitialized = false;

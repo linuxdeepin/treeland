@@ -23,7 +23,6 @@
 #include "core/rootsurfacecontainer.h"
 #include "core/shellhandler.h"
 #include "dconfig/dconfigmanager.h"
-#include "core/treeland.h"
 #include "greeter/greeterproxy.h"
 #include "greeter/sessionmodel.h"
 #include "greeter/usermodel.h"
@@ -560,7 +559,7 @@ void WaylandServer::startBackend()
     wlr_backend_start(m_backend->handle());
 }
 
-void WaylandServer::init(Treeland::Treeland *treeland, uint initialUid)
+void WaylandServer::init(uint initialUid)
 {
     auto *configManager = DConfigManager::instance();
     m_config = configManager->userConfig(initialUid);
@@ -570,13 +569,6 @@ void WaylandServer::init(Treeland::Treeland *treeland, uint initialUid)
     m_shellHandler = new ShellHandler(m_rootSurfaceContainer, server());
     connect(configManager, &DConfigManager::configReady,
             this, &WaylandServer::applyCurrentUserConfig);
-
-    m_treeland = treeland;
-    connect(m_sessionManager, &SessionManager::sessionChanged, treeland, &Treeland::Treeland::SessionChanged);
-    connect(m_sessionManager,
-            &SessionManager::xwaylandAuthChanged,
-            treeland,
-            &Treeland::Treeland::XWaylandAuthChanged);
 
     auto engine = qmlEngine();
 #ifndef DISABLE_DDM
