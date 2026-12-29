@@ -437,11 +437,6 @@ private:
     friend class ShellActionExecutor;
 
     static WaylandServer *m_instance;
-    void refreshEffectMask(const TreelandUserConfig *config);
-    void onEffectConfigValueChanged(const QString &key, const QVariant &value);
-    void onEffectConfigInitialized();
-    void onEffectConfigDestroyed(QObject *obj);
-    QHash<const TreelandUserConfig *, EffectMask> m_effectMasks;
     TreelandUserConfig *m_config = nullptr;
     TreelandConfig *m_globalConfig = nullptr;
     Treeland::Treeland *m_treeland = nullptr;
