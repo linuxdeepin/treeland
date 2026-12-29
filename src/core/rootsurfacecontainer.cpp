@@ -290,31 +290,30 @@ void RootSurfaceContainer::onFlushStackingUpdates(const QSet<StackingLayer> &dir
     // would allocate a whole QList on every flush just to detect a change. The
     // signal is still only emitted when the derived order really differs, so
     // SurfaceListModel does not re-broadcast orderIndex on a no-op flush.
-    const auto &entries = m_stackingOrder.entries();
-    bool orderChanged = (m_lastFlushedOrder.size() != entries.size());
-    if (!orderChanged) {
-        for (int i = 0; i < entries.size(); ++i) {
-            if (m_lastFlushedOrder.at(i).data() != entries.at(i).item.data()) {
-                orderChanged = true;
-                break;
-            }
+    const auto &initialEntries = m_stackingOrder.entries();
+    bool orderChanged = (m_lastFlushedOrder.size() != initialEntries.size());
+    for (int i = 0; i < initialEntries.size(); ++i) {
+        QObject *item = initialEntries.at(i).item.data();
+        if (!item || (!orderChanged && m_lastFlushedOrder.at(i).data() != item)) {
+            orderChanged = true;
+            break;
         }
     }
     if (orderChanged) {
+        // The stacking table no longer prunes on every mutation, so an object
+        // destroyed without an explicit remove() (a pending parent link, an
+        // aborted wrapper) would keep its slot forever. Reclaim them before
+        // snapshotting m_lastFlushedOrder and emitting stackingOrderChanged()
+        // so both the snapshot and SurfaceListModel's orderIndex observers see
+        // the clean post-prune order, without paying the O(table) prune on
+        // clean no-op flushes.
+        m_stackingOrder.prune();
+        const auto &entries = m_stackingOrder.entries();
         m_lastFlushedOrder.clear();
         m_lastFlushedOrder.reserve(entries.size());
         for (const auto &entry : entries)
             m_lastFlushedOrder.append(entry.item.data());
         Q_EMIT stackingOrderChanged();
-
-        // The stacking table no longer prunes on every mutation, and entries
-        // whose QPointer went null are filtered out on read, so an object
-        // destroyed without an explicit remove() (a pending parent link, an
-        // aborted wrapper) would keep its slot forever. Reclaim them once per
-        // flush that actually changed the order, which keeps the derived
-        // recompute from scanning a growing tail without paying the O(table)
-        // scan on every single mutation or no-op flush.
-        m_stackingOrder.prune();
     }
 }
 
@@ -406,14 +405,21 @@ void RootSurfaceContainer::removeOutput(Output *output)
 
     // Re-home layer surfaces that did not request a specific output to the new
     // primary; one that asked for the removed output has to close.
-    const auto layerSurfaces = surfaces();
-    for (SurfaceWrapper *surface : layerSurfaces) {
-        if (!surface || surface->type() != SurfaceWrapper::Type::Layer)
+    const auto &rawSurfaces = surfaces();
+    QList<QPointer<SurfaceWrapper>> layerSurfaces;
+    layerSurfaces.reserve(rawSurfaces.size());
+    for (SurfaceWrapper *surface : rawSurfaces) {
+        if (surface && surface->type() == SurfaceWrapper::Type::Layer)
+            layerSurfaces.append(surface);
+    }
+    for (const QPointer<SurfaceWrapper> &guard : std::as_const(layerSurfaces)) {
+        SurfaceWrapper *surface = guard.data();
+        if (!surface)
             continue;
         auto *layerSurface = qobject_cast<WLayerSurface *>(surface->shellSurface());
         if (!layerSurface || surface->ownsOutput() != output)
             continue;
-        if (!layerSurface->output() && m_primaryOutput) {
+        if (!layerSurface->output() && m_primaryOutput && m_primaryOutput != output) {
             surface->setOutputs({m_primaryOutput->output()});
             surface->setOwnsOutput(m_primaryOutput);
         } else {

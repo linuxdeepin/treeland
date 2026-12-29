@@ -638,13 +638,18 @@ void ShellHandler::onXdgPopupSurfaceAdded(WXdgPopupSurface *surface)
 
     auto parent = surface->parentSurface();
     auto parentWrapper = m_rootSurfaceContainer->getSurface(parent);
-    parentWrapper->addSubSurface(wrapper);
 
     // Popups live in the flat root scene: their band is max(Popup, parent band).
-    if (!wrapper->ownsOutput())
-        wrapper->setOwnsOutput(parentWrapper->ownsOutput());
-    wrapper->setInitialized(true);
-    m_rootSurfaceContainer->addSurface(wrapper);
+    // Add to root before attaching as a subsurface inside one stacking block so
+    // the stacking table never sees an unparented wrapper or flushes twice.
+    {
+        RootSurfaceContainer::StackingUpdateBlocker blocker(m_rootSurfaceContainer);
+        if (!wrapper->ownsOutput())
+            wrapper->setOwnsOutput(parentWrapper->ownsOutput());
+        wrapper->setInitialized(true);
+        m_rootSurfaceContainer->addSurface(wrapper);
+        parentWrapper->addSubSurface(wrapper);
+    }
     setupSurfaceActiveWatcher(wrapper);
 
     Q_ASSERT(wrapper->parentItem());

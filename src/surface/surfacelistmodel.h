@@ -138,6 +138,7 @@ Q_SIGNALS:
     void surfaceRemoved(SurfaceWrapper *surface);
 
 private:
+    RootSurfaceContainer *resolveRootContainer() const;
     void bindStackingOrderNotifier();
     void notifyOrderIndexChanged();
 

@@ -22,13 +22,18 @@ void SurfaceListModel::addSurface(SurfaceWrapper *surface)
         Q_EMIT surfaceAdded(surface);
 }
 
+RootSurfaceContainer *SurfaceListModel::resolveRootContainer() const
+{
+    if (auto *root = qobject_cast<RootSurfaceContainer *>(parent()))
+        return root;
+    if (auto *server = WaylandServer::instance())
+        return server->rootSurfaceContainer();
+    return nullptr;
+}
+
 void SurfaceListModel::bindStackingOrderNotifier()
 {
-    auto *root = qobject_cast<RootSurfaceContainer *>(parent());
-    if (!root) {
-        if (auto *server = WaylandServer::instance())
-            root = server->rootSurfaceContainer();
-    }
+    auto *root = resolveRootContainer();
     if (!root || root == m_boundRoot)
         return;
 
@@ -63,9 +68,7 @@ QMap<int, QVariant> SurfaceListModel::itemData(const QModelIndex &index) const
         return datas;
 
     auto surface = surfaces().at(index.row());
-    const auto *root = WaylandServer::instance()
-        ? WaylandServer::instance()->rootSurfaceContainer()
-        : nullptr;
+    const auto *root = resolveRootContainer();
     const auto orderIndex = root ? root->stackingOrder().indexOf(surface) : -1;
     datas.insert(Qt::InitialSortOrderRole, orderIndex);
 
@@ -79,9 +82,7 @@ QVariant SurfaceListModel::data(const QModelIndex &index, int role) const
 
     if (role == Qt::InitialSortOrderRole) {
         auto surface = surfaces().at(index.row());
-        const auto *root = WaylandServer::instance()
-            ? WaylandServer::instance()->rootSurfaceContainer()
-            : nullptr;
+        const auto *root = resolveRootContainer();
         // A wrapper only leaves the stacking table when it is removed or while
         // its close animation runs; report -1 instead of asserting so QML z
         // bindings keep working in that window.
