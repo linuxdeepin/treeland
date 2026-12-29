@@ -852,6 +852,15 @@ static void printSocketNotes(const QStringList &leftover, const QStringList &ina
                                "process, so it is not reported as removable\n";
 }
 
+static QStringList clientSocketDirs()
+{
+#ifdef TREELAND_DEBUG_DEV_BUILD
+    if (::geteuid() == 0 && qEnvironmentVariableIsEmpty("TREELAND_DEBUG_DIR"))
+        return treelandDebugSocketDirs(treelandCompositorUids());
+#endif
+    return treelandDebugSocketDirs();
+}
+
 #ifndef TREELAND_DEBUG_DEV_BUILD
 // Without root, a release socket that is switched off is not merely "slower to
 // answer": it is mode 0000 inside a directory we may not traverse, so
@@ -921,7 +930,7 @@ static void explainConnectFailure(const QStringList &candidateUrls,
 
     if (published.isEmpty()) {
         QTextStream(stderr) << "treeland-debug: treeland published no debug socket in "
-                            << treelandDebugSocketDirs().join(QStringLiteral(" or "))
+                            << clientSocketDirs().join(QStringLiteral(" or "))
                             << "; is it running, and is its "
                                "`remoteDebug` switch on? `treeland-debug debug on` turns it "
                                "on, escalating to root when the compositor runs as another "
@@ -1256,7 +1265,7 @@ int main(int argc, char *argv[])
     // holds the base name.
     const QStringList candidateUrls = urlConfigured
         ? QStringList{url}
-        : treelandDebugInstanceSocketUrls(treelandDebugCandidateSocketUrls());
+        : treelandDebugInstanceSocketUrls(treelandDebugCandidateSocketUrls(clientSocketDirs()));
 
     // Treeland publishes its debug socket whenever its `remoteDebug` master
     // switch is on, so the client never touches DConfig: a missing socket means

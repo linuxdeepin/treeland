@@ -24,6 +24,7 @@
 #include <QByteArray>
 #include <QString>
 #include <QStringList>
+#include <sys/types.h>
 
 class QLocalSocket;
 
@@ -54,8 +55,8 @@ QString treelandDebugSocketDir();
 // then the global service directory and legacy /run/treeland. Debug builds
 // probe only their own runtime directory; Release root clients also probe each
 // /run/user/<uid> session directory they can list.
-// Pure: no directory is created or probed here.
-QStringList treelandDebugSocketDirs();
+// Debug root clients also probe private dev directories of running compositors.
+QStringList treelandDebugSocketDirs(const QList<uid_t> &compositorUids = {});
 
 // Release-build socket base name (always defined so a debug-built client can
 // fall back to a release instance).
@@ -76,7 +77,7 @@ QString treelandDebugSocketPath(const QString &socketName);
 // A debug-built client prefers the debug instance and falls back to the
 // release instance; a release-built client only uses the release instance.
 // An explicit --url always overrides this list (handled by the caller).
-QStringList treelandDebugCandidateSocketUrls();
+QStringList treelandDebugCandidateSocketUrls(const QStringList &dirs = treelandDebugSocketDirs());
 
 // Full path of the local-socket file behind a "local:<name>" host URL, or an
 // empty string when @p url is not a local socket URL.

@@ -13,6 +13,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSet>
 #include <QPointF>
 #include <QRectF>
@@ -101,6 +102,7 @@ private Q_SLOTS:
     void testSocketDefaultPath();
     void testDevelopmentSocketDirectoryUsesUidTemp();
     void testSocketDirs();
+    void testCompositorSocketDiscovery();
     void testSocketFallsBackWhenGlobalDirectoryIsNotSearchable();
     void testSocketPickFreeName();
     void testSocketPickFreeNameOccupied();
@@ -1177,6 +1179,42 @@ void TreelandDebugTest::testSocketFallsBackWhenGlobalDirectoryIsNotSearchable()
     else
         qputenv("TREELAND_RUN_MODE", savedMode);
 }
+void TreelandDebugTest::testCompositorSocketDiscovery()
+{
+#ifdef TREELAND_DEBUG_DEV_BUILD
+    if (::geteuid() != 0)
+        QSKIP("Cross-UID discovery requires root");
+
+    const uid_t uid = 1000000u + static_cast<uid_t>(::getpid());
+    const QString dir = QStringLiteral("/tmp/treeland-debug-%1").arg(uid);
+    const QByteArray path = QFile::encodeName(dir);
+    QVERIFY(::mkdir(path.constData(), 0700) == 0);
+    const int fd = ::open(path.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    const QByteArray saved = qgetenv("TREELAND_DEBUG_DIR");
+    const auto cleanup = qScopeGuard([&] {
+        qputenv("TREELAND_DEBUG_DIR", saved);
+        if (fd >= 0)
+            ::close(fd);
+        ::rmdir(path.constData());
+    });
+    QVERIFY(fd >= 0);
+    qunsetenv("TREELAND_DEBUG_DIR");
+    QVERIFY(!treelandDebugSocketDirs({ uid }).contains(dir));
+    if (::fchown(fd, uid, static_cast<gid_t>(-1)) != 0)
+        QSKIP("Cannot assign a different UID in this namespace");
+    const QStringList dirs = treelandDebugSocketDirs({ uid, uid });
+    QCOMPARE(dirs.count(dir), 1);
+    QCOMPARE(dirs.at(1), dir);
+    const auto urls = treelandDebugCandidateSocketUrls(dirs);
+    QCOMPARE(urls.at(1), QStringLiteral("local:") + dir + QLatin1Char('/')
+                             + treelandDebugDefaultSocketName());
+    QVERIFY(::fchmod(fd, 0755) == 0);
+    QVERIFY(!treelandDebugSocketDirs({ uid }).contains(dir));
+#else
+    QSKIP("Development socket discovery is Debug-only");
+#endif
+}
+
 void TreelandDebugTest::testSocketDirs()
 {
     const QByteArray savedRuntime = qgetenv("XDG_RUNTIME_DIR");
