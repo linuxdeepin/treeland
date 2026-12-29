@@ -12,6 +12,7 @@ add_subdirectory(test_cursor_center)
 
 add_subdirectory(test_animation_switches)
 add_subdirectory(test_effect_levels)
+add_subdirectory(test_backlight)
 add_subdirectory(test_shortcut_normalization)
 add_subdirectory(test_user_config_backend)
 

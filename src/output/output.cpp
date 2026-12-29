@@ -1724,8 +1724,8 @@ void Output::setOutputColor(qreal brightness,
     bool backlightApplied = false;
 
     if (m_backlight) {
-        qreal backlightBrightness = m_backlight->setBrightness(brightness);
-        backlightApplied = qAbs(backlightBrightness - brightness) <= m_backlight->stepSize();
+        backlightApplied = m_backlight->setBrightness(brightness);
+        const qreal backlightBrightness = m_backlight->brightness();
         if (backlightBrightness != 0)
             brightnessCorrection = qBound(0.0, brightness / backlightBrightness, 1.0);
     } else {
