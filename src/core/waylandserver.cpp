@@ -97,7 +97,6 @@
 #include <QLoggingCategory>
 #include <QQmlContext>
 #include <QQuickWindow>
-#include <QPropertyAnimation>
 
 #include <unistd.h>
 #include <utility>
@@ -247,8 +246,6 @@ void WaylandServer::setWorkspaceVisible(bool visible)
     }
 
     // Client workspace visibility is immediate; wallpaper rendering is separate.
-    m_workspaceScaleAnimation->stop();
-    m_workspaceOpacityAnimation->stop();
     m_shellHandler->workspace()->setScale(1.0);
     m_shellHandler->workspace()->setOpacity(visible ? 1.0 : 0.0);
 }
@@ -364,14 +361,10 @@ void WaylandServer::onWorkspaceChanged()
     if (m_currentMode == CurrentMode::Multitaskview)
         setCurrentMode(CurrentMode::Normal);
     deleteTaskSwitch();
-    m_workspaceScaleAnimation->stop();
-    m_workspaceOpacityAnimation->stop();
     if (m_currentMode != CurrentMode::LockScreen) {
         workspace()->setOpacity(1.0);
         workspace()->setScale(1.0);
     }
-    m_workspaceScaleAnimation->setTargetObject(workspace());
-    m_workspaceOpacityAnimation->setTargetObject(workspace());
     Q_EMIT workspaceChanged();
 }
 
@@ -586,18 +579,6 @@ void WaylandServer::init(Treeland::Treeland *treeland, uint initialUid)
     connect(m_sessionManager, &SessionManager::sessionChanged, this, &WaylandServer::applyActiveSessionConfig);
     connect(configManager, &DConfigManager::configReady,
             this, &WaylandServer::applyCurrentUserConfig);
-    connect(m_shellHandler, &ShellHandler::workspaceChanged, this, &WaylandServer::onWorkspaceChanged);
-    connect(m_shellHandler, &ShellHandler::workspaceAdded, this, &WaylandServer::workspaceAdded);
-
-    m_workspaceScaleAnimation = new QPropertyAnimation(m_shellHandler->workspace(), "scale", this);
-    m_workspaceOpacityAnimation =
-        new QPropertyAnimation(m_shellHandler->workspace(), "opacity", this);
-
-    m_workspaceScaleAnimation->setDuration(1000);
-    m_workspaceOpacityAnimation->setDuration(1000);
-    m_workspaceScaleAnimation->setEasingCurve(QEasingCurve::OutExpo);
-    m_workspaceOpacityAnimation->setEasingCurve(QEasingCurve::OutExpo);
-
     connect(m_renderWindow,
             &QQuickWindow::activeFocusItemChanged,
             this,
