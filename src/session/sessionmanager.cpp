@@ -267,7 +267,7 @@ void SessionManager::removeSession(std::shared_ptr<Session> session)
             updateActiveUserSession(fallback->username(), fallback->id());
         } else {
             m_activeSession.reset();
-            server->setApplicationFontConfig(nullptr);
+            Q_EMIT activeSessionCleared();
         }
         session->workspace()->clearActivedSurface();
         server->activateSurface(nullptr);

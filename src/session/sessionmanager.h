@@ -65,6 +65,7 @@ public:
 Q_SIGNALS:
     void socketFileChanged();
     void sessionChanged();
+    void activeSessionCleared();
     void sessionLock(Session *session);
     void sessionUnlock(Session *session);
     void xwaylandAuthChanged();

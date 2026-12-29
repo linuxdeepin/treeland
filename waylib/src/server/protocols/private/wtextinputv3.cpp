@@ -102,6 +102,9 @@ public:
         Q_ASSERT(h);
     }
     wlr_text_input_v3 *handle = nullptr;
+    // Whether the client shows composing text, i.e. the last preedit it was
+    // sent is not empty.
+    bool hasPreedit = false;
 
     wl_client *waylandClient() const override
     {
@@ -114,8 +117,16 @@ WTextInputV3::WTextInputV3(wlr_text_input_v3 *h, QObject *parent)
     : WTextInput(*new WTextInputV3Private(h, this), parent)
 {
     W_D(WTextInputV3);
-    listeners()->add(&h->events.enable, this, &WTextInputV3::enabled);
-    listeners()->add(&h->events.disable, this, &WTextInputV3::disabled);
+    // Both requests end the previous session: enable resets the state of the
+    // preedit_string event as well.
+    listeners()->add(&h->events.enable, this, [this, d] (void *) {
+        d->hasPreedit = false;
+        Q_EMIT enabled();
+    });
+    listeners()->add(&h->events.disable, this, [this, d] (void *) {
+        d->hasPreedit = false;
+        Q_EMIT disabled();
+    });
     listeners()->add(&h->events.commit, this, &WTextInputV3::committed);
 }
 
@@ -205,14 +216,16 @@ void WTextInputV3::sendEnter(WSurface *surface)
 
 void WTextInputV3::sendLeave()
 {
+    W_D(WTextInputV3);
     if (handle()->focused_surface) {
         // The client must drop its composing text when it loses focus, but some
         // clients keep the last preedit rendered when they only receive leave.
         // fcitx5 clears its own preedit without sending an empty one, so clear
         // it here explicitly while the client is still listening. Skip it once
         // the client disabled: that would be a state update outside an active
-        // input session.
-        if (handle()->current_enabled) {
+        // input session. Skip it as well when there is nothing to clear, see
+        // handleIMCommitted().
+        if (handle()->current_enabled && d->hasPreedit) {
             sendPreeditString(QString(), 0, 0);
             sendDone();
         }
@@ -222,6 +235,8 @@ void WTextInputV3::sendLeave()
 
 void WTextInputV3::sendPreeditString(const QString &text, qint32 cursor_begin, qint32 cursor_end)
 {
+    W_D(WTextInputV3);
+    d->hasPreedit = !text.isEmpty();
     wlr_text_input_v3_send_preedit_string(handle(), qPrintable(text), cursor_begin, cursor_end);
 }
 
@@ -242,11 +257,20 @@ void WTextInputV3::sendDone()
 
 void WTextInputV3::handleIMCommitted(WInputMethodV2 *im)
 {
+    W_D(WTextInputV3);
     // A commit replaces the whole state, and the initial preedit is empty:
     // fcitx5 only ever sends a non-empty set_preedit_string, so an empty preedit
     // here means "clear it". Forwarding only non-empty preedits would leave the
     // client rendering stale composing text that no later key can remove.
-    sendPreeditString(im->preeditString(), im->preeditCursorBegin(), im->preeditCursorEnd());
+    //
+    // Without composing text there is nothing to clear, and the event is not
+    // harmless: a preedit_string replaces the selected text of the client.
+    // fcitx5 answers every done with an empty commit, so the client would get
+    // one each time it reports a new cursor rectangle, e.g. while the user
+    // selects text.
+    const QString preedit = im->preeditString();
+    if (!preedit.isEmpty() || d->hasPreedit)
+        sendPreeditString(preedit, im->preeditCursorBegin(), im->preeditCursorEnd());
     if (!im->commitString().isEmpty()) {
         sendCommitString(im->commitString());
     }
