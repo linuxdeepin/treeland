@@ -26,6 +26,15 @@ void ShowDesktop::setState(State state)
     if (m_showDesktop == state)
         return;
 
+    if (state == State::Show) {
+        m_savedFocus.clear();
+        for (auto *seat : m_server->seatManager()->seats()) {
+            if (auto *container = m_server->rootContainer()->getSeatContainer(seat))
+                m_savedFocus.append({container, container->activatedSurface(),
+                                     container->keyboardFocusSurface()});
+        }
+    }
+
     m_showDesktop = state;
     Q_EMIT stateChanged();
     const auto &surfaces = m_outputManager->workspaceSurfaces();
@@ -74,11 +83,21 @@ void ShowDesktop::setState(State state)
 
 void ShowDesktop::restoreShowDesktopFocus()
 {
-    const auto &seats = m_server->seatManager()->seats();
-    for (auto *seat : seats) {
-        if (auto *seatContainer = m_server->rootContainer()->getSeatContainer(seat))
-            seatContainer->restoreShowDesktopFocus();
+    for (const auto &saved : m_savedFocus) {
+        auto *container = saved.seatContainer.data();
+        // Keep the window that was activated to leave Show Desktop.
+        if (!container || container->activatedSurface())
+            continue;
+
+        auto *active = saved.activatedSurface.data();
+        if (active && active->hasActiveCapability())
+            m_server->activateSurface(active, Qt::OtherFocusReason, container->seat(), false);
+
+        auto *focus = saved.keyboardFocus.data();
+        if (focus && focus->hasFocusCapability())
+            m_server->requestKeyboardFocus(focus, Qt::OtherFocusReason, container->seat());
     }
+    m_savedFocus.clear();
 }
 
 void ShowDesktop::cancelShowDesktop(SurfaceWrapper *excludeSurface)
