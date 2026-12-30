@@ -1385,10 +1385,10 @@ struct Renderer::DamageTree
         if (auto *rect = dynamic_cast<QSGBasicInternalRectangleNode*>(sg)) {
             const QColor color = W_PRIVATE_MEMBER(*rect, WSG_QSGBasicInternalRect_m_color{ });
             if (color.alpha() < 255)
-                return false;
+                return true;
             if (!gradientStopsOpaque(
                     W_PRIVATE_MEMBER(*rect, WSG_QSGBasicInternalRect_m_gradient_stops{ })))
-                return false;
+                return true;
             const qreal rad = internalRectangleRadius(*rect);
             const QRectF box = geo->boundingRect();
             const QRectF local(0, 0, box.width(), box.height());
@@ -1400,7 +1400,7 @@ struct Renderer::DamageTree
         }
         if (auto *n = dynamic_cast<QSGRectangleNode*>(sg)) {
             if (n->color().alpha() < 255)
-                return false;
+                return true;
             geo->setFullyOpaque(true);
             return true;
         }
@@ -1413,6 +1413,7 @@ struct Renderer::DamageTree
         if (!geo)
             return;
         if (sg->type() == QSGNode::GeometryNodeType) {
+            geo->setFullyOpaque(false);
             if (!syncTypedOpaque(sg, geo, inheritedOpacity))
                 geo->setFullyOpaque(qsgGeometryIsOpaque(sg, inheritedOpacity));
             return;
