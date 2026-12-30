@@ -10,7 +10,8 @@
  * accepted without a protocol error, the test reads the production
  * WXdgToplevelSurface's tag back over the server bridge
  * (WXdgToplevelSurface::tag(), which WXdgToplevelTagManagerV1 populates via
- * setTag()) and verifies it equals the string the client set.
+ * setTag()) and verifies it equals the string the client set. Retagging the
+ * mapped window as a candidate panel also tests the interactive resize policy.
  */
 
 #include "wayland-xdg-toplevel-tag-v1.h"
@@ -23,6 +24,35 @@
 #include <errno.h>
 
 static const char *const TEST_TAG = "treeland-tag-test";
+
+static int test_candidate_panel_resize(struct client_connection *conn,
+                                       const struct xdg_toplevel_client *tc,
+                                       struct xdg_toplevel_tag_manager_v1 *manager)
+{
+	struct wl_region *empty = wl_compositor_create_region(tc->compositor);
+	if (!empty) {
+		TEST_ERROR("xdg-toplevel-tag: failed to create an empty input region");
+		return 0;
+	}
+	wl_surface_set_input_region(tc->surface, empty);
+	wl_region_destroy(empty);
+	xdg_toplevel_tag_manager_v1_set_toplevel_tag(
+		manager, tc->toplevel, "org.deepin.treeland.im-candidate-panel");
+	wl_surface_commit(tc->surface);
+
+	struct xdg_toplevel_tag_server_state server = { 0 };
+	if (wl_display_roundtrip(conn->display) < 0
+	    || !invoke_on_server_thread(xdg_toplevel_tag_read_server_state, &server)
+	    || !server.valid || !server.candidate_panel) {
+		TEST_ERROR("xdg-toplevel-tag: mapped toplevel did not become a candidate panel");
+		return 0;
+	}
+	if (server.is_resizable || server.has_resize_capability) {
+		TEST_ERROR("xdg-toplevel-tag: candidate panel still allows interactive resize");
+		return 0;
+	}
+	return 1;
+}
 
 int protocol_test_run(const char *socket_name) {
 	struct client_connection conn;
@@ -69,6 +99,11 @@ int protocol_test_run(const char *socket_name) {
 		failed = 1;
 	} else if (strcmp(server.tag, TEST_TAG) != 0) {
 		TEST_ERROR("xdg-toplevel-tag: real tag \"%s\" != \"%s\"\n", server.tag, TEST_TAG);
+		failed = 1;
+	} else if (server.candidate_panel || !server.is_resizable || !server.has_resize_capability) {
+		TEST_ERROR("xdg-toplevel-tag: ordinary mapped toplevel should allow interactive resize");
+		failed = 1;
+	} else if (!test_candidate_panel_resize(&conn, &tc, manager)) {
 		failed = 1;
 	}
 
