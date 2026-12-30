@@ -155,7 +155,7 @@ private:
     void onLogStreamIdleTimeout();
     void collectSurfaceInfos(QList<WindowInfo> &infos,
                              SurfaceWrapper *surface,
-                             int layer,
+                             StackingLayer band,
                              int z) const;
     WindowInfo buildWindowInfo(SurfaceWrapper *surface,
                                int layer,

@@ -1,8 +1,8 @@
 # Treeland 表面堆叠、可见性与根级 UI 架构
 
-> 日期：2026-12-24  
+> 日期：2026-12-30  
 > 状态：当前实现设计说明（描述现有行为与内部模型，不包含迁移计划）  
-> 覆盖提交：`099854474` → `53c9234f7`（表面堆叠架构重构的 16 个提交）  
+> 覆盖范围：表面堆叠架构重构与后续策略/排布/生命周期硬化演进（见第 13 节）  
 > 第 2 节的设计目标、非目标、约束与取舍合并自原《窗口堆叠与容器解耦设计》。
 
 ## 如何阅读本文
@@ -12,7 +12,7 @@
 - **要改可见性、锁屏或输入**：看第 6 节。
 - **要改 layer-shell、输出或热插拔**：看第 7 节。
 - **要加根级 UI 或排查线上问题**：看第 8、11 节。
-- **想了解 16 个提交各自做了什么**：直接跳到第 13 节。
+- **想了解各阶段演进脉络**：直接跳到第 13 节。
 
 ---
 
@@ -267,14 +267,15 @@ int stackingZ(StackingLayer layer, int subOffset = 0); // Unset 返回 0；其�
 | 偏移常量 | 值 | 使用点 |
 |---|---:|---|
 | `CaptureMaskZOffset` | 10 | capture mask 及其子树（`Capture` 层内，位于 `CaptureSourceSelector` 之上） |
-| `LockScreenLoginViewZOffset` | 10 | 登录视图宿主，盖住锁屏 wrapper |
+| `LockScreenSurfaceZOffset` | -10 | 锁屏 `WSessionLockSurface` wrapper（`LockScreen` 层内，位于 `LockScreenRoot` 之下） |
+| `LockScreenLoginViewZOffset` | 10 | 登录视图宿主，盖住锁屏 wrapper 与 `LockScreenRoot` |
 | `DockPreviewZOffset` | 10 | 每 session 的 `DockPreview` |
 | `LayerTopMenuBarZOffset` | 10 | 每个 `Output` 的调试菜单栏 |
 
 每个 band 预留 100 个 z 值，子槽位只使用其中很小的偏移；band 之间不会重叠。
 
 ```text
-同一 band 内的 z 值预算（以 +10 子槽位为例）：
+同一 band 内的 z 值预算（以 ±10 子槽位为例）：
 
   LayerTop   900 ─┬─ 900   LayerTop 主层（面板、Dock）
                   ├─ 910   LayerTopMenuBar（每个 Output 的调试菜单栏，+10）
@@ -285,6 +286,9 @@ int stackingZ(StackingLayer layer, int subOffset = 0); // Unset 返回 0；其�
   Capture   1200 ─┬─ 1200  CaptureSourceSelector 主层
                   ├─ 1210  capture mask 及其子树（+10）
                   └─ ...
+  LockScreen 1300 ─┬─ 1290  WSessionLockSurface wrapper（-10）
+                   ├─ 1300  LockScreenRoot 根宿主（0）
+                   └─ 1310  LockScreenLoginView 登录视图宿主（+10）
 ```
 
 ### 4.3 层级派生：`deriveStackingLayer()`
@@ -457,7 +461,7 @@ StackingUpdateBlocker（可嵌套，RAII）
         │  3. 若没有未结束的 blocker，立即触发 flush
         ▼  最外层析构 → end() → flush()
 StackingUpdateTransaction::flush()
-        │  - 最多 8 轮重入 pass；超过则断言并清空 pending
+        │  - 最多 8 轮重入 pass；超限后保留 pending 并经溢出回调异步重驱
         │  - 每轮取出脏 band + fullDirty 标志，flushCount++
         ▼
 RootSurfaceContainer::onFlushStackingUpdates()
@@ -529,11 +533,11 @@ Outer blocker end              depth=0   → flush 一次
 ```text
 visible = !aboutToRemove
        && renderingEnabled
-       && !(hiddenByWorkspace && !showOnAllWorkspace)
-       && !minimized
+       && !(hiddenByWorkspace && !showOnAllWorkspace && !previewing)
+       && !(minimized && !previewing)
        && (mapped || splashVisible)
        && socketEnabled
-       && !hiddenByShowDesk
+       && !(hiddenByShowDesk && !previewing)
        && !confirmHideByLockScreen
        && !hiddenByLockScreen
        && hasInputPopupParent
@@ -542,16 +546,16 @@ visible = !aboutToRemove
 所有条件同时为真才可见：
 
 ```text
-aboutToRemove == false ──────────────────────┐
-renderingEnabled == true ────────────────────┤
-!(hiddenByWorkspace && !showOnAllWorkspace) ──┤
-!minimized ──────────────────────────────────┤
-mapped || splashVisible ─────────────────────┤
-socketEnabled ───────────────────────────────┼── AND ──> expectedVisible()
-!hiddenByShowDesk ───────────────────────────┤
-!confirmHideByLockScreen ────────────────────┤
-!hiddenByLockScreen ─────────────────────────┤
-hasInputPopupParent ─────────────────────────┘
+aboutToRemove == false ─────────────────────────────────┐
+renderingEnabled == true ───────────────────────────────┤
+!(hiddenByWorkspace && !showOnAllWorkspace && !previewing) ┤
+!(minimized && !previewing) ────────────────────────────┤
+mapped || splashVisible ────────────────────────────────┤
+socketEnabled ──────────────────────────────────────────┼── AND ──> expectedVisible()
+!(hiddenByShowDesk && !previewing) ─────────────────────┤
+!confirmHideByLockScreen ───────────────────────────────┤
+!hiddenByLockScreen ────────────────────────────────────┤
+hasInputPopupParent ────────────────────────────────────┘
 ```
 
 | 输入 | 来源 / 说明 |
@@ -560,6 +564,7 @@ hasInputPopupParent ────────────────────
 | `renderingEnabled` | 会话场景是否渲染该表面 |
 | `mapped` / `splashVisible` | 协议 mapped 状态；预启动 splash 的纯可见状态 |
 | `minimized` | 最小化状态 |
+| `previewing` | 任务栏悬停预览：仅旁路 `hiddenByWorkspace`、`minimized` 与 `hiddenByShowDesk` 三项，绝不旁路锁屏、非活跃会话或禁用 socket |
 | `hiddenByWorkspace` | 由 coordinator 按工作区 model 可见性写入的**潜在隐藏状态** |
 | `showOnAllWorkspace` | 显式跨工作区标志或 `workspaceId == ShowOnAllWorkspaceId` |
 | `hiddenByShowDesk` | 显示桌面隐藏标志（`true` = 被 show-desktop 隐藏） |
@@ -586,15 +591,24 @@ workspaceId == -1         → false（不归属具体工作区）
 
 关键点是：`hiddenByWorkspace` 是**潜在隐藏状态**，`showOnAllWorkspace` 为 true 时不会被清零，只是在可见性公式里被 `!(hiddenByWorkspace && !showOnAllWorkspace)` 覆盖。这样关闭 `showOnAllWorkspace` 后，位于隐藏工作区的表面会立即恢复隐藏，不需要重新计算模型状态。
 
-`showOnAllWorkspace()` 不再按类型/角色做特判，而是读取显式存储的 `m_showOnAllWorkspace`（并兼容 `workspaceId == ShowOnAllWorkspaceId`）。写入点：
+`showOnAllWorkspace()` 读取缓存标志 `m_showOnAllWorkspace`，由纯函数 `computeShowOnAllWorkspace()` 计算并经 `updateShowOnAllWorkspace()` 在相关输入变化时统一刷新：
+
+```text
+m_showOnAllWorkspace = (workspaceId == ShowOnAllWorkspaceId)
+                     || m_type == Layer || m_type == XdgPopup || m_type == InputPopup
+                     || m_isIMCandidatePanel || m_isSnapMask || m_isCaptureMask
+                     || m_surfaceRole == PrivilegedOverlay
+```
+
+关键刷新入口：
 
 | 入口 | 行为 |
 |---|---|
-| `SurfaceWrapper::setup()` / `convertToNormalSurface()` | `Layer`、`XdgPopup`、`InputPopup` 等场景级表面设为 true |
-| `setSurfaceRole(role)` | 按 `role == PrivilegedOverlay` 设置；角色变化时同步更新 |
-| `setIMCandidatePanel(bool)` | 标志设为参数值；提升为 IM 面板时强制 `skipSwitcher` / `skipMutiTaskView`，并记住哪些 skip 标志是本次强制修改的，取消提升时只恢复这些 skip 标志 |
-| `setSnapMask(bool)` | 标志设为参数值 |
-| `setCaptureMask(bool)` | 标志设为参数值，因此截图蒙版可独立跨工作区保留（不依赖类型特判） |
+| `SurfaceWrapper::setup()` / `convertToNormalSurface()` / `setWorkspaceId()` | 调用 `updateShowOnAllWorkspace()` 重算并按需发 `showOnAllWorkspaceChanged()` |
+| `setSurfaceRole(role)` | 角色切换后调用 `updateShowOnAllWorkspace()`，不会误覆盖 IM/遮罩/Layer/Popup 共享的跨工作区语义 |
+| `setIMCandidatePanel(bool)` | 更新标志并调用 `updateShowOnAllWorkspace()`；提升为 IM 面板时强制 `skipSwitcher` / `skipMutiTaskView`，取消提升时只恢复本次强制修改的 skip 标志 |
+| `setSnapMask(bool)` | 更新标志并调用 `updateShowOnAllWorkspace()` |
+| `setCaptureMask(bool)` | 更新标志、调用 `updateShowOnAllWorkspace()` 并显式 `updateVisible()` |
 
 其他收尾行为：
 
@@ -612,7 +626,7 @@ workspaceId == -1         → false（不归属具体工作区）
 | layer-shell surface | 隐藏 = `lockScreenActive` | `LayerMappedChannel` | `setHideByLockScreen()`：同时影响 mapped/confirm 状态、`suspendAnimations()` 与 `onMappedChanged()` |
 | LockScreen surface | 隐藏 = `!lockScreenUiVisible` | `PureFlag` | `setHiddenByLockScreen()`：只改纯可见标志 |
 | PrivilegedOverlay | 始终不隐藏 | `PureFlag` | `hide = false`（`isLockScreenExempt()` 还会兜底） |
-| 其他表面 | 隐藏 = `lockScreenActive` | `PureFlag` | 只改纯可见标志，不触碰 mapped/动画状态 |
+| 其他表面 | 隐藏 = `lockScreenActive` | `PureFlag` | 只改纯可见标志，不触碰 mapped/焦点历史；但会调用 `suspendAnimations()` 退役根级辅助项，并在锁屏期间通过 `auxiliaryItemsSuppressed()` 抑制新建动画，解锁后按 `m_coverVisibleBeforeLock` 恢复封面显隐 |
 
 ```text
 锁屏状态变化（策略输入）
@@ -781,7 +795,7 @@ layerArrangeKeyLess(A, B):
 
 - `markSessionOutput()` / `markOutput()`：用 `QList<QPointer<QObject>>` 去重记录脏对象；没有 blocker 时立即 flush；
 - blocker 期间只记录，最外层析构时同步 flush；
-- 最多 `kMaxFlushPasses = 8` 轮重入 flush，超过后清空 pending 并置 `exceededMaxPasses()`，协调器打印告警；
+- 最多 `kMaxFlushPasses = 8` 轮重入 flush，超限后保留 pending 并经 `Qt::QueuedConnection` 溢出回调异步重驱；连续溢出达 `kMaxConsecutiveOverflows = 8` 后停止自动重试并输出 `qCCritical(lcTlOutput)`，防止事件循环空转（仅在 `!hasPendingWork()` 真正收敛时重置计数）；
 - `discardOutput()` 移除即将销毁的 output 及其所有 session 的 `SessionOutput` 脏项；
 - `shutdown()` 清空 dirty 并拒绝后续调度（`scheduleArrange()` / `scheduleArrangeOutput()` 直接返回）。
 
@@ -983,8 +997,8 @@ JSON 输出在 `getRootUiItems()` 成功时插入 `rootUiItems` 数组；RPC 失
 
 - `StackingOrder: ignoring parent constraint where child is in a lower band than parent`：父子约束因跨层无法满足，子项被当作本层根；已按组合去重，不会重复刷屏。
 - `StackingOrder: detected cycle in band ...`：约束异常成环，剩余项按 base 顺序防御性输出。
-- `StackingUpdateTransaction::flush`：重入 flush 超过 8 轮，或 `moveAfter/moveBefore` 找不到目标。
-- `LayerShellArrangeCoordinator exceeded max flush passes`：排列重入超过 8 轮，pending 被清空。
+- `StackingUpdateTransaction::flush`：单轮重入 flush 超过 8 pass（保留脏项并异步重驱），或 `moveAfter/moveBefore` 找不到目标。
+- `LayerShellArrangeCoordinator exceeded max flush passes` / `hit consecutive overflow limit`：排列重入超过 8 pass（保留脏项并异步重驱，连续溢出达 `kMaxConsecutiveOverflows = 8` 时停止自动重试并输出 critical 日志）。
 
 可通过 `treeland-debug log treeland.surface debug` 打开表面日志，`treeland-debug log treeland.output debug` 打开输出/排列日志；运行时日志规则不写盘，重启失效。
 
@@ -1012,41 +1026,38 @@ ctest --preset ci -R "test_stacking_order|test_surface_policy|test_layer_shell_a
 
 ---
 
-## 13. 重构脉络：最近 16 个提交
+## 13. 演进脉络（按逻辑阶段）
 
-按时间顺序（旧 → 新）列出每个提交的定位与落点：
+整个表面堆叠架构演进分为五个递进阶段（不硬编码短 hash，避免 rebase 后失效）：
 
 ```text
-时间 ─────────────────────────────────────────────────────────────────────────────────────▶
+阶段 1：显式层级 + 场景拍平
+  ├─ 引入 StackingLayer（band * 100）与 deriveStackingLayer() 派生
+  ├─ 移除 SurfaceContainer 空壳、LayerSurfaceContainer 与各类 band 容器
+  └─ RootSurfaceContainer 成为唯一绘制父项，Workspace / LockScreen 退回纯 QObject
 
- ① 显式层级 + 场景拍平        ② 健壮性 + 跨工作区语义        ③ 事务 + 派生模型          ④ 策略 / 排列 / 根级 UI 收口
- 099854474 ── … ── 3c6cf1fc8   7a7f528d1 ── … ── 310ed9a54    57472c72e ── db693316d    cd937eb30 ── … ── 53c9234f7
-       #1 – #6                       #7 – #11                     #12 – #13                 #14 – #16
+阶段 2：堆叠派生模型与事务合并
+  ├─ 拆分为 StackingBaseOrder + StackingConstraints + computeDerivedStackingOrder()
+  ├─ 引入 StackingUpdateTransaction 脏 band 合并与有界重入（溢出保留 pending + 异步重驱）
+  └─ 160 对象 × 1500 步压力测试与 pending 约束/成环防御
 
- 层级显式化，场景从容器树        测试与热插拔回归，语义收口        脏 band 合并，纯函数       纯策略函数、两阶段排布、
- 拍平为唯一 root                                                     派生顺序                   根级 UI 规范表
+阶段 3：统一策略引擎与纯函数派生
+  ├─ 新增 surfacepolicy.h 纯策略函数与 SurfaceRefreshQueue（pass 预算 + 连续溢出重试封顶）
+  ├─ SurfacePolicyCoordinator 集中驱动可见性、锁屏双通道与正交输入门控
+  ├─ showOnAllWorkspace 改为 computeShowOnAllWorkspace() 派生缓存
+  └─ previewing 收口为单一可见性输入，锁屏 PureFlag 同步退役根级辅助项
+
+阶段 4：确定性 Layer-shell 排布与根级 UI 单点真源
+  ├─ LayerArrangeKey（协议层优先 4 级键）+ LayerShellArrangeCoordinator 两阶段同步 flush
+  ├─ LayerArrangeTransaction 保留溢出脏项并增加 kMaxConsecutiveOverflows = 8 重试封顶
+  └─ RootUiSpec / RootUiRegistry 单点驱动 9 个根级 UI 角色的 z 与 treeland-debug 快照
+
+阶段 5：宿主归属收口、审查硬化与测试文档完备
+  ├─ WorkspaceSwitcher 迁入 DesktopEnvironment，并收紧析构期 teardown 顺序
+  ├─ CaptureSourceSelector 追踪 m_maskedSurfaces 防止子表面捕获掩码泄漏
+  ├─ 多会话隔离、热插拔与锁屏 E 级协议测试全面扩展
+  └─ 同步 treeland-debug 线协议（session / layerName / rootUiItems）与架构文档
 ```
-
-| # | 提交 | 主题 | 关键结果 | 对应章节 |
-|---:|---|---|---|---|
-| 1 | `099854474` | feat(surface): add explicit stacking layer order table | 新增 `StackingOrder` 显式分层堆叠表与 parent 链接；用表操作替换 `childItems()` 下标堆叠；`restackSurface()` 只在实际变化时同步 QtQuick 与动画项 | 5.1–5.4 |
-| 2 | `de4463ce7` | feat(surface): step-based global z and derived stacking layer | 引入 `band * 100` 的 `stackingZ()`；`deriveStackingLayer()` 改由正交状态派生；父子 band 级联；移除 popup 临时覆写；动画统一贴近目标 | 4.1–4.3 |
-| 3 | `bb24885dc` | refactor(surface): flatten surface scene and decouple logical containers | `RootSurfaceContainer` 成为唯一绘制父项；删除 `LayerSurfaceContainer` 与各 band 容器；`Workspace`/`LockScreen` 改纯 QObject；桌面 UI 直接挂 root；锁屏隐藏改纯可见标志 | 3.2–3.4 |
-| 4 | `287bf4bb7` | fix(surface): harden shutdown, lock screen, and workspace queries | 退出时先销毁 wrapper；`LockScreen` 析构摘除 root 子项；LoginView 移到 `LockScreen +10`；工作区查询按 active desktop 过滤；transient 跟随父迁移；移除 surface 重置 initialized | 6.4, 9.1–9.2 |
-| 5 | `49cdf2a77` | fix(surface): finish multi-session, lock screen and init-state cleanups | 远程源按 active desktop 过滤；锁屏 surface 显隐归 `LockScreen::setVisible()`；LoginView 跟随 root 尺寸；先销毁 `LockScreenManager` 再销毁 root | 6.4, 9.2 |
-| 6 | `3c6cf1fc8` | refactor(surface): drop SurfaceContainer shell and stale container names | `RootSurfaceContainer` 直接继承 `QQuickItem`；删除空 `SurfaceContainer`；`hasInitialized()` 系列重命名；删除死方法与旧容器命名 | 3.2, 3.4 |
-| 7 | `7a7f528d1` | perf(surface): harden SurfaceListModel order index and StackingOrder hot paths | `orderIndex` 在 wrapper 离表时返回 `-1`；`StackingOrder` 缓存位置索引、懒清理空指针、跳过无子项扫描 | 3.4, 5.6 |
-| 8 | `9eab61751` | test(surface): add stacking stress test and hotplug/lock-screen regressions | 160 对象 × 1500 步随机压力测试，修复父组连续性缺口；扩展热插拔、锁屏期新窗口、session-isolation、特权 overlay 协议测试 | 12 |
-| 9 | `f521ae842` | fix(surface): restore StackingOrder parent links and prune pending keys | 拆分自身父链接与子链接清理，避免改父丢子；pending 父键回收；`surfacecontainer.*` 重命名为 `surfacelistmodel.*` | 5.1–5.4 |
-| 10 | `4c6853c5f` | fix(surface): tighten stacking links, lock-screen hiding and UI teardown | `insert/setParent` 拒绝成环；workspace 清理改由 `surfaceAboutToRemove` 驱动；锁屏与工作区隐藏处理统一收口；capture mask 子树保持 `+10`；各桌面 UI 宿主销毁时摘项 | 5.4, 6.4, 8.1, 9.2 |
-| 11 | `310ed9a54` | fix(surface): store show-on-all-workspace flag explicitly | `showOnAllWorkspace` 改为显式标志，覆盖场景级表面与 IM/吸附/截图蒙版提升；IM 强制 skip 标志可恢复；拆分 `expectedVisible()`/`updateVisible()`；按 workspaceId 查找 model | 6.2–6.3 |
-| 12 | `57472c72e` | perf(surface): coalesce stacking band syncs in a transaction | 新增 `StackingUpdateTransaction`：嵌套 blocker、脏 band 合并、最外层同步 flush、有界重入、flush 计数；所有增删/改层/改父/输出移除/锁屏批量刷新接入 | 5.5 |
-| 13 | `db693316d` | refactor(surface): derive stacking order from base order and constraints | 拆分为 `StackingBaseOrder` + `StackingConstraints` + 纯派生函数；懒缓存；pending 约束、跨层 inversion 单次告警、环拒绝；`stackingLayerIndex()` 从层表派生 | 5.1–5.4, 5.6 |
-| 14 | `cd937eb30` | refactor(surface): centralize surface visibility and input policy | 新增 `surfacepolicy.h` 纯函数族；`SurfacePolicyCoordinator` 与 `RefreshBlocker`；`renderingEnabled`/`inputAllowed` 拆分；激活准入接入 `FocusController` | 6.1–6.6 |
-| 15 | `e5fecb49e` | feat(surface): add deterministic layer-shell arrange and root UI registry | `LayerArrangeKey` 确定性排序；`LayerShellArrangeCoordinator` 两阶段事务与 `discardOutput()`；`RootUiSpec`/`RootUiRegistry`；`getRootUiItems()` RPC 与 debug 输出 | 7.1–7.5, 8.1–8.3 |
-| 16 | `53c9234f7` | refactor(surface): remove dead stacking and root UI helpers | 删除未用的锁屏收尾、公开 `flush()`、堆叠查询辅助、`unregisterItem()/prune()`、`StackingDirtyReason`；begin/end 私有化；移除重复 `updateEffectiveEnabled()`；扩展 `clear()` 测试 | 5.5, 6.5, 8.3 |
-
-一句话总结这 16 个提交：**先把层级显式化（1–2），再把场景拍平（3–6），随后补健壮性并固化跨工作区语义（7–11），用事务和派生模型稳定顺序（12–13），最后把可见性/输入与 layer-shell/根级 UI 收口为可测试的策略与规范表（14–16）。**
 
 ---
 
@@ -1081,10 +1092,10 @@ ctest --preset ci -R "test_stacking_order|test_surface_policy|test_layer_shell_a
 | `src/surface/surfacewrapper.h/.cpp` | 表面状态、`stackingLayer()`/`applyStackingLayer()`、可见性/输入字段、堆叠操作入口 |
 | `src/surface/surfacelistmodel.h/.cpp` | `SurfaceListModel` 与过滤模型；`orderIndex` 查堆叠表 |
 | `src/core/focuscontroller.cpp` | 激活与键盘焦点入口，调用 `canActivateSurface()` 准入 |
-| `src/core/shellhandler.cpp/.cpp` | 表面创建注册、QuickOverlay 注册、layer band 更新 |
+| `src/core/shellhandler.h/.cpp` | 表面创建注册、QuickOverlay 注册、layer band 更新 |
 | `src/lockscreen/` | 锁屏根 UI 创建/销毁、显隐联动 |
-| `src/workspace/` | `Workspace` 纯 QObject、工作区模型、切换器注册 |
-| `src/desktop/desktopenvironment.cpp` | 每会话 `DockPreview` 创建与销毁摘项 |
+| `src/workspace/` | `Workspace` 纯 QObject、工作区模型 |
+| `src/desktop/desktopenvironment.h/.cpp` | 每会话 `DockPreview`、`WorkspaceSwitcher` 生命周期管理与桌面 UI 启停 |
 | `src/output/output.cpp` | 输出层表面排列入口、`finishArrangeLayerSurfaces()`、调试菜单栏 |
 | `src/modules/resource/treelandremotesource.cpp` | `getRootUiItems()` 远程调试源 |
 | `tools/treeland-debug/` | `tree` 文本/JSON 输出格式化 |

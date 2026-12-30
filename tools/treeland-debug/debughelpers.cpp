@@ -214,10 +214,9 @@ QString formatRootUiItemLine(const RootUiItemFields &item)
             ? QStringLiteral("[dynamic]")
             : QStringLiteral("[dynamic: %1]").arg(item.anchorNote);
     } else if (item.subOffset != 0) {
-        layerPart = QStringLiteral("layer=%1(%2+%3)")
-                        .arg(item.layerName)
-                        .arg(item.layer)
-                        .arg(item.subOffset);
+        layerPart = item.subOffset > 0
+            ? QStringLiteral("layer=%1(%2+%3)").arg(item.layerName).arg(item.layer).arg(item.subOffset)
+            : QStringLiteral("layer=%1(%2%3)").arg(item.layerName).arg(item.layer).arg(item.subOffset);
     } else {
         layerPart = QStringLiteral("layer=%1(%2)").arg(item.layerName).arg(item.layer);
     }

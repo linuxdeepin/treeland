@@ -56,6 +56,8 @@ static struct wl_surface *lock_surface;
 static struct ext_session_lock_surface_v1 *lock_surface_v1;
 static struct wl_buffer *lock_buffer;
 static struct ext_session_lock_v1 *lock;
+static struct xdg_toplevel_client early_window;
+static struct xdg_toplevel_client late_window;
 
 /* Every observable event the test waits for, and the stage reached for
  * diagnostics. */
@@ -200,8 +202,8 @@ static int read_server_state(struct session_lock_server_state *state) {
 
 static int run(void) {
 	struct session_lock_server_state srv = { 0 };
-	struct xdg_toplevel_client earlyWindow = { 0 };
-	struct xdg_toplevel_client lateWindow = { 0 };
+	memset(&early_window, 0, sizeof(early_window));
+	memset(&late_window, 0, sizeof(late_window));
 
 	/* 1. Reserve a panel area so validGeometry() differs from geometry(): without
 	 *    an exclusive zone the surface-size assertion below would pass trivially. */
@@ -270,7 +272,7 @@ static int run(void) {
 	 *     has to retire that animation item, and a window mapped during the
 	 *     lock could not exercise it (noAnimation() is already true by then). */
 	stage = 25;
-	if (!xdg_toplevel_client_create_with_solid_buffer(&conn, &earlyWindow, 220, 160, 0xff445566u)) {
+	if (!xdg_toplevel_client_create_with_solid_buffer(&conn, &early_window, 220, 160, 0xff445566u)) {
 		TEST_ERROR("ext-session-lock failure at stage %u: early window map failed\n",
 			stage);
 		return 1;
@@ -306,7 +308,7 @@ static int run(void) {
 	/* 3b. Map an ordinary window while the lock screen is up. It must stay
 	 *     hidden (pure visibility flag), not be refused or unmapped. */
 	stage = 31;
-	if (!xdg_toplevel_client_create_with_solid_buffer(&conn, &lateWindow, 200, 150, 0xff112233u)) {
+	if (!xdg_toplevel_client_create_with_solid_buffer(&conn, &late_window, 200, 150, 0xff112233u)) {
 		TEST_ERROR("ext-session-lock failure at stage %u: late window map failed\n", stage);
 		return 1;
 	}
@@ -516,6 +518,10 @@ static void cleanup(void) {
 	/* Destroy the lock surface before the lock: unlocking destroys the lock's
 	 * surfaces server side, so destroying it afterwards would send a request on
 	 * an already destroyed object and raise a protocol error. */
+	if (late_window.toplevel)
+		xdg_toplevel_client_destroy(&late_window);
+	if (early_window.toplevel)
+		xdg_toplevel_client_destroy(&early_window);
 	if (lock_surface_v1)
 		ext_session_lock_surface_v1_destroy(lock_surface_v1);
 	if (lock) {

@@ -3050,6 +3050,22 @@ void TreelandDebugTest::testFormatRootUiItemLine()
     QVERIFY(edgeLine.contains(QStringLiteral("[dynamic: below draggedSurface]")));
     QVERIFY(edgeLine.contains(QStringLiteral("z=400")));
     QVERIFY(edgeLine.contains(QStringLiteral("hidden")));
+
+    const RootUiItemFields negativeOffset {
+        .role = QStringLiteral("lockSurface"),
+        .layerName = QStringLiteral("lockScreen"),
+        .layer = 1300,
+        .subOffset = -10,
+        .z = 1290,
+        .dynamic = false,
+        .anchorNote = QString(),
+        .visible = true,
+        .geometry = QRectF(0, 0, 1920, 1080),
+        .tag = QString(),
+    };
+    const QString negativeLine = formatRootUiItemLine(negativeOffset);
+    QVERIFY(negativeLine.contains(QStringLiteral("layer=lockScreen(1300-10)")));
+    QVERIFY(!negativeLine.contains(QStringLiteral("+-")));
 }
 
 static int runTerminationSignalCheck()

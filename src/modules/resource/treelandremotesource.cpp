@@ -798,6 +798,12 @@ QPointF TreelandRemoteSource::cursorPosition() const
     return {};
 }
 
+static bool belongsToActiveSession(const SurfaceWrapper *surface,
+                                   const DesktopEnvironment *activeDesktop)
+{
+    return !activeDesktop || !surface->desktop() || surface->desktop() == activeDesktop;
+}
+
 TreelandInfo TreelandRemoteSource::getTreelandInfo()
 {
     noteActivity();
@@ -806,14 +812,17 @@ TreelandInfo TreelandRemoteSource::getTreelandInfo()
     auto mode = WaylandServer::instance()->currentMode();
     info.setCurrentMode(QString::fromUtf8(QMetaEnum::fromType<WaylandServer::CurrentMode>().valueToKey(static_cast<int>(mode))));
 
-    if (auto *root = WaylandServer::instance()->rootSurfaceContainer()) {
+    auto *server = WaylandServer::instance();
+    if (auto *root = server ? server->rootSurfaceContainer() : nullptr) {
+        auto *activeDesktop = server->desktop();
         QList<LayerInfo> layers;
-        // One layer entry per band that currently holds at least one wrapper,
-        // in bottom-to-top order.
-        const auto entries = root->stackingOrder().entries();
+        // One layer entry per band that currently holds at least one wrapper
+        // belonging to the active session, in bottom-to-top order.
+        const auto &entries = root->stackingOrder().entries();
         QList<StackingLayer> seen;
         for (const auto &entry : entries) {
-            if (!entry.item)
+            auto *surface = qobject_cast<SurfaceWrapper *>(entry.item.data());
+            if (!surface || !belongsToActiveSession(surface, activeDesktop))
                 continue;
             if (seen.contains(entry.layer))
                 continue;
@@ -962,22 +971,20 @@ WindowInfo TreelandRemoteSource::buildWindowInfo(SurfaceWrapper *surface,
 
 void TreelandRemoteSource::collectSurfaceInfos(QList<WindowInfo> &infos,
                                                SurfaceWrapper *surface,
-                                               int layer,
+                                               StackingLayer band,
                                                int z) const
 {
-    infos.append(buildWindowInfo(surface, layer, z));
+    const int layerZ = stackingZ(band);
+    auto *server = WaylandServer::instance();
+    auto *activeDesktop = server ? server->desktop() : nullptr;
+    infos.append(buildWindowInfo(surface, layerZ, z));
     const auto subSurfaces = surface->subSurfaces();
     for (auto *child : subSurfaces) {
-        if (child) {
-            collectSurfaceInfos(infos, child, layer, z);
+        if (child && belongsToActiveSession(child, activeDesktop)
+            && child->stackingLayer() == band) {
+            collectSurfaceInfos(infos, child, band, z);
         }
     }
-}
-
-static bool belongsToActiveSession(const SurfaceWrapper *surface,
-                                   const DesktopEnvironment *activeDesktop)
-{
-    return !activeDesktop || !surface->desktop() || surface->desktop() == activeDesktop;
 }
 
 LayerInfo TreelandRemoteSource::buildLayerInfo(StackingLayer band) const
@@ -999,6 +1006,12 @@ LayerInfo TreelandRemoteSource::buildLayerInfo(StackingLayer band) const
         bandSurfaces.append(surface);
     }
 
+    const auto hasSameBandParent = [band, activeDesktop](const SurfaceWrapper *surface) {
+        auto *parent = surface->parentSurface();
+        return parent && belongsToActiveSession(parent, activeDesktop)
+            && parent->stackingLayer() == band;
+    };
+
     // Only Normal groups its members by workspace; the modifier bands
     // (AlwaysOnBottom/AlwaysOnTop/Overlay) and non-workspace bands list flat
     // on the band so no window is dropped from the tree.
@@ -1013,13 +1026,13 @@ LayerInfo TreelandRemoteSource::buildLayerInfo(StackingLayer band) const
             QList<WindowInfo> windows;
             int index = 0;
             for (SurfaceWrapper *surface : bandSurfaces) {
-                if (!surface || surface->parentSurface()
+                if (!surface || hasSameBandParent(surface)
                     || surface->stackingLayer() != band
                     || surface->desktop() != activeDesktop
                     || surface->workspaceId() != workspaceModel->id())
                     continue;
                 grouped.insert(surface);
-                collectSurfaceInfos(windows, surface, layerZ, index++);
+                collectSurfaceInfos(windows, surface, band, index++);
             }
             workspaceInfo.setWindows(windows);
             workspaces.append(workspaceInfo);
@@ -1030,9 +1043,9 @@ LayerInfo TreelandRemoteSource::buildLayerInfo(StackingLayer band) const
     QList<WindowInfo> windows;
     for (int index = 0; index < bandSurfaces.size(); ++index) {
         auto *surface = bandSurfaces.at(index);
-        if (!surface || surface->parentSurface() || grouped.contains(surface))
+        if (!surface || hasSameBandParent(surface) || grouped.contains(surface))
             continue;
-        collectSurfaceInfos(windows, surface, layerZ, index);
+        collectSurfaceInfos(windows, surface, band, index);
     }
     layerInfo.setWindows(windows);
     return layerInfo;
