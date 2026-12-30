@@ -121,7 +121,27 @@ OutputItem {
             clip: true
             anchors.fill: parent
             output: rootOutputItem.output
-            workspace: WaylandServer.workspace.current
+            workspace: WaylandServer.workspace?.current ?? null
+            readonly property var config: workspace?.workspaceManager.config
+            readonly property bool loopPlayback: config?.wallpaperPlayback === "loop"
+            readonly property bool covered: !!config?.wallpaperPauseOnMaximized
+                    && (hasCover(workspace) || hasCover(workspace.workspaceManager.showOnAllWorkspaceModel))
+            play: loopPlayback && !covered
+                  && WaylandServer.currentMode !== WaylandServer.CurrentMode.LockScreen
+            onCoveredChanged: {
+                if (covered)
+                    wallpaper.forcePlay(false)
+            }
+
+            function hasCover(model) {
+                for (const window of model.windows) {
+                    if (window.ownsOutput === rootOutputItem.treelandOutput && window.visible && !window.minimized
+                            && (window.surfaceState === SurfaceWrapper.State.Maximized
+                                || window.surfaceState === SurfaceWrapper.State.Fullscreen))
+                        return true
+                }
+                return false
+            }
 
             readonly property int duration: 1000
             states: [
@@ -212,8 +232,8 @@ OutputItem {
                     }
 
                     wallpaper.state = "Normal"
-                    wallpaper.play = true
-                    wallpaper.slowDown()
+                    if (!wallpaper.loopPlayback && !wallpaper.covered)
+                        wallpaper.slowDown()
                 }
 
                 function onStartLockscreened(output, showAnimation) {
@@ -221,19 +241,7 @@ OutputItem {
                         return;
                     }
 
-                    wallpaper.play = false
                     wallpaper.state = showAnimation ? "ScaleTo1.2" : "ScaleWithoutAnimation"
-                }
-            }
-
-            Connections {
-                target: WaylandServer.config
-                function onWallpaperPlaybackChanged() {
-                    if (GreeterProxy.isLocked) {
-                        return;
-                    }
-
-                    wallpaper.forcePlay(WaylandServer.config.wallpaperPlayback === "loop")
                 }
             }
         }

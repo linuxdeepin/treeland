@@ -18,6 +18,7 @@ class WorkspaceModel : public SurfaceListModel
     friend class MultitaskviewSurfaceModel;
     Q_OBJECT
     Q_PROPERTY(Workspace *workspaceManager READ workspaceManager CONSTANT FINAL)
+    Q_PROPERTY(QList<SurfaceWrapper *> windows READ surfaces NOTIFY windowsChanged FINAL)
     Q_PROPERTY(int id READ id CONSTANT FINAL)
     Q_PROPERTY(QString name READ name WRITE setName NOTIFY nameChanged FINAL)
     Q_PROPERTY(bool visible READ visible WRITE setVisible NOTIFY visibleChanged FINAL)
@@ -71,6 +72,7 @@ public:
 
 Q_SIGNALS:
     void nameChanged();
+    void windowsChanged();
     void indexChanged();
     void visibleChanged();
     void opaqueChanged();

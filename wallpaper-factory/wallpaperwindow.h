@@ -26,12 +26,19 @@ public:
 
     bool loaded();
     void setLoaded(bool loaded);
+    bool pointerTracking() const;
+    void setPointerTracking(bool enabled, bool presses);
+    bool tracksPress() const;
 Q_SIGNALS:
     void sourceChanged();
     void positionChanged(double position);
     void playChanged(bool play);
     void slowDownChanged(uint32_t duration);
     void loadedChanged();
+    void loadFailed();
+    void playbackRateChanged(double rate);
+    void pointerPositionChanged(double x, double y, bool inside);
+    void desktopPressed(double x, double y);
 
 private:
     void initializeShellIntegration();

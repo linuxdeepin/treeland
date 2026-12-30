@@ -10,6 +10,7 @@
 #include "session/sessionswitcher.h"
 #include "session/sessioninputchannel.h"
 #include "session/sessionoutputmanager.h"
+#include "session/session.h"
 #include "modules/foreign-toplevel/foreigntoplevelmanagerv3.h"
 #include "surface/surfacewrapper.h"
 #include "workspace/workspace.h"
@@ -31,7 +32,8 @@ DesktopEnvironment::DesktopEnvironment(TreelandUserConfig *config, Workspace *wo
         std::move(library),
         [runtime]() -> const QList<Output *> & { return runtime->outputs(); },
         [runtime] { return runtime->wallpaperNotifier(); },
-        runtime->shellHandler()->wallpaperShell()
+        runtime->shellHandler()->wallpaperShell(),
+        static_cast<Session *>(parent)->uid()
       }, this))
     , m_switcher(new SessionSwitcher(workspace, runtime->qmlEngine(), runtime, this))
     , m_viewRoot(new QQuickItem(runtime->rootSurfaceContainer()))

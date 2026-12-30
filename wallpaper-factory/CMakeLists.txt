@@ -4,7 +4,7 @@ find_package(PkgConfig REQUIRED)
 find_package(Qt6 REQUIRED COMPONENTS WaylandClient Quick)
 find_package(Dtk6 REQUIRED COMPONENTS Core)
 if(Qt6_VERSION VERSION_GREATER_EQUAL 6.10)
-    find_package(Qt6 REQUIRED COMPONENTS WaylandClientPrivate QuickPrivate)
+    find_package(Qt6 REQUIRED COMPONENTS WaylandClientPrivate QuickPrivate GuiPrivate)
 endif()
 find_package(TreelandProtocols REQUIRED)
 pkg_check_modules(MPV REQUIRED IMPORTED_TARGET mpv)
@@ -37,9 +37,14 @@ qt_add_qml_module(${BIN_NAME}
     wallpaperwindow.cpp
     treelandwallpapernotifierclient.h
     treelandwallpapernotifierclient.cpp
+    shaderpackage.h
+    shaderpackage.cpp
     QML_FILES
     Image.qml
     Video.qml
+    Shader.qml
+    ScenePass.qml
+    ClockFace.qml
 
 )
 
@@ -47,6 +52,7 @@ target_link_libraries(${BIN_NAME}
     PRIVATE
         Qt6::Quick
         Qt6::QuickPrivate
+        Qt6::GuiPrivate
         Qt6::WaylandClient
         Qt6::WaylandClientPrivate
         Dtk6::Core

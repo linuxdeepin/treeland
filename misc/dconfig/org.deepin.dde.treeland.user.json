@@ -445,11 +445,22 @@
         "wallpaperPlayback": {
             "value": "unlock-animation",
             "serial": 0,
-            "flags": [],
+            "flags": ["user-public"],
             "name": "Wallpaper playback",
             "name[zh_CN]": "壁纸播放方式",
-            "description": "How a video wallpaper plays on the desktop. unlock-animation: play only while the lock screen is shown and for a short slow-down after unlocking, then keep the last frame (default). loop: keep playing on the desktop.",
-            "description[zh_CN]": "桌面视频壁纸的播放方式。unlock-animation：仅在锁屏界面及解锁后的短暂减速期间播放，之后停在最后一帧（默认）。loop：在桌面上持续播放。",
+            "description": "How an animated wallpaper plays on the desktop. unlock-animation: play only while the lock screen is shown and for a short slow-down after unlocking, then keep the last frame (default). loop: keep playing on the desktop.",
+            "description[zh_CN]": "桌面动态壁纸的播放方式。unlock-animation：仅在锁屏界面及解锁后的短暂减速期间播放，之后停在最后一帧（默认）。loop：在桌面上持续播放。",
+            "permissions": "readwrite",
+            "visibility": "public"
+        },
+        "wallpaperPauseOnMaximized": {
+            "value": false,
+            "serial": 0,
+            "flags": ["user-public"],
+            "name": "Pause desktop wallpaper for maximized windows",
+            "name[zh_CN]": "应用最大化时暂停桌面壁纸",
+            "description": "Pause desktop wallpaper playback on a display with a visible maximized or fullscreen window. Takes precedence over continuous playback and takes effect immediately.",
+            "description[zh_CN]": "当前工作区内有可见的最大化或全屏窗口时，暂停该屏幕的桌面壁纸。优先于一直播放，立即生效。",
             "permissions": "readwrite",
             "visibility": "public"
         },

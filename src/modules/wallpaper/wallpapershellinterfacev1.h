@@ -12,6 +12,7 @@
 
 WAYLIB_SERVER_USE_NAMESPACE
 
+class WallpaperItem;
 class TreelandWallpaperSurfaceInterfaceV1;
 class TreelandWallpaperShellInterfaceV1Private;
 class TreelandWallpaperShellInterfaceV1 : public QObject , public WServerInterface
@@ -23,7 +24,7 @@ public:
 
     QByteArrayView interfaceName() const override;
 
-    static constexpr int InterfaceVersion = 1;
+    static constexpr int InterfaceVersion = 2;
     QList<QString> producedWallpapers() const;
 
 Q_SIGNALS:
@@ -51,6 +52,7 @@ public:
 
     static TreelandWallpaperSurfaceInterfaceV1 *get(WSurface *surface);
     static TreelandWallpaperSurfaceInterfaceV1 *get(const QString &source);
+    void requestPlayback(const WallpaperItem *item, bool play);
     void setPlay(bool value);
     void slowDown(uint32_t duration = 3000);
     bool wallpaperReady();
@@ -67,5 +69,9 @@ private:
 
 private:
     friend class TreelandWallpaperShellInterfaceV1Private;
+    friend class TreelandWallpaperSurfaceInterfaceV1Private;
+    void setPointerTracking(bool enabled);
+    void refreshPointerTracking();
+    void updatePointerPosition(bool press = false);
     std::unique_ptr<TreelandWallpaperSurfaceInterfaceV1Private> d;
 };

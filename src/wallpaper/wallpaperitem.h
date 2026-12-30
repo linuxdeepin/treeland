@@ -72,7 +72,6 @@ public:
     void setNewWorkspacePreview(bool preview);
 
     Q_INVOKABLE void slowDown();
-    static bool desktopLoopPlayback();
     void updateSurface();
 
 Q_SIGNALS:
@@ -100,6 +99,7 @@ private:
     enum WallpaperRole m_wallpaperRole = Desktop;
     enum WallpaperState m_state = Normal;
     QString m_source;
+    QPointer<TreelandWallpaperSurfaceInterfaceV1> m_playbackSurface;
     bool m_play = true;
     bool m_newWorkspacePreview = false;
 };

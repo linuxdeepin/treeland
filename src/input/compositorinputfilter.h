@@ -45,6 +45,7 @@ public:
 
 Q_SIGNALS:
     void modifierKeyReleased(QKeyEvent *event);
+    void desktopPressed();
 
 private:
     void trackSeat(WSeat *seat);
@@ -58,6 +59,7 @@ private:
     bool unacceptedEvent(WSeat *seat, QWindow *window, QInputEvent *event) override;
     bool doGesture(QInputEvent *event);
     void handleLeftButtonStateChanged(const QInputEvent *event);
+    void notifyDesktopPress(WSeat *seat, WSurface *watched, QInputEvent *event);
     void handleWhellValueChanged(const QInputEvent *event);
 
 private:

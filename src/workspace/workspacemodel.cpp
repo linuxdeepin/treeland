@@ -14,6 +14,8 @@ WorkspaceModel::WorkspaceModel(QObject *parent,
     , m_id(id)
     , m_activedSurfaceHistory(activedSurfaceHistory)
 {
+    connect(this, &SurfaceListModel::surfaceAdded, this, &WorkspaceModel::windowsChanged);
+    connect(this, &SurfaceListModel::surfaceRemoved, this, &WorkspaceModel::windowsChanged);
 }
 
 QString WorkspaceModel::name() const

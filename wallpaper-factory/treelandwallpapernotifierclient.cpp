@@ -4,11 +4,12 @@
 #include "loggings.h"
 #include "treelandwallpapernotifierclient.h"
 #include "mpvvideoitem.h"
+#include "shaderpackage.h"
 #include "wallpaperwindow.h"
 
 #include <private/qquickanimatedimage_p.h>
 
-#define TREELANDWALLPAPERPRODUCEV1VERSION 1
+#define TREELANDWALLPAPERPRODUCEV1VERSION 2
 #define WALLPAPERSOURCE "wallpaperSource"
 
 static QSize maxScreenSize()
@@ -72,6 +73,28 @@ void TreelandWallpaperNotifierClientV1::instantiate()
     initialize();
 }
 
+static void loadShader(QQuickView *view, WallpaperWindow *window)
+{
+    const auto package = ShaderPackage::load(window->source());
+    if (package) {
+        window->setPointerTracking(package->tracksPointer, package->tracksPress);
+        view->setInitialProperties({
+            { "controls", QVariant::fromValue(window) },
+            { "layers", package->layers },
+        });
+        view->loadFromModule("com.treeland.wallfactory", "Shader");
+    }
+
+    QObject::connect(view, &QQuickWindow::frameSwapped, window, [view, window] {
+        if (view->rootObject() && view->rootObject()->property("valid").toBool()) {
+            window->setLoaded(true);
+        } else {
+            qCWarning(WALLPAPER) << "Unable to render shader wallpaper package" << window->source();
+            Q_EMIT window->loadFailed();
+        }
+    }, Qt::SingleShotConnection);
+}
+
 void TreelandWallpaperNotifierClientV1::treeland_wallpaper_notifier_v1_add(uint32_t source_type, const QString &file_source)
 {
     for (auto window : std::as_const(m_windows)) {
@@ -129,6 +152,10 @@ void TreelandWallpaperNotifierClientV1::treeland_wallpaper_notifier_v1_add(uint3
         break;
     }
 
+    case wallpaper_source_type_shader:
+        loadShader(wallpaperWindow, window);
+        break;
+
     default:
         qCCritical(WALLPAPER) << "Unsupported wallpaper source type:"
                               << source_type;
@@ -140,6 +167,9 @@ void TreelandWallpaperNotifierClientV1::treeland_wallpaper_notifier_v1_add(uint3
     wallpaperWindow->resize(maxScreenSize());
     wallpaperWindow->show();
     m_windows.append(wallpaperWindow);
+    if (source_type == wallpaper_source_type_shader)
+        return;
+
     connect(window,
             &WallpaperWindow::playChanged,
             this,

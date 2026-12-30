@@ -262,6 +262,17 @@ bool CompositorInputFilter::beforeDisposeEvent(WSeat *seat, QWindow *targetWindo
     return false;
 }
 
+void CompositorInputFilter::notifyDesktopPress(WSeat *seat, WSurface *watched, QInputEvent *event)
+{
+    if (event->type() != QEvent::MouseButtonPress
+        || static_cast<QMouseEvent *>(event)->button() != Qt::LeftButton
+        || !m_context->normal() || seat != m_context->primarySeat())
+        return;
+
+    if (auto *target = m_context->surface(watched); target && target->isDesktop())
+        Q_EMIT desktopPressed();
+}
+
 bool CompositorInputFilter::afterHandleEvent(WSeat *seat,
                               WSurface *watched,
                               QObject *surfaceItem,
@@ -273,6 +284,8 @@ bool CompositorInputFilter::afterHandleEvent(WSeat *seat,
 
     if (!m_context->available())
         return false;
+
+    notifyDesktopPress(seat, watched, event);
 
     // ScrollBegin is also a begin event, but scrolling must preserve keyboard focus.
     if (event->type() != QEvent::Wheel && event->isSinglePointEvent()

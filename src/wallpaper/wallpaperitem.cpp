@@ -10,8 +10,6 @@
 #include "wallpaper/wallpapermanager.h"
 #include "workspace.h"
 #include "shellhandler.h"
-#include "greeterproxy.h"
-#include "treelanduserconfig.hpp"
 
 #include <woutputitem.h>
 #include <woutput.h>
@@ -50,7 +48,11 @@ WallpaperItem::WallpaperItem(QQuickItem *parent, bool autoUpdate)
     }
 }
 
-WallpaperItem::~WallpaperItem() = default;
+WallpaperItem::~WallpaperItem()
+{
+    if (m_playbackSurface && m_play)
+        m_playbackSurface->requestPlayback(this, false);
+}
 
 WorkspaceModel *WallpaperItem::workspace()
 {
@@ -131,34 +133,18 @@ bool WallpaperItem::play() const
 
 void WallpaperItem::setPlay(bool value)
 {
-    TreelandWallpaperSurfaceInterfaceV1 *interface =
-        TreelandWallpaperSurfaceInterfaceV1::get(source());
-    if (!interface) {
-        return;
+    if (m_playbackSurface)
+        m_playbackSurface->requestPlayback(this, value);
+    if (m_play != value) {
+        m_play = value;
+        Q_EMIT playChanged();
     }
-    interface->setPlay(value);
-    m_play = value;
-    Q_EMIT playChanged();
-}
-
-bool WallpaperItem::desktopLoopPlayback()
-{
-    auto *config = WaylandServer::instance()->config();
-    return config && config->wallpaperPlayback() == QStringLiteral("loop");
 }
 
 void WallpaperItem::slowDown()
 {
-    if (wallpaperRole() == Desktop && desktopLoopPlayback())
-        return;
-
-    TreelandWallpaperSurfaceInterfaceV1 *interface =
-        TreelandWallpaperSurfaceInterfaceV1::get(source());
-    if (!interface) {
-        return;
-    }
-
-    interface->slowDown();
+    if (m_playbackSurface)
+        m_playbackSurface->slowDown();
 }
 
 bool WallpaperItem::newWorkspacePreview() const
@@ -238,13 +224,19 @@ void WallpaperItem::updateSurface()
         if (source == m_source && surface() == interface->wSurface())
             return;
         setWallpaperSurface(interface);
-        if (!WaylandServer::instance()->m_greeterProxy->isLocked())
-            setPlay(desktopLoopPlayback());
     }
 }
 
 void WallpaperItem::setWallpaperSurface(TreelandWallpaperSurfaceInterfaceV1 *interface)
 {
+    // Workspace thumbnails share the surface, but only the output and greeter
+    // slots decide whether it should produce frames.
+    if (!m_autoUpdate && m_playbackSurface != interface) {
+        if (m_playbackSurface && m_play)
+            m_playbackSurface->requestPlayback(this, false);
+        m_playbackSurface = interface;
+        interface->requestPlayback(this, m_play);
+    }
     m_source = interface->source();
     auto *surface = interface->wSurface();
     setSurface(surface);

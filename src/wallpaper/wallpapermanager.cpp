@@ -4,6 +4,7 @@
 #include <optional>
 #include <utility>
 #include "wallpapermanager.h"
+#include "wallpaperlauncher.h"
 #include "dconfig/dconfigmanager.h"
 #include "workspace.h"
 #include "modules/wallpaper/wallpapernotifierinterfacev1.h"
@@ -14,6 +15,7 @@
 #include <QMimeDatabase>
 #include <QMimeType>
 #include <QFileInfo>
+#include <QSet>
 
 #define DEFAULT_WALLPAPER "/usr/share/wallpapers/deepin/deepin-default.jpg"
 
@@ -55,7 +57,14 @@ static void applyDefaultWallpaper(const QString &defaultBackground,
     }
 }
 
-static std::optional<QList<WallpaperOutputConfig>> parseWallpaperConfig(const QString &json)
+static bool validShaderManifest(const QString &source, uint ownerUid)
+{
+    const QFileInfo manifest(source);
+    return manifest.isAbsolute() && manifest.isFile() && manifest.isReadable()
+        && manifest.ownerId() == ownerUid;
+}
+
+static std::optional<QList<WallpaperOutputConfig>> parseWallpaperConfig(const QString &json, uint ownerUid)
 {
     const auto document = QJsonDocument::fromJson(json.toUtf8());
     if (!document.isArray())
@@ -64,8 +73,19 @@ static std::optional<QList<WallpaperOutputConfig>> parseWallpaperConfig(const QS
     const auto entries = document.array();
     QList<WallpaperOutputConfig> outputs;
     outputs.reserve(entries.size());
-    for (const auto &entry : entries)
-        outputs.append(WallpaperOutputConfig::fromJson(entry.toObject()));
+    const auto validate = [ownerUid](QString &source, TreelandWallpaperInterfaceV1::WallpaperType &type) {
+        if (type == TreelandWallpaperInterfaceV1::Shader && !validShaderManifest(source, ownerUid)) {
+            source = DEFAULT_WALLPAPER;
+            type = TreelandWallpaperInterfaceV1::Image;
+        }
+    };
+    for (const auto &entry : entries) {
+        auto output = WallpaperOutputConfig::fromJson(entry.toObject());
+        validate(output.lockscreenWallpaper, output.lockScreenWallpapertype);
+        for (auto &workspace : output.workspaces)
+            validate(workspace.desktopWallpaper, workspace.desktopWallpapertype);
+        outputs.append(std::move(output));
+    }
     return outputs;
 }
 
@@ -85,6 +105,8 @@ WallpaperManager::WallpaperManager(TreelandUserConfig *config, Workspace *worksp
             this, &WallpaperManager::loadWallpaperConfig);
     connect(m_config, &TreelandUserConfig::configInitializeFailed,
             this, &WallpaperManager::loadWallpaperConfig);
+    connect(m_services.factory, &TreelandWallpaperShellInterfaceV1::wallpaperSurfaceAdded,
+            this, &WallpaperManager::watchShaderSurface);
 }
 
 void WallpaperManager::refresh()
@@ -129,7 +151,7 @@ void WallpaperManager::loadWallpaperConfig()
     const auto json = m_config->wallpaperConfig();
     if (json.isEmpty()) {
         defaultWallpaperConfig();
-    } else if (auto outputs = parseWallpaperConfig(json)) {
+    } else if (auto outputs = parseWallpaperConfig(json, m_services.ownerUid)) {
         m_wallpaperConfig = std::move(*outputs);
         for (auto &outputConfig : m_wallpaperConfig)
             ensureWorkspaceConfigs(outputConfig, resolveWallpaperInfo(outputConfig));
@@ -259,13 +281,13 @@ QString WallpaperManager::wallpaperConfigToJsonString()
         doc.toJson(QJsonDocument::Indented));
 }
 
-void WallpaperManager::setOutputWallpaper(wlr_output *output, [[maybe_unused]] int workspaceIndex, const QString &fileSource, TreelandWallpaperInterfaceV1::WallpaperRoles roles, TreelandWallpaperInterfaceV1::WallpaperType type)
+void WallpaperManager::setOutputWallpaper(wlr_output *output, int workspaceIndex, const QString &fileSource, TreelandWallpaperInterfaceV1::WallpaperRoles roles, TreelandWallpaperInterfaceV1::WallpaperType type)
 {
     bool update = false;
     for (WallpaperOutputConfig &outputConfig : m_wallpaperConfig) {
         if (outputConfig.outputName == Output::getOutputId(output)) {
             if (roles.testFlag(TreelandWallpaperInterfaceV1::Lockscreen)) {
-                if (outputConfig.lockscreenWallpaper != fileSource) {
+                if (outputConfig.lockscreenWallpaper != fileSource || outputConfig.lockScreenWallpapertype != type) {
                     update = true;
                     outputConfig.lockscreenWallpaper = fileSource;
                     outputConfig.lockScreenWallpapertype = type;
@@ -274,7 +296,9 @@ void WallpaperManager::setOutputWallpaper(wlr_output *output, [[maybe_unused]] i
 
             if (roles.testFlag(TreelandWallpaperInterfaceV1::Desktop)) {
                 for (WallpaperWorkspaceConfig &workspaceConfig : outputConfig.workspaces) {
-                    if (workspaceConfig.desktopWallpaper != fileSource) {
+                    if (type == TreelandWallpaperInterfaceV1::Shader && workspaceConfig.workspaceId != workspaceIndex)
+                        continue;
+                    if (workspaceConfig.desktopWallpaper != fileSource || workspaceConfig.desktopWallpapertype != type) {
                         update = true;
                         workspaceConfig.desktopWallpaper = fileSource;
                         workspaceConfig.desktopWallpapertype = type;
@@ -317,6 +341,11 @@ QMap<QString, TreelandWallpaperInterfaceV1::WallpaperType> WallpaperManager::glo
         }
     }
 
+    for (const auto &pending : std::as_const(m_pendingShaders)) {
+        if (pending.output && pending.output->handle() != excludedOutput
+            && (pending.workspace || pending.roles.testFlag(TreelandWallpaperInterfaceV1::Lockscreen)))
+            wallpapers.insert(pending.source, TreelandWallpaperInterfaceV1::Shader);
+    }
     return wallpapers;
 }
 
@@ -497,15 +526,31 @@ QString WallpaperManager::currentWorkspaceWallpaper(WOutput *output)
     return desktopWallpaper(output, m_workspace->current());
 }
 
+bool WallpaperManager::hasCurrentShader(WOutput *output, const QString &source) const
+{
+    const auto id = Output::getOutputId(output->handle());
+    for (const auto &config : m_wallpaperConfig) {
+        if (config.outputName != id)
+            continue;
+        for (const auto &entry : config.workspaces) {
+            if (entry.workspaceId == m_workspace->currentIndex())
+                return entry.desktopWallpapertype == TreelandWallpaperInterfaceV1::Shader
+                    && entry.desktopWallpaper == source;
+        }
+        break;
+    }
+    return false;
+}
+
 QString WallpaperManager::currentLockScreenWallpaper(WOutput *output)
 {
     return getOutputConfig(output->handle()).lockscreenWallpaper;
 }
 
-WallpaperOutputConfig WallpaperManager::currentGreeterWallpaper(const TreelandUserConfig &config, WOutput *output)
+WallpaperOutputConfig WallpaperManager::currentGreeterWallpaper(const TreelandUserConfig &config, WOutput *output, uint ownerUid)
 {
     const auto outputId = Output::getOutputId(output->handle());
-    const auto outputs = parseWallpaperConfig(config.wallpaperConfig()).value_or(QList<WallpaperOutputConfig>{});
+    const auto outputs = parseWallpaperConfig(config.wallpaperConfig(), ownerUid).value_or(QList<WallpaperOutputConfig>{});
     WallpaperOutputConfig fallback{};
     for (const auto &wallpaper : outputs) {
         if (!QFileInfo(wallpaper.lockscreenWallpaper).isReadable()) {
@@ -524,24 +569,6 @@ WallpaperOutputConfig WallpaperManager::currentGreeterWallpaper(const TreelandUs
                           << "from output" << fallback.outputName << "source" << fallback.lockscreenWallpaper
                           << "configured output count" << outputs.size() << "config failed" << config.isInitializeFailed();
     return fallback;
-}
-
-TreelandWallpaperInterfaceV1::WallpaperType WallpaperManager::getWallpaperType(const QString &wallpaper)
-{
-    for (WallpaperOutputConfig outputConfig : std::as_const(m_wallpaperConfig)) {
-        if (outputConfig.lockscreenWallpaper == wallpaper) {
-            return outputConfig.lockScreenWallpapertype;
-        }
-
-        for (WallpaperWorkspaceConfig workspaceConfig : std::as_const(outputConfig.workspaces)) {
-            if (workspaceConfig.desktopWallpaper == wallpaper) {
-                return workspaceConfig.desktopWallpapertype;
-            }
-        }
-    }
-
-    qCCritical(lcTlWallpaper) << "Failed find wallpaper type for" << wallpaper;
-    return TreelandWallpaperInterfaceV1::Image;
 }
 
 void WallpaperManager::onWallpaperAdded(TreelandWallpaperInterfaceV1 *interface)
@@ -564,58 +591,117 @@ void WallpaperManager::onWallpaperAdded(TreelandWallpaperInterfaceV1 *interface)
             break;
         }
     }
-    connect(interface,
-            &TreelandWallpaperInterfaceV1::imageSourceChanged,
-            this,
-            &WallpaperManager::onImageChanged);
-    connect(interface,
-            &TreelandWallpaperInterfaceV1::videoSourceChanged,
-            this,
-            &WallpaperManager::onVideoChanged);
+    connect(interface, &TreelandWallpaperInterfaceV1::sourceChanged,
+            this, &WallpaperManager::onSourceChanged);
 }
 
-void WallpaperManager::onImageChanged(int workspaceIndex, const QString &fileSource, TreelandWallpaperInterfaceV1::WallpaperRoles roles)
+void WallpaperManager::onSourceChanged(int workspaceIndex, const QString &fileSource,
+                                       TreelandWallpaperInterfaceV1::WallpaperRoles roles,
+                                       TreelandWallpaperInterfaceV1::WallpaperType type)
 {
-    TreelandWallpaperInterfaceV1 *interface =
-        static_cast<TreelandWallpaperInterfaceV1 *>(sender());
+    auto *interface = static_cast<TreelandWallpaperInterfaceV1 *>(sender());
     auto *output = interface->wOutput();
     if (!output)
         return;
 
-    QMap<QString, TreelandWallpaperInterfaceV1::WallpaperType> globalWallpapers = globalValidWallpaper();
-    setOutputWallpaper(output->handle(),
-                       workspaceIndex,
-                       fileSource,
-                       roles,
-                       TreelandWallpaperInterfaceV1::Image);
-    if (globalWallpapers.contains(fileSource)) {
-        interface->sendError(fileSource, TreelandWallpaperInterfaceV1::AlreadyUsed);
-        Q_EMIT updateWallpaper();
-    } else {
-        m_services.notifier()->sendAdd(TreelandWallpaperInterfaceV1::Image, fileSource);
+    if (type == TreelandWallpaperInterfaceV1::Shader && !validShaderManifest(fileSource, m_services.ownerUid)) {
+        interface->sendError(fileSource, TreelandWallpaperInterfaceV1::InvalidSource);
+        return;
     }
+    const auto wallpapers = m_services.library(nullptr);
+    const auto existing = wallpapers.constFind(fileSource);
+    if (existing != wallpapers.cend() && existing.value() != type) {
+        interface->sendError(fileSource, TreelandWallpaperInterfaceV1::InvalidSource);
+        return;
+    }
+
+    using Wallpaper = TreelandWallpaperInterfaceV1;
+    auto *workspace = m_workspace->modelAt(workspaceIndex);
+    QSet<QString> superseded;
+    for (auto it = m_pendingShaders.begin(); it != m_pendingShaders.end();) {
+        if (it->output == output) {
+            auto replaced = roles;
+            if (type == Wallpaper::Shader && it->workspace != workspace)
+                replaced.setFlag(Wallpaper::Desktop, false);
+            it->roles &= ~replaced;
+        }
+        if (!it->roles || !it->output || (!it->workspace && !it->roles.testFlag(Wallpaper::Lockscreen))) {
+            superseded.insert(it->source);
+            it = m_pendingShaders.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    if (type == Wallpaper::Shader) {
+        m_pendingShaders.append({fileSource, output, workspace, interface, roles});
+        auto *surface = TreelandWallpaperSurfaceInterfaceV1::get(fileSource);
+        if (surface && WallpaperLauncher::isFactoryClient(surface->client()) && surface->wallpaperReady())
+            finishShader(fileSource, true);
+        else
+            m_services.notifier()->sendAdd(type, fileSource);
+    } else {
+        setOutputWallpaper(output->handle(), workspaceIndex, fileSource, roles, type);
+        if (existing != wallpapers.cend()) {
+            interface->sendError(fileSource, Wallpaper::AlreadyUsed);
+            Q_EMIT updateWallpaper();
+        } else {
+            m_services.notifier()->sendAdd(type, fileSource);
+        }
+    }
+    for (const auto &source : std::as_const(superseded))
+        removeUnusedSource(source);
 }
 
-void WallpaperManager::onVideoChanged(int workspaceIndex, const QString &fileSource, TreelandWallpaperInterfaceV1::WallpaperRoles roles)
+void WallpaperManager::watchShaderSurface(TreelandWallpaperSurfaceInterfaceV1 *surface)
 {
-    TreelandWallpaperInterfaceV1 *interface =
-        static_cast<TreelandWallpaperInterfaceV1 *>(sender());
-    auto *output = interface->wOutput();
-    if (!output)
+    if (!WallpaperLauncher::isFactoryClient(surface->client()))
         return;
+    const auto source = surface->source();
+    connect(surface, &TreelandWallpaperSurfaceInterfaceV1::ready, this,
+            [this, source] { finishShader(source, true); });
+    connect(surface, &TreelandWallpaperSurfaceInterfaceV1::failed, this,
+            [this, source] { finishShader(source, false); });
+}
 
-    QMap<QString, TreelandWallpaperInterfaceV1::WallpaperType> globalWallpapers = globalValidWallpaper();
-    setOutputWallpaper(output->handle(),
-                       workspaceIndex,
-                       fileSource,
-                       roles,
-                       TreelandWallpaperInterfaceV1::Video);
-    if (globalWallpapers.contains(fileSource)) {
-        interface->sendError(fileSource, TreelandWallpaperInterfaceV1::AlreadyUsed);
-        Q_EMIT updateWallpaper();
-    } else {
-        m_services.notifier()->sendAdd(TreelandWallpaperInterfaceV1::Video, fileSource);
+void WallpaperManager::finishShader(const QString &source, bool ready)
+{
+    using Wallpaper = TreelandWallpaperInterfaceV1;
+    bool processed = false;
+    for (auto it = m_pendingShaders.begin(); it != m_pendingShaders.end();) {
+        if (it->source != source) {
+            ++it;
+            continue;
+        }
+        processed = true;
+        const auto pending = *it;
+        it = m_pendingShaders.erase(it);
+        if (!ready || !pending.output) {
+            if (pending.requester)
+                pending.requester->sendError(source, Wallpaper::InvalidSource);
+            continue;
+        }
+
+        int index = 0;
+        while (index < m_workspace->count() && m_workspace->modelAt(index) != pending.workspace)
+            ++index;
+        auto roles = pending.roles;
+        if (index == m_workspace->count())
+            roles.setFlag(Wallpaper::Desktop, false);
+        if (!roles)
+            continue;
+        setOutputWallpaper(pending.output->handle(), index, source, roles, Wallpaper::Shader);
+        if (pending.requester)
+            pending.requester->sendChanged(roles, Wallpaper::Shader, source);
     }
+    if (processed)
+        removeUnusedSource(source);
+}
+
+void WallpaperManager::removeUnusedSource(const QString &source)
+{
+    if (!m_services.library(nullptr).contains(source))
+        m_services.notifier()->sendRemove(source);
 }
 
 void WallpaperManager::handleWallpaperSurfaceAdded([[maybe_unused]] TreelandWallpaperSurfaceInterfaceV1 *interface)

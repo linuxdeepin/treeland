@@ -144,6 +144,8 @@ protected:
     void destroy(Resource *resource) override;
     void set_image_source(Resource *resource, const QString &fileSource, uint32_t nativeRole) override;
     void set_video_source(Resource *resource, const QString &fileSource, uint32_t nativeRole) override;
+    void set_shader_source(Resource *resource, const QString &fileSource, uint32_t nativeRole) override;
+    void setSource(const QString &fileSource, uint32_t nativeRole, TreelandWallpaperInterfaceV1::WallpaperType type);
 };
 
 TreelandWallpaperInterfaceV1Private::TreelandWallpaperInterfaceV1Private(TreelandWallpaperInterfaceV1 *_q,
@@ -174,22 +176,41 @@ void TreelandWallpaperInterfaceV1Private::set_image_source([[maybe_unused]] Reso
                                                            const QString &fileSource,
                                                            uint32_t nativeRole)
 {
-    TreelandWallpaperInterfaceV1::WallpaperRoles roles =
-        static_cast<TreelandWallpaperInterfaceV1::WallpaperRoles>(nativeRole);
-    Workspace *workspace = static_cast<TreelandWallpaperManagerInterfaceV1 *>(q->parent())->session()->workspace();
-    Q_ASSERT(workspace);
-    Q_EMIT q->imageSourceChanged(workspace->currentIndex(), fileSource, roles);
+    setSource(fileSource, nativeRole, TreelandWallpaperInterfaceV1::Image);
 }
 
 void TreelandWallpaperInterfaceV1Private::set_video_source([[maybe_unused]] Resource *resource,
                                                            const QString &fileSource,
                                                            uint32_t nativeRole)
 {
-    TreelandWallpaperInterfaceV1::WallpaperRoles roles =
-        static_cast<TreelandWallpaperInterfaceV1::WallpaperRoles>(nativeRole);
-    Workspace *workspace = static_cast<TreelandWallpaperManagerInterfaceV1 *>(q->parent())->session()->workspace();
-    Q_ASSERT(workspace);
-    Q_EMIT q->videoSourceChanged(workspace->currentIndex(), fileSource, roles);
+    setSource(fileSource, nativeRole, TreelandWallpaperInterfaceV1::Video);
+}
+
+void TreelandWallpaperInterfaceV1Private::set_shader_source(Resource *resource, const QString &fileSource,
+                                                            uint32_t nativeRole)
+{
+    const auto *manager = static_cast<TreelandWallpaperManagerInterfaceV1 *>(q->parent());
+    uid_t uid;
+    wl_client_get_credentials(resource->client(), nullptr, &uid, nullptr);
+    if (uid != manager->session()->uid()) {
+        q->sendError(fileSource, TreelandWallpaperInterfaceV1::PermissionDenied);
+        return;
+    }
+    constexpr uint32_t validRoles = uint32_t(TreelandWallpaperInterfaceV1::Desktop)
+                                  | uint32_t(TreelandWallpaperInterfaceV1::Lockscreen);
+    if (!nativeRole || (nativeRole & ~validRoles)) {
+        q->sendError(fileSource, TreelandWallpaperInterfaceV1::InvalidSource);
+        return;
+    }
+    setSource(fileSource, nativeRole, TreelandWallpaperInterfaceV1::Shader);
+}
+
+void TreelandWallpaperInterfaceV1Private::setSource(const QString &fileSource, uint32_t nativeRole,
+                                                    TreelandWallpaperInterfaceV1::WallpaperType type)
+{
+    auto *workspace = static_cast<TreelandWallpaperManagerInterfaceV1 *>(q->parent())->session()->workspace();
+    Q_EMIT q->sourceChanged(workspace->currentIndex(), fileSource,
+                            static_cast<TreelandWallpaperInterfaceV1::WallpaperRoles>(nativeRole), type);
 }
 
 TreelandWallpaperInterfaceV1::TreelandWallpaperInterfaceV1(WOutput *output,
@@ -231,7 +252,8 @@ void TreelandWallpaperInterfaceV1::sendError(const QString &source, Error error)
 
 void TreelandWallpaperInterfaceV1::sendChanged(WallpaperRoles roles, WallpaperType type, const QString &source)
 {
-    d->send_changed(roles, type, source);
+    if (type != Shader || wl_resource_get_version(d->resource) >= 2)
+        d->send_changed(roles, type, source);
 }
 
 TreelandWallpaperInterfaceV1 *TreelandWallpaperInterfaceV1::getReferenceWallpaperInterfaceFromSurface(WSurface *surface)

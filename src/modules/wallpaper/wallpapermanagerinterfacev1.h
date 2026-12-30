@@ -24,7 +24,7 @@ public:
 
     QByteArrayView interfaceName() const override;
 
-    static constexpr int InterfaceVersion = 1;
+    static constexpr int InterfaceVersion = 2;
 
 Q_SIGNALS:
     void wallpaperCreated(TreelandWallpaperInterfaceV1 *interface);
@@ -52,6 +52,7 @@ public:
     enum WallpaperType {
         Image = 0,
         Video = 1,
+        Shader = 2,
     };
 
     enum WallpaperRole {
@@ -73,12 +74,8 @@ public:
     static TreelandWallpaperInterfaceV1 *getReferenceWallpaperInterfaceFromSurface(WSurface *surface);
 
 Q_SIGNALS:
-    void imageSourceChanged(int workspaceIndex,
-                            const QString &fileSource,
-                            WallpaperRoles roles);
-    void videoSourceChanged(int workspaceIndex,
-                            const QString &fileSource,
-                            WallpaperRoles roles);
+    void sourceChanged(int workspaceIndex, const QString &fileSource,
+                       WallpaperRoles roles, WallpaperType type);
 
 private:
     explicit TreelandWallpaperInterfaceV1(WOutput *output,

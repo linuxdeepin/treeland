@@ -4,6 +4,7 @@
 #include "treelandwallpapermanagerclient.h"
 
 #include <QDebug>
+#include <QUrl>
 
 TreelandWallpaperManagerV1::TreelandWallpaperManagerV1()
     : QWaylandClientExtensionTemplate<TreelandWallpaperManagerV1>(InterfaceVersion)
@@ -34,15 +35,16 @@ TreelandWallpaperV1::~TreelandWallpaperV1()
 
 void TreelandWallpaperV1::treeland_wallpaper_v1_failed(const QString &source, uint32_t error)
 {
-    qWarning() << "treeland_wallpaper_v1_failed:" << source << error;
+    if (error == error_already_used)
+        return;
+    m_failed = true;
+    qWarning() << "Wallpaper rejected:" << source << error;
 }
 
 void TreelandWallpaperV1::treeland_wallpaper_v1_changed(uint32_t role,
                                                         uint32_t sourceType,
                                                         const QString &fileSource)
 {
-    qWarning() << "treeland_wallpaper_v1_changed, role:"
-               << role << ", source type:"
-               << sourceType << ", file:"
-               << fileSource;
+    if (role & wallpaper_role_desktop)
+        m_desktop = { { "type", sourceType }, { "source", QUrl::fromLocalFile(fileSource) } };
 }

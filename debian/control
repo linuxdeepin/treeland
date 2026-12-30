@@ -111,8 +111,16 @@ Package: treeland-examples
 Section: dde
 Architecture: any
 Multi-Arch: same
-Depends: ${misc:Depends},
+Depends: acl,
+         qml6-module-qt-labs-folderlistmodel,
+         qml6-module-qtmultimedia,
+         qml6-module-qtquick-controls,
+         qml6-module-qtquick-controls2-styles-chameleon,
+         qml6-module-qtquick-dialogs,
+         qml6-module-qtquick-layouts,
+         ${misc:Depends},
          ${shlibs:Depends},
+Recommends: qt6-shader-baker,
 Description: examples for treeland.
 
 Package: treeland-data
