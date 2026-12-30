@@ -1,4 +1,4 @@
-// Copyright (C) 2025 UnionTech Software Technology Co., Ltd.
+// Copyright (C) 2025-2026 UnionTech Software Technology Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 
 import QtQuick
@@ -22,9 +22,7 @@ Item {
     }
 
     onTargetWindowChanged: {
-        if (internalManager.running) {
-            internalManager.stop()
-        }
+        internalManager.stop()
         if (targetWindow) {
             internalManager.setTargetWindow(targetWindow)
             internalManager.start()
@@ -80,6 +78,19 @@ Item {
                 text: qsTr("Maximum FPS: %1").arg(fpsManager ? fpsManager.maximumFps : 0)
                 color: "#000000"
                 font.pixelSize: Math.max(16 * scaleFactor, 14)
+                font.weight: Font.Medium
+                font.family: "monospace"
+                horizontalAlignment: Text.AlignHCenter
+                anchors.horizontalCenter: parent.horizontalCenter
+                style: Text.Raised
+                styleColor: "#FFFFFF"
+            }
+
+            Text {
+                id: expectedLabel
+                text: qsTr("Expected: %1Hz").arg(fpsManager ? fpsManager.displayRefreshRate : 60)
+                color: "#000000"
+                font.pixelSize: Math.max(14 * scaleFactor, 12)
                 font.weight: Font.Medium
                 font.family: "monospace"
                 horizontalAlignment: Text.AlignHCenter
