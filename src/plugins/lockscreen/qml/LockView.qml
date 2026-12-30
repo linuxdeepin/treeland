@@ -8,17 +8,29 @@ import org.deepin.dtk 1.0 as D
 
 FocusScope {
     id: root
+    visible: false
     property int state: LoginAnimation.Show
     readonly property bool powerVisible: controlAction.powerVisible
     signal animationPlayFinished()
+
+    // A VT switch can lock the session before its outputs return. Wait for
+    // the anchors to settle before the animators capture their destinations.
+    readonly property bool readyToShow: GreeterProxy.isLocked && width > 0 && height > 0
+    onReadyToShowChanged: {
+        if (readyToShow)
+            Qt.callLater(show)
+    }
 
     /**************/
     /* Components */
     /**************/
 
     function show() {
-        root.forceActiveFocus()
+        if (!readyToShow || (visible && state === LoginAnimation.Show))
+            return
+
         root.visible = true
+        root.forceActiveFocus()
         root.state = LoginAnimation.Show
         leftAnimation.item.start({x: root.x - quickAction.width, y: quickAction.y}, {x: quickAction.x, y: quickAction.y})
         logoAnimation.item.start({x: root.x - logo.width, y: logo.y}, {x: logo.x, y: logo.y})
@@ -32,12 +44,6 @@ FocusScope {
         logoAnimation.item.start({x: logo.x, y: logo.y}, {x: root.x - logo.width, y: logo.y})
         rightAnimation.item.start({x: userInput.x, y: userInput.y}, {x: root.width + userInput.width, y: userInput.y})
         bottomAnimation.item.start({x: controlAction.x, y: controlAction.y}, {x: controlAction.x, y: controlAction.y + controlAction.height})
-    }
-
-    Component.onCompleted: {
-        if (GreeterProxy.isLocked) {
-            Qt.callLater(show)
-        }
     }
 
     Loader {
@@ -189,11 +195,8 @@ FocusScope {
     Connections {
         target: GreeterProxy
         function onLockChanged(isLocked) {
-            if (isLocked) {
-                root.show()
-            } else {
+            if (!isLocked)
                 root.hide()
-            }
         }
     }
 
