@@ -420,6 +420,18 @@ void Treeland::initialize()
         }
     }
 
+#ifndef DISABLE_DDM
+    // No DDM UserActivateMessage arrives in user mode. Both socket helpers
+    // require the user's session as soon as the compositor bus name appears.
+    if (!d->server->isDDMDisplay() && qgetenv("TREELAND_RUN_MODE") == "user") {
+        auto *greeter = d->qmlEngine->singletonInstance<GreeterProxy *>("Treeland", "GreeterProxy");
+        if (!greeter->activateStandaloneSession()) {
+            QMetaObject::invokeMethod(qApp, [] { QCoreApplication::exit(EXIT_FAILURE); }, Qt::QueuedConnection);
+            return;
+        }
+    }
+#endif
+
     new Compositor1Adaptor(this);
 
     // init dbus after QML engine loaded.

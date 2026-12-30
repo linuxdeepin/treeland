@@ -42,6 +42,7 @@
 #include <security/pam_appl.h>
 #include <systemd/sd-login.h>
 #include <pwd.h>
+#include <unistd.h>
 
 #include <QTimer>
 
@@ -449,6 +450,40 @@ void GreeterProxy::onSessionNew(const QString &id, const QDBusObjectPath &path)
     }
 }
 
+bool GreeterProxy::activateStandaloneSession()
+{
+    // dde-session forwards the login ID to the systemd user service, which
+    // runs outside the original login scope.
+    const auto id = qgetenv("XDG_SESSION_ID");
+    const uid_t uid = getuid();
+    uid_t owner;
+    if (uid == 0 || uid != geteuid() || id.isEmpty()
+        || sd_session_get_uid(id.constData(), &owner) < 0 || owner != uid) {
+        qCCritical(lcTlGreeter) << "Invalid logind session" << id << "for Treeland user" << uid;
+        return false;
+    }
+
+    const auto user = userModel()->getUser(uid);
+    if (!user) {
+        qCCritical(lcTlGreeter) << "Cannot find Treeland user for uid" << uid;
+        return false;
+    }
+    return activateDesktop(user->userName(), QString::fromUtf8(id));
+}
+
+bool GreeterProxy::activateDesktop(const QString &user, const QString &sessionId)
+{
+    if (!WaylandServer::instance()->activateUserSession(user, sessionId)) {
+        qCWarning(lcTlGreeter) << "Failed to activate desktop for user" << user << "session" << sessionId;
+        return false;
+    }
+
+    restoreLogindPath(sessionId);
+    syncHasActiveSession();
+    qCInfo(lcTlGreeter) << "activate successfully: " << user << ", XDG_SESSION_ID: " << sessionId;
+    return true;
+}
+
 void GreeterProxy::restoreLogindPath(const QString &id)
 {
     const auto session = WaylandServer::instance()->sessionManager()->sessionForId(id);
@@ -764,14 +799,8 @@ void GreeterProxy::readyRead()
                 break;
             }
 
-            if (!WaylandServer::instance()->activateUserSession(user, sessionId)) {
-                qCWarning(lcTlGreeter) << "Failed to activate desktop for user" << user << "session" << sessionId;
+            if (!activateDesktop(user, sessionId))
                 break;
-            }
-
-            restoreLogindPath(sessionId);
-            qCInfo(lcTlGreeter) << "activate successfully: " << user << ", XDG_SESSION_ID: " << sessionId;
-            syncHasActiveSession();
 
             updateLockState(false);
 

@@ -55,6 +55,7 @@ public:
     ~GreeterProxy();
 
     void enableHandshake();
+    bool activateStandaloneSession();
 
     //////////////////////
     // Property getters //
@@ -407,6 +408,7 @@ private:
      */
     void updateAuthSocket();
     void sendConnect();
+    bool activateDesktop(const QString &user, const QString &sessionId);
     void restoreLogindPath(const QString &id);
     void onLogindPathRestored(QDBusPendingCallWatcher *watcher,
                               const std::weak_ptr<Session> &expected);
