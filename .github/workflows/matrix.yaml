@@ -1,0 +1,65 @@
+name: Matrix PR notifications
+
+on:
+  pull_request_target:
+    types: [opened, reopened, closed]
+
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      # This job has access to secrets. Never check out or run PR code here.
+      - name: Send Treeland-bot notification
+        shell: python
+        env:
+          MATRIX_HOMESERVER: ${{ secrets.MATRIX_HOMESERVER }}
+          MATRIX_ACCESS_TOKEN: ${{ secrets.MATRIX_ACCESS_TOKEN }}
+          MATRIX_ROOM_ID: ${{ secrets.MATRIX_ROOM_ID }}
+        run: |
+          import json
+          import os
+          from html import escape
+          from urllib.parse import quote
+          from urllib.request import Request, urlopen
+
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+              event = json.load(f)
+
+          pr = event["pull_request"]
+          action = event["action"]
+          if action == "closed" and pr["merged"]:
+              action = "merged"
+          icon = {"opened": "🟢", "reopened": "🔵", "closed": "🔴", "merged": "🟣"}[action]
+          actor = event["sender"]["login"]
+          number = pr["number"]
+          title = pr["title"]
+          link = pr["html_url"]
+          payload = {
+              "msgtype": "m.notice",
+              "body": f"{icon} [Treeland-bot] {actor} {action} pull request #{number}\n{title}\n{link}",
+              "format": "org.matrix.custom.html",
+              "formatted_body": (
+                  f"{icon} <strong>[Treeland-bot]</strong> {escape(actor)} {action} "
+                  f"pull request <strong>#{number}</strong><br>"
+                  f'<a href="{escape(link)}">{escape(title)}</a>'
+              ),
+          }
+
+          server = os.environ["MATRIX_HOMESERVER"].rstrip("/")
+          room = quote(os.environ["MATRIX_ROOM_ID"], safe="")
+          txn = f"github-{os.environ['GITHUB_REPOSITORY_ID']}-{os.environ['GITHUB_RUN_ID']}"
+          request = Request(
+              f"{server}/_matrix/client/v3/rooms/{room}/send/m.room.message/{txn}",
+              method="PUT",
+              headers={
+                  "Authorization": "Bearer " + os.environ["MATRIX_ACCESS_TOKEN"],
+                  "Content-Type": "application/json",
+              },
+              data=json.dumps(payload).encode(),
+          )
+          with urlopen(request, timeout=30) as response:
+              if not json.load(response).get("event_id"):
+                  raise RuntimeError("Matrix did not return an event ID")
