@@ -421,6 +421,10 @@ void SessionOutput::arrangeLayerSurfacesNow()
     auto *server = WaylandServer::instance();
     auto *root = server ? server->rootSurfaceContainer() : nullptr;
 
+    m_layers.removeIf([](const QPointer<SurfaceWrapper> &layer) {
+        return !layer;
+    });
+
     QList<ArrangeEntry> entries;
     entries.reserve(m_layers.size());
     for (int i = 0; i < m_layers.size(); ++i) {

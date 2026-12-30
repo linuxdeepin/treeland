@@ -566,12 +566,12 @@ void Workspace::startPreviewing(SurfaceWrapper *previewingItem)
     if (!isActive() || !ownsSurface(previewingItem))
         return;
     auto *policy = WaylandServer::instance() ? WaylandServer::instance()->policyCoordinator() : nullptr;
-    if (m_previewingItem && m_previewingItem->shellSurface()) {
+    if (m_previewingItem && m_previewingItem != previewingItem && m_previewingItem->shellSurface()) {
         // Check shellSurface() since SurfaceWrapper::aboutToBeInvalidated can't make QPointer null
         // in time
         auto *previous = m_previewingItem.data();
-        auto model = modelFromId(previous->workspaceId());
-        previous->setOpacity(model->opaque() ? 1.0 : 0.0);
+        auto *model = modelFromId(previous->workspaceId());
+        previous->setOpacity((model && !model->opaque()) ? 0.0 : 1.0);
         m_previewingItem = previewingItem;
         // Drop the preview bypass explicitly. Relying on the policy refresh is
         // not enough: for a minimized or show-desktop-hidden surface it only
@@ -580,7 +580,7 @@ void Workspace::startPreviewing(SurfaceWrapper *previewingItem)
         previous->setPreviewing(false);
         if (policy)
             policy->refreshSurface(previous);
-        else
+        else if (model)
             previous->setHideByWorkspace(!model->visible());
     } else {
         m_previewingItem = previewingItem;
@@ -602,8 +602,8 @@ void Workspace::stopPreviewing()
     current()->setOpaque(true);
     if (m_previewingItem && m_previewingItem->shellSurface()) {
         auto *previous = m_previewingItem.data();
-        auto model = modelFromId(previous->workspaceId());
-        previous->setOpacity(model->opaque() ? 1.0 : 0.0);
+        auto *model = modelFromId(previous->workspaceId());
+        previous->setOpacity((model && !model->opaque()) ? 0.0 : 1.0);
         m_previewingItem = nullptr;
         // Explicit fallback, same reason as in startPreviewing(): the policy
         // refresh alone leaves a minimized or show-desktop-hidden surface stuck
@@ -611,7 +611,7 @@ void Workspace::stopPreviewing()
         previous->setPreviewing(false);
         if (policy)
             policy->refreshSurface(previous);
-        else
+        else if (model)
             previous->setHideByWorkspace(!model->visible());
     }
 }
@@ -729,11 +729,15 @@ void Workspace::doRemoveModel(int index)
 
     // TODO delete animation here
     const auto tmp = model->surfaces();
-    for (auto s : tmp) {
-        model->removeSurface(s);
-        target->addSurface(s);
-        if (s->hasActiveCapability() && !s->showOnAllWorkspace())
-            target->pushActivedSurface(s);
+    {
+        SurfacePolicyCoordinator::RefreshBlocker blocker(
+            WaylandServer::instance() ? WaylandServer::instance()->policyCoordinator() : nullptr);
+        for (auto s : tmp) {
+            model->removeSurface(s);
+            target->addSurface(s);
+            if (s->hasActiveCapability() && !s->showOnAllWorkspace())
+                target->pushActivedSurface(s);
+        }
     }
     if (isActive()
         && WaylandServer::instance()->currentMode() != WaylandServer::CurrentMode::Multitaskview)

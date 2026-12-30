@@ -1304,9 +1304,8 @@ QList<SurfaceWrapper *> OutputManager::workspaceSurfaces(Output *filterOutput) c
     if (!workspace)
         return surfaces;
     auto *activeDesktop = server->desktop();
-    const auto order = m_rootContainer->stackingOrder().ordered();
-    for (QObject *obj : order) {
-        auto *surfaceWrapper = qobject_cast<SurfaceWrapper *>(obj);
+    for (const auto &entry : m_rootContainer->stackingOrder().entries()) {
+        auto *surfaceWrapper = qobject_cast<SurfaceWrapper *>(entry.item.data());
         if (!surfaceWrapper)
             continue;
         // Workspace ids restart at 0 for every session, so filter by desktop as

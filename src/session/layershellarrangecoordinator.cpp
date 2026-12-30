@@ -141,7 +141,11 @@ void LayerShellArrangeCoordinator::onFlush(const QList<QPointer<QObject>> &dirty
 
 void LayerShellArrangeCoordinator::warnIfExceededMaxPasses() const
 {
-    if (m_transaction.exceededMaxPasses()) {
+    if (m_transaction.retryBudgetExhausted()) {
+        qCCritical(lcTlOutput) << "LayerShellArrangeCoordinator hit consecutive overflow limit ("
+                               << LayerArrangeTransaction::kMaxConsecutiveOverflows
+                               << "); stopping automatic retries until next arrange trigger";
+    } else if (m_transaction.exceededMaxPasses()) {
         qCWarning(lcTlOutput) << "LayerShellArrangeCoordinator exceeded max flush passes ("
                               << LayerArrangeTransaction::kMaxFlushPasses
                               << "); stopping re-entrant arrange";

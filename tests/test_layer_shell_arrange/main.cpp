@@ -24,6 +24,7 @@ private Q_SLOTS:
     void testTransactionUnblockedImmediateFlush();
     void testTransactionNestedBlockerCoalesces();
     void testTransactionReentrancyBounded();
+    void testTransactionConsecutiveOverflowRetryCapped();
     void testTransactionOverflowCallbackClearedByShutdown();
     void testTransactionFlushDeferredWhileBlocked();
     void testTransactionDiscardOutputSkipsRemovedOutput();
@@ -236,6 +237,48 @@ void LayerShellArrangeTest::testTransactionReentrancyBounded()
     QVERIFY(!tx.exceededMaxPasses());
     QVERIFY(!tx.hasPendingWork());
     QCOMPARE(overflowCalls, 1);
+}
+
+void LayerShellArrangeTest::testTransactionConsecutiveOverflowRetryCapped()
+{
+    QObject out;
+    int overflowCalls = 0;
+    bool reenter = true;
+    LayerArrangeTransaction tx;
+    tx.setFlushCallback([&](const auto &, const auto &) {
+        if (reenter)
+            tx.markOutput(&out);
+    });
+    tx.setOverflowCallback([&] {
+        ++overflowCalls;
+    });
+
+    tx.markOutput(&out);
+    for (int i = 1; i < LayerArrangeTransaction::kMaxConsecutiveOverflows; ++i) {
+        QVERIFY(!tx.retryBudgetExhausted());
+        QCOMPARE(tx.consecutiveOverflows(), i);
+        QCOMPARE(overflowCalls, i);
+        tx.flush();
+    }
+
+    QCOMPARE(tx.consecutiveOverflows(), LayerArrangeTransaction::kMaxConsecutiveOverflows);
+    QVERIFY(tx.retryBudgetExhausted());
+    QVERIFY(tx.hasPendingWork());
+    QCOMPARE(overflowCalls, LayerArrangeTransaction::kMaxConsecutiveOverflows - 1);
+
+    // Further overflowing flushes stay capped and do not re-queue retries.
+    tx.flush();
+    QVERIFY(tx.retryBudgetExhausted());
+    QVERIFY(tx.hasPendingWork());
+    QCOMPARE(overflowCalls, LayerArrangeTransaction::kMaxConsecutiveOverflows - 1);
+
+    // Once re-dirtying stops and a flush converges, the retry budget resets.
+    reenter = false;
+    tx.flush();
+    QCOMPARE(tx.consecutiveOverflows(), 0);
+    QVERIFY(!tx.retryBudgetExhausted());
+    QVERIFY(!tx.hasPendingWork());
+    QCOMPARE(overflowCalls, LayerArrangeTransaction::kMaxConsecutiveOverflows - 1);
 }
 
 void LayerShellArrangeTest::testTransactionOverflowCallbackClearedByShutdown()

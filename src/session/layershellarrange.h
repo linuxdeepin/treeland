@@ -51,6 +51,7 @@ class LayerArrangeTransaction
 {
 public:
     static constexpr int kMaxFlushPasses = 8;
+    static constexpr int kMaxConsecutiveOverflows = 8;
 
     using FlushCallback = std::function<void(const QList<QPointer<QObject>> &dirtySessionOutputs,
                                              const QList<QPointer<QObject>> &dirtyOutputs)>;
@@ -90,6 +91,7 @@ public:
         m_shutdown = true;
         m_dirtySessionOutputs.clear();
         m_dirtyOutputs.clear();
+        m_consecutiveOverflows = 0;
     }
 
     bool isBlocked() const { return m_blockDepth > 0; }
@@ -102,6 +104,11 @@ public:
     }
     uint64_t flushCount() const { return m_flushCount; }
     bool exceededMaxPasses() const { return m_exceededMaxPasses; }
+    int consecutiveOverflows() const { return m_consecutiveOverflows; }
+    bool retryBudgetExhausted() const
+    {
+        return m_consecutiveOverflows >= kMaxConsecutiveOverflows;
+    }
 
     void markSessionOutput(QObject *sessionOutput)
     {
@@ -159,11 +166,18 @@ public:
 
             // Keep the remaining dirty entries: dropping them would leave the
             // per-output exclusive zone and the restore-rect migration
-            // permanently stale. The overflow callback re-drives flush() later.
+            // permanently stale. The overflow callback re-drives flush() later,
+            // capped at kMaxConsecutiveOverflows so a stuck callback cannot
+            // spin the event loop forever.
             if (!m_shutdown && hasPendingWork()) {
                 m_exceededMaxPasses = true;
-                overflowed = true;
-                overflowCallback = m_overflowCallback;
+                ++m_consecutiveOverflows;
+                if (!retryBudgetExhausted()) {
+                    overflowed = true;
+                    overflowCallback = m_overflowCallback;
+                }
+            } else if (!m_shutdown) {
+                m_consecutiveOverflows = 0;
             }
         }
 
@@ -196,6 +210,7 @@ private:
     QList<QPointer<QObject>> m_dirtySessionOutputs;
     QList<QPointer<QObject>> m_dirtyOutputs;
     int m_blockDepth = 0;
+    int m_consecutiveOverflows = 0;
     bool m_inFlush = false;
     bool m_shutdown = false;
     bool m_exceededMaxPasses = false;
