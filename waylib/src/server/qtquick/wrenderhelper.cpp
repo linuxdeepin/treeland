@@ -15,6 +15,10 @@
 #include <wcontainerof.h>
 
 #include <QSGTexture>
+#ifndef QT_NO_OPENGL
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
+#endif
 #include <private/qquickrendercontrol_p.h>
 #include <private/qquickwindow_p.h>
 #include <private/qrhi_p.h>
@@ -838,52 +842,69 @@ void WRenderHelper::prepareVulkanRenderTarget(QRhiCommandBuffer *cb, const Rende
     }
     cb->endExternal();
 }
+#endif // ENABLE_VULKAN_RENDER
 
-void WRenderHelper::finishVulkanRenderTarget(QRhiCommandBuffer *cb, const RenderTarget &rt)
+void WRenderHelper::finishRenderTarget(QRhiCommandBuffer *cb, const RenderTarget &rt)
 {
     W_D(WRenderHelper);
-    if (!rt.d || !cb)
-        return;
-    auto data = rt.d->data.lock();
-    if (!data || !data->buffer || !d->renderer || !wlr_renderer_is_vk(d->renderer))
+    if (!rt.d || !cb || !d->renderer)
         return;
 
-    QRhiTexture *qtTexture = data->windowRenderTarget.res.texture;
-    if (!qtTexture) {
-        qCWarning(lcWlRenderHelper, "Vulkan render buffer release: missing Qt QRhiTexture");
-        return;
-    }
+#ifdef ENABLE_VULKAN_RENDER
+    if (wlr_renderer_is_vk(d->renderer)) {
+        auto data = rt.d->data.lock();
+        if (!data || !data->buffer)
+            return;
 
-    const auto native = qtTexture->nativeTexture();
-    const auto oldLayout = VkImageLayout(native.layout);
-    if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
-        qCWarning(lcWlRenderHelper, "Vulkan render buffer release: Qt texture layout is UNDEFINED");
-        return;
-    }
+        QRhiTexture *qtTexture = data->windowRenderTarget.res.texture;
+        if (!qtTexture) {
+            qCWarning(lcWlRenderHelper, "Vulkan render buffer release: missing Qt QRhiTexture");
+            return;
+        }
 
-    cb->beginExternal();
-    auto handles = static_cast<const QRhiVulkanCommandBufferNativeHandles *>(cb->nativeHandles());
-    if (!handles || handles->commandBuffer == VK_NULL_HANDLE) {
+        const auto native = qtTexture->nativeTexture();
+        const auto oldLayout = VkImageLayout(native.layout);
+        if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
+            qCWarning(lcWlRenderHelper, "Vulkan render buffer release: Qt texture layout is UNDEFINED");
+            return;
+        }
+
+        cb->beginExternal();
+        auto handles = static_cast<const QRhiVulkanCommandBufferNativeHandles *>(cb->nativeHandles());
+        if (!handles || handles->commandBuffer == VK_NULL_HANDLE) {
+            cb->endExternal();
+            qCWarning(lcWlRenderHelper, "Vulkan render buffer release: missing native command buffer");
+            return;
+        }
+
+        // graphics queue -> FOREIGN_EXT + GENERAL for KMS, using Qt's real old layout.
+        if (!waylib_vk_renderer_record_render_buffer_release(d->renderer,
+                                                             data->buffer.get(),
+                                                             handles->commandBuffer,
+                                                             oldLayout)) {
+            qCWarning(lcWlRenderHelper) << "Vulkan render buffer release failed for" << data->buffer.get();
+            cb->endExternal();
+            return;
+        }
         cb->endExternal();
-        qCWarning(lcWlRenderHelper, "Vulkan render buffer release: missing native command buffer");
+
+        // Keep QRhi's external-image tracker in sync with the post-release layout.
+        qtTexture->setNativeLayout(VK_IMAGE_LAYOUT_GENERAL);
         return;
     }
+#endif
 
-    // graphics queue -> FOREIGN_EXT + GENERAL for KMS, using Qt's real old layout.
-    if (!waylib_vk_renderer_record_render_buffer_release(d->renderer,
-                                                         data->buffer.get(),
-                                                         handles->commandBuffer,
-                                                         oldLayout)) {
-        qCWarning(lcWlRenderHelper) << "Vulkan render buffer release failed for" << data->buffer.get();
+#ifndef QT_NO_OPENGL
+    if (wlr_renderer_is_gles2(d->renderer)) {
+        // beginExternal() executes the commands recorded so far on the RhiGles
+        // backend. Only submit them to the GPU here, WOutputRenderWindow waits
+        // once for the whole frame.
+        cb->beginExternal();
+        QOpenGLContext::currentContext()->functions()->glFlush();
         cb->endExternal();
-        return;
     }
-    cb->endExternal();
-
-    // Keep QRhi's external-image tracker in sync with the post-release layout.
-    qtTexture->setNativeLayout(VK_IMAGE_LAYOUT_GENERAL);
+#endif
 }
-#endif // ENABLE_VULKAN_RENDER
 
 static wlr_renderer *createRendererWithType(const char *type, wlr_backend *backend)
 {

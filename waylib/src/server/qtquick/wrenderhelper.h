@@ -64,10 +64,11 @@ public:
     RenderTarget lastRenderTarget() const;
 
 #ifdef ENABLE_VULKAN_RENDER
-    // Record wlroots render_buffer FOREIGN acquire/release around Qt RHI pass.
+    // Record wlroots render_buffer FOREIGN acquire before the Qt RHI pass.
     void prepareVulkanRenderTarget(QRhiCommandBuffer *cb, const RenderTarget &rt);
-    void finishVulkanRenderTarget(QRhiCommandBuffer *cb, const RenderTarget &rt);
 #endif
+    // Finish the renderer specific work after the Qt RHI pass, without waiting for the GPU.
+    void finishRenderTarget(QRhiCommandBuffer *cb, const RenderTarget &rt);
     static wlr_renderer *createRenderer(wlr_backend *backend);
     static wlr_renderer *createRenderer(wlr_backend *backend, QSGRendererInterface::GraphicsApi api);
 

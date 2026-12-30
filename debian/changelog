@@ -1,3 +1,21 @@
+treeland (0.13.0) unstable; urgency=medium
+
+  * perf(waylib): wait for the GPU once per frame
+  * fix(output): accept the brightness the backlight rounds to
+  * fix(output): match the only backlight device to the internal panel
+  * refactor(appearance): move application font sync into FontManager
+  * fix(waylib): send an empty preedit only to clear one
+  * fix(cursor): disconnect a dropped surface item before deleting it
+  * fix(task-switcher): equalize thumbnail spacing to 14px
+  * fix: distinguish keypad shortcuts from dedicated arrows
+  * fix: keep edge workspaces visible when dragged sideways
+  * fix(waylib): fall back to default cursor image
+  * fix: keep focused multitask thumbnails in view
+  * fix(treeland): stop user sessions before compositor shutdown
+  * fix(waylib): render all helpers for an output on frame
+
+ -- rewine <luhongxu@deepin.org>  Wed, 30 Dec 2026 10:53:47 +0800
+
 treeland (0.12.6) unstable; urgency=medium
 
   * fix(waylib): deactivate IME on text-input leave and re-activate on

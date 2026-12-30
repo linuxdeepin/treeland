@@ -1827,8 +1827,15 @@ void WOutputRenderWindowPrivate::doRender(OutputHelper *helper, bool doCommit, b
     Q_EMIT q->afterRendering();
     runAndClearJobs(&afterRenderingJobs);
 
-    if (rhi)
+    if (rhi) {
+        // WBufferRenderer::render() only submits its commands. The buffers rendered
+        // for this frame are about to be used by the backend and capture clients,
+        // so wait for the GPU once here. It must be before endFrame(): outside of
+        // a frame QRhi::finish() does nothing on OpenGL.
+        if (rhi->backend() == QRhi::OpenGLES2)
+            rhi->finish();
         rc()->endFrame();
+    }
 
     // prevent gles2-render exception in wlroots.
     // wlroots may have render operations after commit, so do
