@@ -213,7 +213,7 @@ void Multitaskview::enter(ActiveReason reason)
 {
     if (!m_desktop || WaylandServer::instance()->desktop() != m_desktop)
         return;
-    WaylandServer::instance()->cancelShowDesktop();
+    WaylandServer::instance()->setShowDesktopState(ShowDesktop::State::Normal);
     WaylandServer::instance()->activateSurface(nullptr);
     if (reason == ActiveReason::ShortcutKey)
         WaylandServer::instance()->setCurrentMode(WaylandServer::CurrentMode::Multitaskview);

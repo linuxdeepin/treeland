@@ -96,7 +96,6 @@ void ShellActionExecutor::execute(ShellAction action)
         if (!server->multitaskView() || !server->isNormalOrMultitaskview()) {
             break;
         }
-        server->restoreFromShowDesktop();
         server->multitaskView()->toggleMultitaskView(IMultitaskView::ActiveReason::ShortcutKey);
         break;
     case ShellAction::ToggleFpsDisplay:
