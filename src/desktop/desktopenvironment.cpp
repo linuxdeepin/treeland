@@ -47,6 +47,8 @@ DesktopEnvironment::DesktopEnvironment(TreelandUserConfig *config, Workspace *wo
 
 DesktopEnvironment::~DesktopEnvironment()
 {
+    if (m_switcher)
+        m_switcher->teardown();
     destroyWorkspaceSwitcher(/*immediate=*/true);
     if (m_dockPreview) {
         m_dockPreview->setParentItem(nullptr);
@@ -94,7 +96,7 @@ void DesktopEnvironment::attachWindowManagement(ForeignToplevelManagerInterfaceV
     m_runtime->rootSurfaceContainer()->registerRootUiItem(RootUiRole::DockPreview,
                                                           m_dockPreview,
                                                           objectName());
-    m_dockPreview->setVisible(m_active);
+    m_dockPreview->setEnabled(m_active);
     connect(manager, &ForeignToplevelManagerInterfaceV3::requestDockClose,
             this, &DesktopEnvironment::closeDockPreview);
     connect(manager, &ForeignToplevelManagerInterfaceV3::requestDockPreview,

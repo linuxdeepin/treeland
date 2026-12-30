@@ -23,7 +23,12 @@ SessionSwitcher::SessionSwitcher(Workspace *workspace, QmlEngine *engine, Waylan
 
 SessionSwitcher::~SessionSwitcher()
 {
-    close();
+    teardownTaskSwitcher(/*immediate=*/true, /*restoreMode=*/false);
+}
+
+void SessionSwitcher::teardown()
+{
+    teardownTaskSwitcher(/*immediate=*/true, /*restoreMode=*/false);
 }
 
 void SessionSwitcher::setShortcutController(ShortcutController *controller, ShortcutManagerV3 *protocol)
@@ -64,21 +69,30 @@ void SessionSwitcher::onTaskSwitcherExiting()
 
 void SessionSwitcher::close()
 {
+    teardownTaskSwitcher(/*immediate=*/false, /*restoreMode=*/true);
+}
+
+void SessionSwitcher::teardownTaskSwitcher(bool immediate, bool restoreMode)
+{
     if (!m_taskSwitcher)
         return;
 
-    disconnect(m_taskSwitcher, nullptr, this, nullptr);
-    QMetaObject::invokeMethod(m_taskSwitcher, "cancelExitAnimation");
-    QMetaObject::invokeMethod(m_taskSwitcher, "clearAppFilter");
-    m_taskSwitcher->setVisible(false);
-    m_taskSwitcher->setParentItem(nullptr);
+    auto switcher = std::exchange(m_taskSwitcher, nullptr);
+    disconnect(switcher, nullptr, this, nullptr);
+    QMetaObject::invokeMethod(switcher, "cancelExitAnimation");
+    QMetaObject::invokeMethod(switcher, "clearAppFilter");
+    switcher->setVisible(false);
+    switcher->setParentItem(nullptr);
     if (m_desktop)
         m_desktop->setTaskSwitcherItem(nullptr);
-    m_taskSwitcher->deleteLater();
-    m_taskSwitcher = nullptr;
-    auto *server = m_runtime;
-    if (server->currentMode() == WaylandServer::CurrentMode::WindowSwitch)
-        server->setCurrentMode(WaylandServer::CurrentMode::Normal);
+    if (immediate)
+        delete switcher.data();
+    else
+        switcher->deleteLater();
+    if (restoreMode && m_runtime
+        && m_runtime->currentMode() == WaylandServer::CurrentMode::WindowSwitch) {
+        m_runtime->setCurrentMode(WaylandServer::CurrentMode::Normal);
+    }
 }
 
 void SessionSwitcher::deactivate()

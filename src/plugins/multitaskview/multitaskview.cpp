@@ -642,21 +642,10 @@ void MultitaskviewSurfaceModel::doUpdateZOrder(const QList<ModelDataPtr> &rawDat
 {
     // Z order comes from the explicit stacking table, not from QtQuick paint
     // order: workspaces are logic objects and no longer own wrapper items.
-    QList<SurfaceWrapper *> surfaces;
-    auto *server = WaylandServer::instance();
-    auto *root = server->rootSurfaceContainer();
-    const int wsId = workspace()->id();
-    auto *activeDesktop = server->desktop();
-    for (QObject *obj : root->stackingOrder().ordered()) {
-        auto *surfaceWrapper = qobject_cast<SurfaceWrapper *>(obj);
-        if (!surfaceWrapper || surfaceWrapper->desktop() != activeDesktop)
-            continue;
-        if (surfaceWrapper->showOnWorkspace(wsId))
-            surfaces.append(surfaceWrapper);
-    }
-    std::for_each(rawData.begin(), rawData.end(), [&surfaces](ModelDataPtr modelData) {
-        modelData->zorder = surfaces.indexOf(modelData->wrapper);
-    });
+    auto *root = WaylandServer::instance()->rootSurfaceContainer();
+    const auto &order = root->stackingOrder();
+    for (const auto &modelData : rawData)
+        modelData->zorder = order.indexOf(modelData->wrapper);
 }
 
 std::pair<int, int> MultitaskviewSurfaceModel::commitAndGetUpdateRange(

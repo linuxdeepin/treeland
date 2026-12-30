@@ -444,6 +444,7 @@ private:
     SelectionMode m_selectionMode = SelectionMode::SelectRegion;
     bool m_doNotFinish{ false };
     QPointer<SurfaceWrapper> m_canvas{};
+    QList<QPointer<SurfaceWrapper>> m_maskedSurfaces;
     ToolBarModel *m_toolBarModel{ nullptr };
 };
 

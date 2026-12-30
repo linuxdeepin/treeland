@@ -861,11 +861,19 @@ void CaptureSourceSelector::componentComplete()
     // Capture (+10 for the mask, above this selector's Capture band).
     if (captureManager()->maskShellSurface() && captureManager()->maskSurfaceWrapper()) {
         m_canvas = captureManager()->maskSurfaceWrapper();
-        connect(m_canvas, &SurfaceWrapper::aboutToBeInvalidated, this, [this]() {
-            m_canvas = nullptr;
+        m_maskedSurfaces.clear();
+        connect(m_canvas, &SurfaceWrapper::aboutToBeInvalidated, this, [this, canvas = m_canvas]() {
+            if (m_canvas == canvas)
+                m_canvas = nullptr;
+            const auto masked = std::exchange(m_maskedSurfaces, {});
+            for (const auto &node : masked) {
+                if (node && node != canvas && !node->isAboutToRemove())
+                    node->setCaptureMask(false);
+            }
         });
         m_captureManager->maskShellSurface()->resize(size().toSize());
         m_canvas->setCaptureMask(true);
+        m_maskedSurfaces.append(m_canvas);
         QQueue<QPointer<SurfaceWrapper>> pending;
         for (const auto &sub : m_canvas->subSurfaces())
             pending.enqueue(sub);
@@ -874,6 +882,7 @@ void CaptureSourceSelector::componentComplete()
             if (!node)
                 continue;
             node->setCaptureMask(true);
+            m_maskedSurfaces.append(node);
             for (const auto &sub : node->subSurfaces())
                 pending.enqueue(sub);
         }
@@ -1260,16 +1269,21 @@ void CaptureSourceSelector::releaseMaskSurface()
                    this,
                    &CaptureSourceSelector::releaseMaskSurface);
     }
-    if (!m_canvas)
-        return;
-    // Clearing the capture override returns every mask surface (and its
-    // children) to its derived band.
     QQueue<QPointer<SurfaceWrapper>> q;
-    q.enqueue(m_canvas);
-    m_canvas = nullptr;
+    if (m_canvas) {
+        q.enqueue(m_canvas);
+        m_canvas = nullptr;
+    }
+    const auto tracked = std::exchange(m_maskedSurfaces, {});
+    for (const auto &node : tracked) {
+        if (node)
+            q.enqueue(node);
+    }
+    // Clearing the capture override returns every mask surface (and its
+    // children, including any detached mid-capture) to its derived band.
     while (!q.isEmpty()) {
         auto node = q.dequeue();
-        if (!node)
+        if (!node || !node->isCaptureMask())
             continue;
         node->setCaptureMask(false);
         for (const auto &child : std::as_const(node->subSurfaces()))

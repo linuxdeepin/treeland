@@ -29,6 +29,7 @@ public:
 
     void activate();
     void deactivate();
+    void teardown();
     void setInputFilter(CompositorInputFilter *filter);
     void setShortcutController(ShortcutController *controller, ShortcutManagerV3 *protocol);
     QQuickItem *taskSwitcher() const;
@@ -41,10 +42,12 @@ private Q_SLOTS:
     void onTaskSwitcherExiting();
 
 private:
+    void teardownTaskSwitcher(bool immediate, bool restoreMode);
+
     Workspace *const m_workspace = nullptr;
     QmlEngine *const m_engine = nullptr;
     WaylandServer *const m_runtime = nullptr;
-    DesktopEnvironment *const m_desktop = nullptr;
+    QPointer<DesktopEnvironment> m_desktop;
     CompositorInputFilter *m_inputFilter = nullptr;
     bool m_running = false;
     ShortcutRunner *m_shortcuts = nullptr;

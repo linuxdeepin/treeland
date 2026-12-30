@@ -45,7 +45,7 @@ struct RootUiSpec
     const char *anchorNote;
 };
 
-const std::array<RootUiSpec, 9> &rootUiSpecs();
+const std::array<RootUiSpec, static_cast<std::size_t>(RootUiRole::Count)> &rootUiSpecs();
 const RootUiSpec &rootUiSpec(RootUiRole role);
 
 // Live instance registry backing both single-source-of-truth z assignment and

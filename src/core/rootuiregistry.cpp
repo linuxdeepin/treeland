@@ -8,7 +8,7 @@
 #include <algorithm>
 
 namespace {
-constexpr std::array<RootUiSpec, 9> kRootUiSpecs = {{
+constexpr std::array<RootUiSpec, static_cast<std::size_t>(RootUiRole::Count)> kRootUiSpecs = {{
     {
         RootUiRole::LockScreenRoot,
         "lockScreenRoot",
@@ -87,8 +87,16 @@ constexpr std::array<RootUiSpec, 9> kRootUiSpecs = {{
 // A new RootUiRole must come with a spec: without this the release build would
 // let rootUiSpec() fall back to kRootUiSpecs.front() (LockScreenRoot, z 1300) and
 // silently paint the unknown item above the lock screen.
-static_assert(kRootUiSpecs.size() == static_cast<std::size_t>(RootUiRole::Count),
-              "kRootUiSpecs must have one entry per RootUiRole");
+// The array is sized by RootUiRole::Count, so a missing spec is value-initialised
+// to an entry with a null name. Checking for that is what catches a new role
+// without a spec; size() can no longer do it.
+static_assert([] {
+    for (const auto &spec : kRootUiSpecs) {
+        if (!spec.name || spec.name[0] == '\0')
+            return false;
+    }
+    return true;
+}(), "kRootUiSpecs has an unset entry (a RootUiRole is missing its spec)");
 static_assert([] {
     for (std::size_t i = 0; i < kRootUiSpecs.size(); ++i) {
         for (std::size_t j = i + 1; j < kRootUiSpecs.size(); ++j) {
@@ -99,7 +107,7 @@ static_assert([] {
     return true;
 }(), "kRootUiSpecs must not repeat a RootUiRole");
 
-const std::array<RootUiSpec, 9> &rootUiSpecs()
+const std::array<RootUiSpec, static_cast<std::size_t>(RootUiRole::Count)> &rootUiSpecs()
 {
     return kRootUiSpecs;
 }
