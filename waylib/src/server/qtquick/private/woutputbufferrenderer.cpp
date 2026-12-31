@@ -72,8 +72,10 @@ wlr_buffer *WOutputBufferRenderer::render(uint32_t format, RenderFlags flags,
 
     ensureRenderer(wd->context);
 
-    const uint32_t previousFormat = m_swapchain ? m_swapchain->format.format : DRM_FORMAT_INVALID;
-    const auto *previousSwapchain = m_swapchain.get();
+    const bool useCursor = flags.testFlag(RenderFlag::UseCursorFormats)
+                           && !flags.testFlag(RenderFlag::DontConfigureSwapchain);
+    const auto *previousSwapchain = useCursor ? output()->handle()->cursor_swapchain : m_swapchain.get();
+    const uint32_t previousFormat = previousSwapchain ? previousSwapchain->format.format : DRM_FORMAT_INVALID;
 
     // configure swapchain
     if (flags.testFlag(RenderFlag::DontConfigureSwapchain)) {
@@ -90,16 +92,16 @@ wlr_buffer *WOutputBufferRenderer::render(uint32_t format, RenderFlags flags,
             if (!m_swapchain)
                 return nullptr;
         }
-    } else if (flags.testFlag(RenderFlag::UseCursorFormats)) {
-        // The configure helpers take a wlr_swapchain**; hand ownership out
-        // temporarily and take it back (possibly a new swapchain) afterwards.
-        wlr_swapchain *sc = m_swapchain.release();
-        bool ok = output()->configureCursorSwapchain(targetSize, format, &sc);
-        if (!ok) {
-            m_swapchain.reset(sc);
-            return nullptr;
+    } else if (useCursor) {
+        // wlroots owns the cursor swapchain and uses it for capture constraints.
+        auto &cursor = output()->handle()->cursor_swapchain;
+        if (cursor && QSize(cursor->width, cursor->height) != targetSize) {
+            // Avoid leaving a dangling output pointer if reallocation fails.
+            wlr_swapchain_destroy(cursor);
+            cursor = nullptr;
         }
-        m_swapchain.reset(sc);
+        if (!output()->configureCursorSwapchain(targetSize, format, &cursor))
+            return nullptr;
     } else {
         wlr_swapchain *sc = m_swapchain.release();
         bool ok = output()->configurePrimarySwapchain(targetSize, format, &sc,
@@ -110,11 +112,12 @@ wlr_buffer *WOutputBufferRenderer::render(uint32_t format, RenderFlags flags,
         }
         m_swapchain.reset(sc);
     }
-    if (m_swapchain.get() != previousSwapchain || m_swapchain->format.format != previousFormat)
+    auto *swapchain = useCursor ? output()->handle()->cursor_swapchain : m_swapchain.get();
+    if (swapchain != previousSwapchain || swapchain->format.format != previousFormat)
         markFullDamage();
 
     // TODO: Support scanout buffer of wlr_surface(from WSurfaceItem)
-    WBufferUnlockPtr buffer(wlr_swapchain_acquire(m_swapchain.get()));
+    WBufferUnlockPtr buffer(wlr_swapchain_acquire(swapchain));
     if (!buffer)
         return nullptr;
 
