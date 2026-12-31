@@ -3,6 +3,7 @@
 
 #include <wbackend.h>
 #include <woutput.h>
+#include <woutputhelper.h>
 #include <woutputrenderwindow.h>
 #include <woutputviewport.h>
 #include <wrenderhelper.h>
@@ -79,6 +80,20 @@ private Q_SLOTS:
         QCOMPARE(rendered.size(), 1);
         QCOMPARE(qvariant_cast<QList<QPointer<WOutput>>>(rendered.takeFirst().first()),
                  QList<QPointer<WOutput>>{outputs[1]});
+
+        window.render(&b, true);
+        rendered.clear();
+        window.render(&a, true);
+        QCOMPARE(rendered.size(), 1);
+        QCOMPARE(qvariant_cast<QList<QPointer<WOutput>>>(rendered.first().first()),
+                 QList<QPointer<WOutput>>{outputs[0]});
+        QVERIFY(!window.getOutputHelper(&a)->needsFrame());
+        QVERIFY(!window.getOutputHelper(&b)->needsFrame());
+
+        rendered.clear();
+        outputs[1]->handle()->frame_pending = false;
+        wlr_output_send_frame(outputs[1]->handle());
+        QCOMPARE(rendered.size(), 0);
     }
 };
 

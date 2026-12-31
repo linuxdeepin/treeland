@@ -980,21 +980,39 @@ void WBufferRenderer::syncDamageTracker()
 // cycle; render() asserts that a settle happened since the previous render.
 bool WBufferRenderer::settleDamage()
 {
-    Q_D(WBufferRenderer);
+    WBufferRendererPrivate::settleDamage({ this });
+    return isDirty();
+}
 
-    auto viewport = d->viewport.lock();
-    // A settle happened for this viewport, whatever damage it produced: the
-    // next render can rely on consuming post-settle damage.
-    d->state.consumedViewportFrameIndex = viewport->frameIndex();
-    ensureRenderer(QQuickWindowPrivate::get(window())->context); // syncs the damage mode and viewport
-    if (auto *tracker = d->batchRenderer ? d->batchRenderer->damageTracker() : nullptr) {
-        tracker->commit();
-        return isDirty();
-    } else if (d->sceneDirty && !d->isSoftwareRenderer()) {
-        markFullDamage();
+void WBufferRendererPrivate::settleDamage(const QList<WBufferRenderer *> &buffers, bool redrawRequested)
+{
+    QList<WSGBatchRenderer::Renderer *> renderers;
+    for (auto *buffer : buffers) {
+        auto *d = buffer->d_func();
+        auto viewport = d->viewport.lock();
+        if (!viewport)
+            continue;
+        d->state.consumedViewportFrameIndex = viewport->frameIndex();
+        buffer->ensureRenderer(QQuickWindowPrivate::get(buffer->window())->context);
+        auto *batch = d->batchRenderer;
+        if (batch && batch->damageTracker()) {
+            if (!renderers.contains(batch)) {
+                batch->setDevicePixelRatio(buffer->window()->effectiveDevicePixelRatio());
+                renderers.append(batch);
+            }
+        } else {
+            // Without a tracker, deferred nodes only run once a draw is scheduled.
+            d->sceneDirty |= redrawRequested;
+            if (d->sceneDirty && !d->isSoftwareRenderer())
+                buffer->markFullDamage();
+        }
     }
 
-    return isDirty();
+    // Outputs can share a renderer, and layer preprocessing can dirty the main tree.
+    for (auto *batch : std::as_const(renderers))
+        batch->preprocessForDamage();
+    for (auto *batch : std::as_const(renderers))
+        batch->damageTracker()->commit();
 }
 
 bool WBufferRenderer::damageIsSettled() const

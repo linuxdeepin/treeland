@@ -20,6 +20,7 @@
 #include <QQuickRenderTarget>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
+#include <QSGSimpleRectNode>
 #include <QScopeGuard>
 #include <QTest>
 #include <QVariant>
@@ -120,6 +121,12 @@ Item {
         color: "#202020"
     }
 
+    Text {
+        objectName: "clock"
+        x: 80; y: 320
+        font.pixelSize: 48
+        renderType: Text.QtRendering
+    }
     Rectangle {
         id: sentinel
         objectName: "sentinel"
@@ -305,7 +312,7 @@ private:
             QQuickWindowPrivate::get(m_window.get())->renderer);
     }
 
-    Snapshot take()
+    Snapshot take(bool draw = false)
     {
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         m_rc->polishItems();
@@ -315,12 +322,18 @@ private:
         Snapshot snap;
         auto *batch = renderer();
         if (batch) {
+            batch->preprocessForDamage();
             if (batch->deviceRect().isEmpty())
                 batch->setDeviceRect(QRect(0, 0, kSceneWidth, kSceneHeight));
             applySceneDamage(batch, QRect(0, 0, kSceneWidth, kSceneHeight));
             snap.valid = true;
             snap.full = batch->lastRenderRegion().isFull;
             snap.region = batch->lastRenderRegion().region;
+            if (draw) {
+                batch->setDamageScissorTarget(m_rt.get());
+                m_rc->render();
+                batch->setDamageScissorTarget(nullptr);
+            }
         }
         m_rc->endFrame();
         return snap;
@@ -411,6 +424,8 @@ private Q_SLOTS:
     void scaleItem_unionsOldAndNew();
     void transformItem_unionsOldAndNew();
     void caretBlink_doesNotCoverButtons();
+    void clockText_damagesBeforeRender();
+    void deferredGeometry_preprocessesOncePerInspection();
     void idle_isEmptyOrTiny();
     void trackingDisabled_reportsFull();
     void viewportBufferDamage_onIdleTree();
@@ -635,6 +650,67 @@ void WSGDamageSceneTest::caretBlink_doesNotCoverButtons()
         snap.area() <= 220 * 30 * 2,
         qPrintable(
             QStringLiteral("caret: area %1 too large (%2)").arg(snap.area()).arg(snap.dump())));
+}
+
+void WSGDamageSceneTest::deferredGeometry_preprocessesOncePerInspection()
+{
+    // The fixture's blitter requires a WOutputRenderWindow for an actual draw.
+    auto *blitter = named("menuBlur");
+    QVERIFY(blitter);
+    blitter->setVisible(false);
+    const auto restore = qScopeGuard([&] { blitter->setVisible(true); });
+    take();
+
+    struct DeferredRect : QSGSimpleRectNode {
+        QRect next;
+        int calls = 0;
+        void preprocess() override
+        {
+            ++calls;
+            if (rect() != next)
+                setRect(next);
+        }
+    } node;
+    node.setFlag(QSGNode::UsePreprocess);
+    node.setFlag(QSGNode::OwnedByParent, false);
+    node.setColor(Qt::red);
+    auto *root = renderer()->rootNode();
+    root->appendChildNode(&node);
+    const auto remove = qScopeGuard([&] { root->removeChildNode(&node); });
+
+    node.next = QRect(50, 350, 30, 30);
+    expectCovers(take(), node.next, "deferred addition");
+    QCOMPARE(node.calls, 1);
+    const auto idle = take();
+    expectNotFull(idle, "unchanged geometry");
+    QVERIFY(idle.region.isEmpty());
+    QCOMPARE(node.calls, 2);
+
+    const QRect old = node.next;
+    node.next.translate(100, 0);
+    const auto moved = take(true);
+    expectCovers(moved, old, "deferred old bounds");
+    expectCovers(moved, node.next, "deferred new bounds");
+    QCOMPARE(node.calls, 3);
+}
+
+void WSGDamageSceneTest::clockText_damagesBeforeRender()
+{
+    auto *clock = named("clock");
+    QVERIFY(clock);
+    const auto reset = qScopeGuard([&] { clock->setProperty("text", QString()); });
+
+    // No intervening render or pointer activity to prepare the glyphs.
+    for (const auto &text : { QStringLiteral("19:14"), QStringLiteral("19:15"),
+                              QStringLiteral("19:16"), QString() }) {
+        QVERIFY(clock->setProperty("text", text));
+        const auto snap = take();
+        expectNotFull(snap, "clock tick");
+        QVERIFY2(snap.region.intersects(QRect(80, 320, 160, 64)), qPrintable(snap.dump()));
+        const auto idle = take();
+        expectNotFull(idle, "idle after clock tick");
+        QVERIFY2(idle.region.isEmpty(), qPrintable(idle.dump()));
+    }
 }
 
 void WSGDamageSceneTest::idle_isEmptyOrTiny()

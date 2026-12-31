@@ -45,6 +45,7 @@
 #include <QQuickItem>
 #include <QQuickItemGrabResult>
 #include <QSGRendererInterface>
+#include <QSGSimpleRectNode>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
@@ -447,6 +448,15 @@ private:
     int blurPad() const
     {
         return m_scene ? m_scene->property("blurPad").toInt() : 20;
+    }
+
+    bool waitForOutputCommit()
+    {
+        QSignalSpy frames(m_window, &WOutputRenderWindow::renderEnd);
+        if (!frames.wait(1000))
+            return false;
+        const auto outputs = frames.first().first().value<QList<QPointer<WOutput>>>();
+        return outputs.contains(m_viewport->output());
     }
 
     FrameSnap captureDirtyOutput()
@@ -901,6 +911,8 @@ private Q_SLOTS:
     void initTestCase();
     void cleanup();
     void idle_twoCapturesMatch();
+    void clockText_schedulesOutput();
+    void deferredGeometry_schedulesOutput();
     void globalSwitch_appliesFromNextFrame();
     void highlight_moveRegionAndOverlay();
     void highlight_blurMoveRegionAndOverlay();
@@ -1000,6 +1012,66 @@ void WSGDamageDebugVisualTest::idle_twoCapturesMatch()
     QVERIFY2(!a.grab.isNull() && !b.grab.isNull(), "idle grabToImage failed");
     QVERIFY(expectImagesMatch(a.buffer, a.grab, "idle dump vs grab"));
     QVERIFY(expectImagesMatch(b.buffer, b.grab, "idle dump vs grab (2)"));
+}
+
+void WSGDamageDebugVisualTest::clockText_schedulesOutput()
+{
+    if (!usesTrackedPartialDamage())
+        QSKIP("Requires scene damage tracking");
+    QVERIFY(resetPlainScene());
+    auto *clock = named("clock");
+    QVERIFY(clock);
+    const auto reset = qScopeGuard([clock] { clock->setProperty("text", QString()); });
+    auto *buffer = WOutputViewportPrivate::get(m_viewport)->bufferRenderer;
+    for (const auto &text : { QStringLiteral("19:14"), QStringLiteral("19:15"), QString() }) {
+        QVERIFY(clock->setProperty("text", text));
+        QVERIFY(waitForOutputCommit());
+        const auto &flush = buffer->lastFlushRegion();
+        QVERIFY(!flush.isFull);
+        QVERIFY(flush.region.intersects(QRect(80, 320, 160, 64)));
+    }
+}
+
+void WSGDamageDebugVisualTest::deferredGeometry_schedulesOutput()
+{
+    QVERIFY(resetPlainScene());
+    struct DeferredRect : QSGSimpleRectNode {
+        QRect next;
+        int calls = 0;
+        void preprocess() override
+        {
+            ++calls;
+            if (rect() != next)
+                setRect(next);
+        }
+    } node;
+    node.setFlag(QSGNode::UsePreprocess);
+    node.setFlag(QSGNode::OwnedByParent, false);
+    node.setColor(Qt::red);
+    auto *buffer = WOutputViewportPrivate::get(m_viewport)->bufferRenderer;
+    auto *root = buffer->renderer()->rootNode();
+    root->appendChildNode(&node);
+    const auto remove = qScopeGuard([&] { root->removeChildNode(&node); });
+    node.next = QRect(50, 350, 30, 30);
+    m_window->QQuickWindow::update();
+    QVERIFY(waitForOutputCommit());
+    QCOMPARE(node.rect(), QRectF(node.next));
+    if (usesTrackedPartialDamage())
+        QVERIFY(buffer->lastFlushRegion().region.intersects(node.next));
+
+    const int calls = node.calls;
+    const QRect old = node.next;
+    node.next.translate(100, 0);
+    m_window->QQuickWindow::update();
+    QVERIFY(waitForOutputCommit());
+    QCOMPARE(node.calls, calls + 1);
+    QCOMPARE(node.rect(), QRectF(node.next));
+    if (!usesTrackedPartialDamage())
+        return;
+    const auto &flush = buffer->lastFlushRegion();
+    QVERIFY(!flush.isFull);
+    QVERIFY((WPixmanRegion(old) - flush.region).isEmpty());
+    QVERIFY((WPixmanRegion(node.next) - flush.region).isEmpty());
 }
 
 void WSGDamageDebugVisualTest::globalSwitch_appliesFromNextFrame()

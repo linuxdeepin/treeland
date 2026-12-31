@@ -25,6 +25,8 @@ class Q_DECL_HIDDEN WBufferRendererPrivate : public QQuickItemPrivate
 {
     Q_DECLARE_PUBLIC(WBufferRenderer)
 public:
+    static void settleDamage(const QList<WBufferRenderer *> &buffers, bool redrawRequested = false);
+
     WBufferRendererPrivate()
         : cacheBuffer(true)
         , hideSource(false)

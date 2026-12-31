@@ -809,6 +809,7 @@ public:
     const WDamageRegion &lastFlushRegion() const;
 
     WSGDamageTracker *damageTracker() const;
+    void preprocessForDamage();
     void setDamage(WDamageRegion flush, WDamageRegion renderRegion,
                    const QRect &targetSceneRect = {});
     // Restrict damage scissors to this RT. Nested QSGLayer/MultiEffect
@@ -849,6 +850,7 @@ public:
 
 protected:
     void nodeChanged(QSGNode *node, QSGNode::DirtyState state) override;
+    void preprocess() override;
     void render() override;
     void prepareInline() override;
     void renderInline() override;
