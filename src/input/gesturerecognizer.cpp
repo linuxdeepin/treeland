@@ -81,6 +81,12 @@ void GestureRecognizer::updateSwipeGesture(const QPointF &delta)
         return;
     }
 
+    // A direction change drops the previous binding without an end event.
+    for (auto *gesture : std::as_const(m_activeSwipeGestures)) {
+        if (gesture->direction() != direction)
+            Q_EMIT gesture->interrupted();
+    }
+
     // Eliminating wrong gestures requires two iterations
     for (int i = 0; i < 2; i++) {
         if (m_activeSwipeGestures.isEmpty()) {
@@ -128,6 +134,7 @@ void GestureRecognizer::endSwipeGesture()
 void GestureRecognizer::cancelSwipeActiveGestures()
 {
     for (auto &&gesture : std::as_const(m_activeSwipeGestures)) {
+        Q_EMIT gesture->interrupted();
         Q_EMIT gesture->cancelled();
     }
     m_activeSwipeGestures.clear();

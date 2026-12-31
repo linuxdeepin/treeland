@@ -149,6 +149,7 @@ uint ShortcutController::registerSwipeGesture(const QString &name, uint finger, 
             return BindError::bind_error_internal_error;
         }
 
+        connect(gesture, &SwipeGesture::interrupted, this, &ShortcutController::swipeInterrupted);
         m_gestures[gestureKey] = gesture;
     }
 
