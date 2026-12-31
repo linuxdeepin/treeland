@@ -445,7 +445,6 @@ public:
     bool showOnAllWorkspace() const;
     bool showOnWorkspace(int workspaceIndex) const;
     bool isXWaylandPopupLike() const;
-    void updateXWaylandPopupLike();
 
     // Keep this policy on SurfaceWrapper so future window rules can override it
     // without pushing policy into waylib or QML.
@@ -515,6 +514,10 @@ public:
     // Feeds the window types of the X11 surface into the dock, switcher and
     // multi-task-view filters.
     void updateXWaylandSkipFlags();
+    // Re-derives everything that depends on the X11 window types. popup-like is
+    // computed on demand from them, so the switcher and multi-task-view
+    // properties have to be re-notified here.
+    void onXWaylandWindowTypesChanged();
 
     bool hasInitialized() const;
     void setInitialized(bool value);
@@ -856,7 +859,6 @@ private:
     uint m_noCornerRadius : 1;
     uint m_alwaysOnBottom : 1;
     uint m_showOnAllWorkspace : 1;
-    uint m_isXWaylandPopupLike : 1;
     uint m_skipSwitcher : 1;
     // Skip flags forced by the IM candidate panel role before it was applied;
     // restoring them on un-promotion must not erase a client-set skip flag.

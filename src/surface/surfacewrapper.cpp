@@ -64,7 +64,6 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_noCornerRadius(false)
     , m_alwaysOnBottom(false)
     , m_showOnAllWorkspace(false)
-    , m_isXWaylandPopupLike(false)
     , m_skipSwitcher(false)
     , m_skipSwitcherByIMCandidatePanel(false)
     , m_skipMutiTaskViewByIMCandidatePanel(false)
@@ -113,7 +112,6 @@ SurfaceWrapper::SurfaceWrapper(SurfaceWrapper *original, QQuickItem *parent)
     , m_noCornerRadius(false)
     , m_alwaysOnBottom(false)
     , m_showOnAllWorkspace(false)
-    , m_isXWaylandPopupLike(false)
     , m_skipSwitcher(false)
     , m_skipSwitcherByIMCandidatePanel(false)
     , m_skipMutiTaskViewByIMCandidatePanel(false)
@@ -206,7 +204,6 @@ SurfaceWrapper::SurfaceWrapper(QmlEngine *qmlEngine,
     , m_noCornerRadius(false)
     , m_alwaysOnBottom(false)
     , m_showOnAllWorkspace(false)
-    , m_isXWaylandPopupLike(false)
     , m_skipSwitcher(false)
     , m_skipSwitcherByIMCandidatePanel(false)
     , m_skipMutiTaskViewByIMCandidatePanel(false)
@@ -424,7 +421,6 @@ void SurfaceWrapper::setup()
     // Scene-level surfaces survive workspace switches even though they are
     // created inside a workspace (layer shell, popups).
     updateShowOnAllWorkspace();
-    updateXWaylandPopupLike();
 
     switch (m_type) {
     case Type::XdgToplevel:
@@ -688,10 +684,7 @@ void SurfaceWrapper::setup()
         connect(xwaylandSurface,
                 &WXWaylandSurface::windowTypesChanged,
                 this,
-                [this]() {
-                    updateXWaylandSkipFlags();
-                    updateSizeCapabilities();
-                });
+                &SurfaceWrapper::onXWaylandWindowTypesChanged);
         connect(xwaylandSurface,
                 &WXWaylandSurface::aboveChanged,
                 this,
@@ -3724,27 +3717,25 @@ void SurfaceWrapper::updateShowOnAllWorkspace()
 
 bool SurfaceWrapper::isXWaylandPopupLike() const
 {
-    return m_isXWaylandPopupLike;
+#ifndef DISABLE_XWAYLAND
+    if (m_type != Type::XWayland)
+        return false;
+    auto *x11Surface = qobject_cast<WXWaylandSurface *>(m_shellSurface.data());
+    return x11Surface && x11Surface->isPopupLike();
+#else
+    return false;
+#endif
 }
 
-void SurfaceWrapper::updateXWaylandPopupLike()
+void SurfaceWrapper::onXWaylandWindowTypesChanged()
 {
-    bool popupLike = false;
-#ifndef DISABLE_XWAYLAND
-    if (m_type == Type::XWayland) {
-        auto *x11Surface = qobject_cast<WXWaylandSurface *>(m_shellSurface.data());
-        popupLike = x11Surface && x11Surface->isPopupLike();
-    }
-#endif
-    if (m_isXWaylandPopupLike == popupLike)
-        return;
-    const bool prevSkipSwitcher = skipSwitcher();
-    const bool prevSkipMultitask = skipMutiTaskView();
-    m_isXWaylandPopupLike = popupLike;
-    if (prevSkipSwitcher != skipSwitcher())
-        Q_EMIT skipSwitcherChanged();
-    if (prevSkipMultitask != skipMutiTaskView())
-        Q_EMIT skipMutiTaskViewChanged();
+    updateXWaylandSkipFlags();
+    updateSizeCapabilities();
+    // isXWaylandPopupLike() is derived from the window types on demand, so
+    // skipSwitcher()/skipMutiTaskView() have no cached value to diff against:
+    // notify unconditionally.
+    Q_EMIT skipSwitcherChanged();
+    Q_EMIT skipMutiTaskViewChanged();
 }
 
 bool SurfaceWrapper::showOnWorkspace(int workspaceIndex) const
@@ -4463,7 +4454,7 @@ bool SurfaceWrapper::hasCapability(WToplevelSurface::Capability cap) const
 
 bool SurfaceWrapper::skipSwitcher() const
 {
-    return m_skipSwitcher || m_isXWaylandPopupLike;
+    return m_skipSwitcher || isXWaylandPopupLike();
 }
 
 void SurfaceWrapper::setSkipSwitcher(bool skip)
@@ -4497,7 +4488,7 @@ void SurfaceWrapper::setSkipDockPreView(bool skip)
 
 bool SurfaceWrapper::skipMutiTaskView() const
 {
-    return m_skipMutiTaskView || m_isXWaylandPopupLike;
+    return m_skipMutiTaskView || isXWaylandPopupLike();
 }
 
 void SurfaceWrapper::setSkipMutiTaskView(bool skip)

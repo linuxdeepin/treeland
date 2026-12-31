@@ -245,7 +245,6 @@ void ShellHandler::updateWrapperParent(SurfaceWrapper *wrapper, WSurface *parent
     if (wrapper->parentSurface())
         wrapper->parentSurface()->removeSubSurface(wrapper);
 
-    wrapper->updateXWaylandPopupLike();
 #ifndef DISABLE_XWAYLAND
     if (auto *x11Surface = qobject_cast<WXWaylandSurface *>(wrapper->shellSurface());
         x11Surface && x11Surface->isPopupLike()) {
