@@ -4,6 +4,8 @@
 #include "wallpapernotifierinterfacev1.h"
 #include "qwayland-server-treeland-wallpaper-shell-unstable-v1.h"
 
+#include <QSet>
+
 class TreelandWallpaperNotifierInterfaceV1Private : public QtWaylandServer::treeland_wallpaper_notifier_v1
 {
 public:
@@ -11,9 +13,11 @@ public:
     wl_global *global() const;
 
     TreelandWallpaperNotifierInterfaceV1 *q = nullptr;
+    QHash<wl_resource *, QSet<QString>> legacySources;
 
 protected:
     void bind_resource(Resource *resource) override;
+    void destroy_resource(Resource *resource) override { legacySources.remove(resource->handle); }
     void destroy(Resource *resource) override;
 };
 
@@ -47,14 +51,15 @@ TreelandWallpaperNotifierInterfaceV1::TreelandWallpaperNotifierInterfaceV1(QObje
 void TreelandWallpaperNotifierInterfaceV1::sendAdd(TreelandWallpaperInterfaceV1::WallpaperType type, const QString &fileSource)
 {
     for (const auto &resource : d->resourceMap()) {
-        d->send_add(resource->handle, type, fileSource);
+        sendAddForResource(resource->handle, type, fileSource);
     }
 }
 
 void TreelandWallpaperNotifierInterfaceV1::sendRemove(const QString &fileSource)
 {
     for (const auto &resource : d->resourceMap()) {
-        d->send_remove(resource->handle, fileSource);
+        if (resource->version() >= 2 || d->legacySources[resource->handle].remove(fileSource))
+            d->send_remove(resource->handle, fileSource);
     }
 }
 
@@ -82,5 +87,10 @@ QByteArrayView TreelandWallpaperNotifierInterfaceV1::interfaceName() const
 
 void TreelandWallpaperNotifierInterfaceV1::sendAddForResource(wl_resource *resource, TreelandWallpaperInterfaceV1::WallpaperType type, const QString &fileSource)
 {
+    if (wl_resource_get_version(resource) < 2) {
+        if (type == TreelandWallpaperInterfaceV1::Shader)
+            return;
+        d->legacySources[resource].insert(fileSource);
+    }
     d->send_add(resource, type, fileSource);
 }

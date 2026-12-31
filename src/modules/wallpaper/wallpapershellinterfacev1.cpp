@@ -4,6 +4,16 @@
 #include "wallpapersurface.h"
 #include "wallpapershellinterfacev1.h"
 #include "qwayland-server-treeland-wallpaper-shell-unstable-v1.h"
+#include "core/rootsurfacecontainer.h"
+#include "core/waylandserver.h"
+#include "greeter/greeterproxy.h"
+#include "wallpaper/wallpaperlauncher.h"
+#include "wallpaper/wallpapermanager.h"
+#include "workspace/workspace.h"
+
+#include <wcursor.h>
+#include <QPointer>
+#include <QSet>
 
 static QList<TreelandWallpaperSurfaceInterfaceV1 *> s_wallpaperSurfaces;
 
@@ -118,6 +128,14 @@ public:
     WallpaperSurface *surface = nullptr;
     QString wallpaperSource;
     bool wallpaperReady = false;
+    QSet<const WallpaperItem *> players;
+    std::unique_ptr<QObject> tracking;
+    QMetaObject::Connection pointerMotion;
+    QMetaObject::Connection workspaceChanged;
+    QList<QPointer<Output>> activeOutputs;
+    bool explicitlyUnmapped = false;
+    bool pointerInside = false;
+    bool tracksPress = false;
 
 protected:
     void destroy_resource(Resource *resource) override;
@@ -125,6 +143,11 @@ protected:
     void source_failed(Resource *resource,
                                                      uint32_t error) override;
     void ready(Resource *resource) override;
+    void set_pointer_tracking(Resource *, uint32_t mode) override
+    {
+        tracksPress = mode == tracking_mode_interactive;
+        q->setPointerTracking(mode == tracking_mode_position || tracksPress);
+    }
 };
 
 TreelandWallpaperSurfaceInterfaceV1Private::TreelandWallpaperSurfaceInterfaceV1Private(TreelandWallpaperSurfaceInterfaceV1 *_q,
@@ -153,12 +176,13 @@ void TreelandWallpaperSurfaceInterfaceV1Private::destroy(Resource *resource)
 void TreelandWallpaperSurfaceInterfaceV1Private::source_failed([[maybe_unused]] Resource *resource,
                                                                uint32_t error)
 {
+    q->setPointerTracking(false);
     Q_EMIT q->failed(error);
 }
 
 void TreelandWallpaperSurfaceInterfaceV1Private::ready([[maybe_unused]] Resource *resource)
 {
-    if (wallpaperReady) {
+    if (wallpaperReady || !q->wSurface()) {
         return;
     }
 
@@ -176,6 +200,122 @@ void TreelandWallpaperSurfaceInterfaceV1Private::ready([[maybe_unused]] Resource
     }
 }
 
+void TreelandWallpaperSurfaceInterfaceV1::setPointerTracking(bool enabled)
+{
+    if (!enabled) {
+        d->tracksPress = false;
+        d->tracking.reset();
+        d->pointerMotion = {};
+        d->workspaceChanged = {};
+        d->activeOutputs.clear();
+        d->pointerInside = false;
+        return;
+    }
+    if (d->tracking || !d->surfaceResource || wl_resource_get_version(d->resource) < 2
+        || !WallpaperLauncher::isFactoryClient(client()))
+        return;
+
+    auto *server = WaylandServer::instance();
+    d->tracking = std::make_unique<QObject>();
+    auto *context = d->tracking.get();
+    const auto refresh = [this] { refreshPointerTracking(); };
+    connect(this, &TreelandWallpaperSurfaceInterfaceV1::ready, context, refresh);
+    connect(wSurface(), &WSurface::outputEntered, context, refresh);
+    connect(wSurface(), &WSurface::outputLeave, context, refresh);
+    connect(wSurface(), &WSurface::mappedChanged, context, [this] {
+        d->explicitlyUnmapped = !wSurface()->mapped();
+        refreshPointerTracking();
+    });
+    // Wallpaper wl_surfaces can carry buffers without a mapped shell role.
+    connect(wSurface(), &WSurface::commit, context, [this, buffered = !wSurface()->bufferSize().isEmpty()]() mutable {
+        const bool hasBuffer = !wSurface()->bufferSize().isEmpty();
+        if (buffered != hasBuffer) {
+            buffered = hasBuffer;
+            refreshPointerTracking();
+        }
+    });
+    connect(server, &WaylandServer::currentModeChanged, context, refresh);
+    connect(server, &WaylandServer::wallpaperChanged, context, refresh);
+    connect(server, &WaylandServer::desktopPressed, context, [this] {
+        if (d->tracksPress && !d->activeOutputs.isEmpty())
+            updatePointerPosition(true);
+    });
+    if (server->m_greeterProxy)
+        connect(server->m_greeterProxy, &GreeterProxy::lockChanged, context, refresh);
+    const auto bindWorkspace = [this, server, context, refresh] {
+        disconnect(d->workspaceChanged);
+        if (auto *workspace = server->workspace())
+            d->workspaceChanged = connect(workspace, &Workspace::currentIndexChanged, context, refresh);
+        refresh();
+    };
+    connect(server, &WaylandServer::activeSessionChanged, context, bindWorkspace);
+    connect(server, &WaylandServer::workspaceChanged, context, bindWorkspace);
+    bindWorkspace();
+}
+
+void TreelandWallpaperSurfaceInterfaceV1::refreshPointerTracking()
+{
+    auto *server = WaylandServer::instance();
+    auto *manager = server->wallpaperManager();
+    d->activeOutputs.clear();
+    if (manager && wallpaperReady() && !d->players.isEmpty()
+        && !d->explicitlyUnmapped && !wSurface()->bufferSize().isEmpty()
+        && server->isNormalOrMultitaskview()
+        && (!server->m_greeterProxy || !server->m_greeterProxy->isLocked())
+        && get(d->wallpaperSource) == this) {
+        for (auto *output : server->outputs()) {
+            if (wSurface()->outputs().contains(output->output())
+                && manager->hasCurrentShader(output->output(), d->wallpaperSource))
+                d->activeOutputs.append(output);
+        }
+    }
+    if (!d->activeOutputs.isEmpty()) {
+        if (!d->pointerMotion) {
+            d->pointerMotion = connect(server->rootSurfaceContainer()->cursor(), &WCursor::positionChanged,
+                                       d->tracking.get(), [this] { updatePointerPosition(); });
+        }
+        updatePointerPosition();
+        return;
+    }
+    disconnect(d->pointerMotion);
+    d->pointerMotion = {};
+    if (d->pointerInside) {
+        d->pointerInside = false;
+        d->send_pointer_position(0, 0, 0);
+    }
+}
+
+void TreelandWallpaperSurfaceInterfaceV1::updatePointerPosition(bool press)
+{
+    auto *server = WaylandServer::instance();
+    auto *manager = server->wallpaperManager();
+    if (!manager || !server->isNormalOrMultitaskview()
+        || (server->m_greeterProxy && server->m_greeterProxy->isLocked()))
+        return;
+    auto *root = server->rootSurfaceContainer();
+    const auto pos = root->cursor()->position();
+    auto *output = root->outputAt(pos);
+    if (output && d->activeOutputs.contains(output)) {
+        const auto rect = output->geometry();
+        if (!rect.isEmpty() && rect.contains(pos)) {
+            const auto local = pos - rect.topLeft();
+            const auto x = wl_fixed_from_double(local.x() / rect.width());
+            const auto y = wl_fixed_from_double(local.y() / rect.height());
+            if (press) {
+                d->send_desktop_press(x, y);
+            } else {
+                d->send_pointer_position(x, y, 1);
+                d->pointerInside = true;
+            }
+            return;
+        }
+    }
+    if (d->pointerInside) {
+        d->pointerInside = false;
+        d->send_pointer_position(0, 0, 0);
+    }
+}
+
 TreelandWallpaperSurfaceInterfaceV1::~TreelandWallpaperSurfaceInterfaceV1()
 {
     // Owner rule: this object created the WallpaperSurface, release it (no
@@ -185,7 +325,7 @@ TreelandWallpaperSurfaceInterfaceV1::~TreelandWallpaperSurfaceInterfaceV1()
 
 WSurface *TreelandWallpaperSurfaceInterfaceV1::wSurface() const
 {
-    return WSurface::fromHandle(wlr_surface_from_resource(d->surfaceResource));
+    return d->surfaceResource ? WSurface::fromHandle(wlr_surface_from_resource(d->surfaceResource)) : nullptr;
 }
 
 QString TreelandWallpaperSurfaceInterfaceV1::source() const
@@ -225,6 +365,18 @@ TreelandWallpaperSurfaceInterfaceV1 *TreelandWallpaperSurfaceInterfaceV1::get(co
     return nullptr;
 }
 
+void TreelandWallpaperSurfaceInterfaceV1::requestPlayback(const WallpaperItem *item, bool play)
+{
+    // A single factory surface may be used on several outputs and the lock screen.
+    if (play)
+        d->players.insert(item);
+    else
+        d->players.remove(item);
+    setPlay(!d->players.isEmpty());
+    if (d->tracking)
+        refreshPointerTracking();
+}
+
 void TreelandWallpaperSurfaceInterfaceV1::setPlay(bool value)
 {
     if (value) {
@@ -236,7 +388,10 @@ void TreelandWallpaperSurfaceInterfaceV1::setPlay(bool value)
 
 void TreelandWallpaperSurfaceInterfaceV1::slowDown(uint32_t duration)
 {
-    d->send_slow_down(duration);
+    if (d->players.isEmpty()) {
+        d->send_play();
+        d->send_slow_down(duration);
+    }
 }
 
 bool TreelandWallpaperSurfaceInterfaceV1::wallpaperReady()
@@ -250,4 +405,9 @@ TreelandWallpaperSurfaceInterfaceV1::TreelandWallpaperSurfaceInterfaceV1(wl_reso
     : d(new TreelandWallpaperSurfaceInterfaceV1Private(this, source, surface, resource))
 {
     d->surface = new WallpaperSurface(this);
+    connect(wSurface(), &WSurface::beforeDestroy, this, [this] {
+        setPointerTracking(false);
+        d->wallpaperReady = false;
+        d->surfaceResource = nullptr;
+    });
 }

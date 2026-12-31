@@ -158,6 +158,7 @@ class WaylandServer : public QObject, public WAYLIB_SERVER_NAMESPACE::WObject
     Q_PROPERTY(RootSurfaceContainer* rootSurfaceContainer READ rootSurfaceContainer CONSTANT FINAL)
     Q_PROPERTY(float animationSpeed READ animationSpeed WRITE setAnimationSpeed NOTIFY animationSpeedChanged FINAL)
     Q_PROPERTY(OutputMode outputMode READ outputMode WRITE setOutputMode NOTIFY outputModeChanged FINAL)
+    Q_PROPERTY(CurrentMode currentMode READ currentMode NOTIFY currentModeChanged FINAL)
     Q_PROPERTY(SurfaceWrapper* activatedSurface READ activatedSurface NOTIFY activatedSurfaceChanged FINAL)
     Q_PROPERTY(Workspace* workspace READ workspace NOTIFY workspaceChanged FINAL)
     Q_PROPERTY(TreelandUserConfig* config READ config NOTIFY configChanged FINAL)
@@ -360,6 +361,7 @@ public Q_SLOTS:
 
 Q_SIGNALS:
     void wallpaperChanged();
+    void desktopPressed();
     void activeSessionChanged();
     void workspaceChanged();
     void workspaceAdded();

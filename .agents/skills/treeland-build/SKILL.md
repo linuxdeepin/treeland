@@ -7,6 +7,8 @@ description: "配置、编译与安装 treeland：CMake preset 与构建选项�
 
 > **铁律**：装到系统时 `-DCMAKE_INSTALL_PREFIX=/usr` 必须在 **configure** 阶段给。systemd unit 目录由 pkg-config 直接解析成绝对路径（`/usr/lib/systemd/system`、`/usr/lib/systemd/user`），**不受前缀影响**；不给 `/usr` 就会出现二进制装到 `/usr/local/bin`、unit 却落在 `/usr/lib/systemd/system` 的混装。`cmake --install --prefix` 也改不动这些绝对路径。
 
+复用旧构建目录切换前缀时，若未主动定制插件或配置目录，首次重新配置加 `-UTREELAND_PLUGINS_INSTALL_PATH -UTREELAND_SYSCONFDIR`，清除旧版自动缓存的派生路径。否则 `libtreeland` 可能仍到 `/usr/lib/treeland/plugins` 查找实际装在 `/usr/lib/<triplet>/treeland/plugins` 的锁屏插件。部署后核对运行进程 `/proc/<pid>/maps` 中的 `liblockscreen.so`，不能只看服务状态。
+
 ## 前置依赖
 - CMake ≥ 3.25（`cmake_minimum_required(VERSION 3.25.0)`）
 - C++20、C23；GCC 或 Clang

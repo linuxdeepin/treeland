@@ -19,7 +19,7 @@
 
 客户端只创建一个无 role 的 `wl_surface`，并按以下严格顺序使用它：
 
-1. 绑定实际存在的 `wl_output`、`treeland_wallpaper_manager_v1` 和 version 2 的
+1. 绑定实际存在的 `wl_output`、`treeland_wallpaper_manager_v1` 和 version 1 的
    `treeland_wallpaper_shell_v1`。
 2. 调用 `manager.get_treeland_wallpaper(output, surface)`，然后发送
    `wallpaper.set_image_source("/tmp/treeland-protocol-wallpaper-red", DESKTOP)`。
@@ -31,6 +31,8 @@
 4. 创建 `64×64`、`wl_shm/ARGB8888` buffer，并将其 attach/damage/commit 到该 wallpaper
    surface，最后发送 `wallpaper_surface.ready()`。
 5. 通过 `wl_display_roundtrip()` 确认服务端已按请求顺序处理；测试不以时间延迟判断状态。
+6. 切换为桌面视频并发送 `ready`，验证默认暂停，开启“一直播放”后收到 `play`。
+7. 创建最大化的 XDG 窗口，启用自动暂停，验证切换工作区、还原、再次最大化、最小化和关闭持续播放时的 `play` / `pause` 指令。
 
 这里的路径标识符不是待解码 JPEG 文件。它用于验证 manager 配置与 wallpaper shell 的资源
 关联。`TreelandWallpaperSurfaceInterfaceV1` 创建的 surface 没有 xdg/layer shell role，
@@ -47,12 +49,12 @@ wallpaper owner 负责，不能由该协议资源补做。
 | manager 关联 | `TreelandWallpaperInterfaceV1::getReferenceWallpaperInterfaceFromSurface(surface)` 返回对象，并能得到同一个真实 `WOutput` |
 | 配置写入 | `WaylandServer::currentWorkspaceWallpaper(output)` 等于客户端发送的 source |
 
-因此通过条件是 manager 写入配置且与同一 shell surface/output 建立生产关联；不把 role-less
-surface 的映射或最终 QML 内容当作该协议的行为。
+因此通过条件是 manager 写入配置、与同一 shell surface/output 建立生产关联，并按桌面播放策略收到播放和暂停指令；不把最终 QML 画面作为该协议的断言。
+
+## Shader 应用
+
+在独立用户会话中用 manager v2 提交有效包和缺少纹理的替换包，启动真实壁纸工厂产生首帧或加载失败。客户端等待 `changed` / `failed`，并新建 manager 壁纸对象读回：替换失败后仍为先前确认的 Shader 壁纸。
 
 ## 已知边界
 
-- 尚未覆盖实际 wallpaper owner 对该 surface 的映射、`ready` 完成、QML 接入或最终 output
-  backing buffer，因此尚未达到 V 级。
-- 未覆盖 JPEG/视频文件校验、解码失败、notifier 的真实来源，也未覆盖锁屏 role、跨 workspace
-  切换和淡入淡出动画完成。
+- 不覆盖视频解码、最终 output 像素、锁屏 role 和淡入淡出动画完成。

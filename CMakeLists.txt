@@ -198,7 +198,9 @@ qt_standard_project_setup(REQUIRES 6.8)
 set(TREELAND_DATA_DIR           "${CMAKE_INSTALL_DATADIR}/treeland/"               CACHE PATH      "treeland data install directory")
 set(TREELAND_COMPONENTS_TRANSLATION_DIR  "${TREELAND_DATA_DIR}/translations"                  CACHE PATH      "Components translations directory")
 set(TREELAND_PLUGINS_OUTPUT_PATH   "${CMAKE_BINARY_DIR}/lib/plugins"          CACHE PATH      "treeland plugins output directory")
-set(TREELAND_PLUGINS_INSTALL_PATH  "${CMAKE_INSTALL_LIBDIR}/treeland/plugins" CACHE PATH      "treeland plugins install directory")
+if(NOT DEFINED TREELAND_PLUGINS_INSTALL_PATH)
+    set(TREELAND_PLUGINS_INSTALL_PATH "${CMAKE_INSTALL_LIBDIR}/treeland/plugins")
+endif()
 
 GNUInstallDirs_get_absolute_install_dir(
     TREELAND_FULL_DATA_DIR
@@ -218,7 +220,9 @@ GNUInstallDirs_get_absolute_install_dir(
     DATADIR
 )
 
-set(TREELAND_SYSCONFDIR "${CMAKE_INSTALL_FULL_SYSCONFDIR}/treeland" CACHE PATH "treeland system config directory")
+if(NOT DEFINED TREELAND_SYSCONFDIR)
+    set(TREELAND_SYSCONFDIR "${CMAKE_INSTALL_FULL_SYSCONFDIR}/treeland")
+endif()
 
 add_compile_definitions("TREELAND_DATA_DIR=\"${TREELAND_FULL_DATA_DIR}\"")
 # NOTE:: remove force assert before stable version

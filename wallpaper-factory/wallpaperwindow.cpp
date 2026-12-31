@@ -23,6 +23,8 @@ public:
     QWindow *parentWindow;
     QString source;
     bool loaded = false;
+    bool pointerTracking = false;
+    bool tracksPress = false;
     QWaylandWallpaperShellIntegration *shellIntegration = nullptr;
 };
 
@@ -100,6 +102,22 @@ void WallpaperWindow::setLoaded(bool loaded)
 
     d->loaded = loaded;
     Q_EMIT loadedChanged();
+}
+
+bool WallpaperWindow::pointerTracking() const
+{
+    return d->pointerTracking;
+}
+
+void WallpaperWindow::setPointerTracking(bool enabled, bool presses)
+{
+    d->pointerTracking = enabled;
+    d->tracksPress = presses;
+}
+
+bool WallpaperWindow::tracksPress() const
+{
+    return d->tracksPress;
 }
 
 void WallpaperWindow::initializeShellIntegration()

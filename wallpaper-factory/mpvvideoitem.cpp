@@ -218,7 +218,7 @@ bool MpvVideoItem::pause()
 
 void MpvVideoItem::setPause(bool value)
 {
-    if (m_pause == value) {
+    if (m_pause == value && !m_speedTimer) {
         return;
     }
     m_pause = value;

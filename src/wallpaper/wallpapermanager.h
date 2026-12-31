@@ -9,6 +9,7 @@
 #include <functional>
 #include <QtQml/qqmlregistration.h>
 #include <QObject>
+#include <QPointer>
 
 class TreelandWallpaperSurfaceInterfaceV1;
 class Workspace;
@@ -35,6 +36,7 @@ public:
         std::function<const QList<Output *> &()> outputs;
         std::function<TreelandWallpaperNotifierInterfaceV1 *()> notifier;
         TreelandWallpaperShellInterfaceV1 *factory;
+        uint ownerUid;
     };
     WallpaperManager(TreelandUserConfig *config, Workspace *workspace, Services services,
                      QObject *parent = nullptr);
@@ -63,9 +65,9 @@ public:
     void removeOutputWallpaper(wlr_output *output);
     QString desktopWallpaper(WOutput *output, WorkspaceModel *workspace);
     QString currentWorkspaceWallpaper(WOutput *output);
+    bool hasCurrentShader(WOutput *output, const QString &source) const;
     QString currentLockScreenWallpaper(WOutput *output);
-    static WallpaperOutputConfig currentGreeterWallpaper(const TreelandUserConfig &config, WOutput *output);
-    TreelandWallpaperInterfaceV1::WallpaperType getWallpaperType(const QString &wallpaper);
+    static WallpaperOutputConfig currentGreeterWallpaper(const TreelandUserConfig &config, WOutput *output, uint ownerUid);
 
 Q_SIGNALS:
     void updateWallpaper();
@@ -73,18 +75,25 @@ Q_SIGNALS:
 public Q_SLOTS:
     void loadWallpaperConfig();
     void onWallpaperAdded(TreelandWallpaperInterfaceV1 *interface);
-    void onImageChanged(int workspaceIndex,
-                        const QString &fileSource,
-                        TreelandWallpaperInterfaceV1::WallpaperRoles roles);
-    void onVideoChanged(int workspaceIndex,
-                        const QString &fileSource,
-                        TreelandWallpaperInterfaceV1::WallpaperRoles roles);
+    void onSourceChanged(int workspaceIndex, const QString &fileSource,
+                         TreelandWallpaperInterfaceV1::WallpaperRoles roles,
+                         TreelandWallpaperInterfaceV1::WallpaperType type);
     void handleWallpaperSurfaceAdded(TreelandWallpaperSurfaceInterfaceV1 *interface);
 
 public:
     void refresh();
 
 private:
+    struct PendingShader {
+        QString source;
+        QPointer<WOutput> output;
+        QPointer<WorkspaceModel> workspace;
+        QPointer<TreelandWallpaperInterfaceV1> requester;
+        TreelandWallpaperInterfaceV1::WallpaperRoles roles;
+    };
+    void watchShaderSurface(TreelandWallpaperSurfaceInterfaceV1 *surface);
+    void finishShader(const QString &source, bool ready);
+    void removeUnusedSource(const QString &source);
     WallpaperInfo resolveWallpaperInfo(const WallpaperOutputConfig &config) const;
     bool ensureWorkspaceConfigs(WallpaperOutputConfig &config, const WallpaperInfo &wallpaper);
     TreelandUserConfig *const m_config;
@@ -92,4 +101,5 @@ private:
     const Services m_services;
     bool m_wallpaperConfigUpdated { false };
     QList<WallpaperOutputConfig> m_wallpaperConfig;
+    QList<PendingShader> m_pendingShaders;
 };

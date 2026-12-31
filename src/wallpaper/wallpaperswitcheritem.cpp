@@ -171,8 +171,8 @@ void WallpaperSwitcherItem::forcePlay(bool value)
 
     if (m_currentSlot)
         m_currentSlot->setPlay(value);
-    if (m_oldSlot)
-        m_oldSlot->setPlay(value);
+    if (m_oldSlot && !value)
+        m_oldSlot->setPlay(false);
     if (!m_workspace)
         handleWallpaperUpdate();
 }
@@ -216,8 +216,8 @@ void WallpaperSwitcherItem::handleWallpaperUpdate()
     if (!m_workspace && userModel
         && (server->currentMode() == WaylandServer::CurrentMode::LockScreen || m_play)) {
         const auto user = userModel->currentUser();
-        const uint uid = user ? static_cast<uint>(user->UID()) : static_cast<uint>(getuid());
-        userConfig = DConfigManager::instance()->userConfig(uid);
+        m_greeterUid = user ? static_cast<uint>(user->UID()) : static_cast<uint>(getuid());
+        userConfig = DConfigManager::instance()->userConfig(m_greeterUid);
     }
     if (m_greeterConfig != userConfig) {
         if (m_greeterConfig)
@@ -246,7 +246,7 @@ void WallpaperSwitcherItem::handleWallpaperUpdate()
         return;
     const QString newSource = manager->desktopWallpaper(m_output, m_workspace);
 
-    if (newSource == m_currentSlot->source())
+    if (newSource == m_currentSlot->source() && m_currentSlot->surface())
         return;
 
     auto *newSlot = createSlot();
@@ -258,10 +258,9 @@ void WallpaperSwitcherItem::handleWallpaperUpdate()
 
     auto *config = m_workspace->workspaceManager()->config();
     presentSlot(newSlot,
-                m_play
-                    && (!server
-                        || server->isEffectEnabled(config ? config : server->config(),
-                                                   EffectLevel::WallpaperCrossFade)));
+                server->currentMode() != WaylandServer::CurrentMode::LockScreen
+                    && server->isEffectEnabled(config ? config : server->config(),
+                                               EffectLevel::WallpaperCrossFade));
 }
 
 void WallpaperSwitcherItem::updateGreeterWallpaper()
@@ -271,7 +270,7 @@ void WallpaperSwitcherItem::updateGreeterWallpaper()
 
     auto *server = WaylandServer::instance();
     auto *lockScreenManager = server->lockScreenManager();
-    const auto wallpaper = WallpaperManager::currentGreeterWallpaper(*m_greeterConfig, m_output);
+    const auto wallpaper = WallpaperManager::currentGreeterWallpaper(*m_greeterConfig, m_output, m_greeterUid);
 
     const auto &path = wallpaper.lockscreenWallpaper;
     auto *interface = TreelandWallpaperSurfaceInterfaceV1::get(path);
@@ -292,7 +291,6 @@ void WallpaperSwitcherItem::updateGreeterWallpaper()
 
     auto *newSlot = createSlot();
     newSlot->setGreeterPreview(interface, wallpaper.lockScreenWallpapertype);
-    newSlot->setPlay(m_play);
     lockScreenManager->updateGreeterWallpapers(this, {});
 
     const bool animated = m_play && m_currentSlot->surface()
@@ -323,6 +321,7 @@ WallpaperSlot *WallpaperSwitcherItem::createSlot()
     auto *newSlot = new WallpaperSlot(this);
     QQuickItemPrivate::get(newSlot)->anchors()->setFill(this);
     newSlot->setOpacity(0);
+    newSlot->setPlay(m_play);
     newSlot->setOutput(m_output);
     return newSlot;
 }

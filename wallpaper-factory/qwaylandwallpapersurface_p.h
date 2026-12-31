@@ -24,8 +24,12 @@ public:
 private:
     void treeland_wallpaper_surface_v1_position(wl_fixed_t position) override;
     void treeland_wallpaper_surface_v1_pause() override;
+    void treeland_wallpaper_surface_v1_desktop_press(wl_fixed_t x, wl_fixed_t y) override;
     void treeland_wallpaper_surface_v1_play() override;
     void treeland_wallpaper_surface_v1_slow_down(uint32_t duration) override;
+    void treeland_wallpaper_surface_v1_set_playback_rate(wl_fixed_t rate) override;
+    void treeland_wallpaper_surface_v1_pointer_position(wl_fixed_t x, wl_fixed_t y,
+                                                       uint32_t inside) override;
 
 private Q_SLOTS:
     void onFileLoaded();

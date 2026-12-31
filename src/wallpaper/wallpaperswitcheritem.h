@@ -77,6 +77,7 @@ private:
     QPointer<WOutput> m_output;
     bool m_play = true;
     QPointer<TreelandUserConfig> m_greeterConfig;
+    uint m_greeterUid = 0;
     int m_opacityDuration = 500;
 
     WallpaperSlot *m_currentSlot = nullptr;

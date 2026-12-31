@@ -6,11 +6,22 @@
 #include "core/waylandserver.h"
 
 #include <wsocket.h>
+#include <wayland-server-core.h>
 
+#include <atomic>
 #include <csignal>
 #ifdef Q_OS_LINUX
 #include <sys/prctl.h>
 #endif
+
+static std::atomic<qint64> factoryPid{0};
+
+bool WallpaperLauncher::isFactoryClient(wl_client *client)
+{
+    pid_t pid = 0;
+    wl_client_get_credentials(client, &pid, nullptr, nullptr);
+    return pid > 0 && pid == factoryPid.load();
+}
 
 WallpaperLauncher::WallpaperLauncher(QPointer<WSocket> socket)
     : QObject(nullptr)
@@ -95,6 +106,9 @@ void WallpaperLauncher::onStartRequested()
     env.insert("WAYLAND_DISPLAY", m_socket->fullServerName());
     env.insert("QT_QPA_PLATFORM", "wayland");
     m_wallpaperProcess->setProcessEnvironment(env);
+    connect(m_wallpaperProcess, &QProcess::started, this, [this] {
+        factoryPid = m_wallpaperProcess->processId();
+    });
     connect(m_wallpaperProcess,
             &QProcess::errorOccurred,
             this,
@@ -113,6 +127,7 @@ void WallpaperLauncher::onStopRequested()
         return;
     }
 
+    factoryPid = 0;
     Q_EMIT finished();
 
     if (m_wallpaperProcess->state() != QProcess::NotRunning) {
@@ -126,6 +141,7 @@ void WallpaperLauncher::onStopRequested()
 
 void WallpaperLauncher::handleWallpaperFinished(int exitCode, QProcess::ExitStatus exitStatus)
 {
+    factoryPid = 0;
     if (exitStatus == QProcess::NormalExit && exitCode == 0) {
         stop();
         return;

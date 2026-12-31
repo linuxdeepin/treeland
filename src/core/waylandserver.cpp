@@ -1315,6 +1315,7 @@ CompositorInputFilter *WaylandServer::createInputFilter(InputContext *context, G
     filter->setGestureManager(gestures);
     filter->setController(controller);
     configureInputFilter(filter);
+    connect(filter, &CompositorInputFilter::desktopPressed, this, &WaylandServer::desktopPressed);
     connect(filter, &CompositorInputFilter::modifierKeyReleased,
             this, &WaylandServer::modifierKeyReleased);
     return filter;

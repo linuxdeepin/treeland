@@ -18,6 +18,7 @@ public:
     explicit WallpaperLauncher(QPointer<WSocket> socket);
     ~WallpaperLauncher() override;
     static QString wallpaperProgram();
+    static bool isFactoryClient(wl_client *client);
 
     void setDisplayName(const QString &displayName);
     void start();
