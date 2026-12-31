@@ -3,14 +3,16 @@
 
 #include "backlight.h"
 
+#include "lightness.h"
+
 #include "woutput.h"
 
 #include "common/treelandlogging.h"
 
-Backlight::Backlight(const QString &name)
-    : m_name(name)
+Backlight::Backlight(const QString &name, const QString &directory)
+    : m_path(directory + QLatin1Char('/') + name)
 {
-    QFile maxBrightnessFile(QString("/sys/class/backlight/%1/max_brightness").arg(name));
+    QFile maxBrightnessFile(m_path + "/max_brightness");
     Q_ASSERT(maxBrightnessFile.open(QIODevice::ReadOnly));
 
     bool ok = false;
@@ -19,12 +21,16 @@ Backlight::Backlight(const QString &name)
     Q_ASSERT(ok);
     Q_ASSERT(m_maxBrightness > 0);
 
-    QFile brightnessFile(QString("/sys/class/backlight/%1/brightness").arg(name));
+    QFile brightnessFile(m_path + "/brightness");
     Q_ASSERT(brightnessFile.open(QIODevice::ReadOnly));
 
     m_brightnessLevel = brightnessFile.readLine().trimmed().toLongLong(&ok);
     brightnessFile.close();
     Q_ASSERT(ok);
+
+    QFile scaleFile(m_path + "/scale");
+    if (scaleFile.open(QIODevice::ReadOnly))
+        m_linearScale = scaleFile.readLine().trimmed() == "linear";
 }
 
 Backlight::~Backlight()
@@ -34,30 +40,30 @@ Backlight::~Backlight()
 
 qreal Backlight::brightness() const
 {
-    return m_brightnessLevel / static_cast<qreal>(m_maxBrightness);
+    const qreal fraction = m_brightnessLevel / static_cast<qreal>(m_maxBrightness);
+    return m_linearScale ? luminanceToLightness(fraction) : fraction;
 }
 
-qreal Backlight::setBrightness(qreal brightness)
+bool Backlight::setBrightness(qreal brightness)
 {
-    qlonglong brightnessLevel = qMin(qCeil(brightness * m_maxBrightness), m_maxBrightness);
+    const qreal fraction = m_linearScale ? lightnessToLuminance(qBound(0.0, brightness, 1.0)) : brightness;
+    qlonglong brightnessLevel = qMin(qCeil(fraction * m_maxBrightness), m_maxBrightness);
 
-    if (brightnessLevel == m_brightnessLevel) {
-        return this->brightness();
+    if (brightnessLevel == m_brightnessLevel)
+        return true;
+
+    // Unbuffered, so that write() reports an error of the driver.
+    QFile brightnessFile(m_path + "/brightness");
+    const QByteArray brightnessStr = QByteArray::number(brightnessLevel);
+    if (!brightnessFile.open(QIODevice::WriteOnly | QIODevice::Unbuffered)
+        || brightnessFile.write(brightnessStr) != brightnessStr.size()) {
+        qCWarning(lcTlOutput) << "Failed to write backlight brightness to" << brightnessFile.fileName()
+                              << ":" << brightnessFile.errorString();
+        return false;
     }
-
-    QFile brightnessFile(QString("/sys/class/backlight/%1/brightness").arg(m_name));
-    if (!brightnessFile.open(QIODevice::WriteOnly)) {
-        qCWarning(lcTlOutput) << "Output" << m_name << ": Failed to open backlight brightness file for writing.";
-        return this->brightness();
-    }
-
-    QByteArray brightnessStr = QByteArray::number(brightnessLevel);
-    qint64 written = brightnessFile.write(brightnessStr);
-    brightnessFile.close();
-    Q_ASSERT(written == brightnessStr.size());
 
     m_brightnessLevel = brightnessLevel;
-    return this->brightness();    
+    return true;
 }
 
 

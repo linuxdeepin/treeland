@@ -14,14 +14,15 @@ WAYLIB_SERVER_USE_NAMESPACE
 class Backlight
 {
 public:
-    Backlight(const QString &name);
+    explicit Backlight(const QString &name, const QString &directory = QStringLiteral("/sys/class/backlight"));
     ~Backlight();
     static Backlight* createForOutput(WOutput* output);
     qreal brightness() const;
-    qreal setBrightness(qreal brightness);
-    qreal stepSize() const { return m_maxBrightness > 0 ? 1.0 / m_maxBrightness : 1.0; }
+    // Sets the nearest level that is not darker. Returns false if it could not be written.
+    bool setBrightness(qreal brightness);
 private:
     qlonglong m_maxBrightness;
     qlonglong m_brightnessLevel;
-    QString m_name;
+    bool m_linearScale = false;
+    QString m_path;
 };

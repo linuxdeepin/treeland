@@ -227,6 +227,7 @@ qt_add_qml_module(libtreeland
         output/output.h
         output/backlight.h
         output/backlight.cpp
+        output/lightness.h
         output/outputmanager.cpp
         output/outputmanager.h
         output/placementtracker.cpp
