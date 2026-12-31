@@ -8,6 +8,7 @@
 #include "input-method-unstable-v2.h"
 #include "input-method-unstable-v2-client-protocol.h"
 #include "client-connection.h"
+#include "server-bridge-api.h"
 #include "xdg-toplevel-client.h"
 #include "text-input-unstable-v2-client-protocol.h"
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
@@ -85,7 +86,8 @@ static int send_keymap(struct zwp_virtual_keyboard_v1 *keyboard)
 {
     struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     struct xkb_keymap *keymap = context
-        ? xkb_keymap_new_from_names(context, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS) : NULL;
+        ? xkb_keymap_new_from_names(context, &(struct xkb_rule_names){.layout = "us,de"},
+                                    XKB_KEYMAP_COMPILE_NO_FLAGS) : NULL;
     char *keymap_text = keymap
         ? xkb_keymap_get_as_string(keymap, XKB_KEYMAP_FORMAT_TEXT_V1) : NULL;
     if (!keymap_text)
@@ -304,6 +306,38 @@ static const struct zwp_input_popup_surface_v2_listener popup_listener = {
     .text_input_rectangle = popup_text_input_rectangle,
 };
 
+static void app_keyboard_keymap(void *data, struct wl_keyboard *keyboard,
+                                uint32_t format, int32_t fd, uint32_t size)
+{
+    (void)keyboard; (void)format; (void)size;
+    close(fd);
+    ++*(unsigned int *)data;
+}
+
+static void app_keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                               struct wl_surface *surface, struct wl_array *keys)
+{ (void)data; (void)keyboard; (void)serial; (void)surface; (void)keys; }
+
+static void app_keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                               struct wl_surface *surface)
+{ (void)data; (void)keyboard; (void)serial; (void)surface; }
+
+static void app_keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                             uint32_t time, uint32_t key, uint32_t state)
+{ (void)data; (void)keyboard; (void)serial; (void)time; (void)key; (void)state; }
+
+static void app_keyboard_modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                                   uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group)
+{ (void)data; (void)keyboard; (void)serial; (void)depressed; (void)latched; (void)locked; (void)group; }
+
+static const struct wl_keyboard_listener app_keyboard_listener = {
+    .keymap = app_keyboard_keymap,
+    .enter = app_keyboard_enter,
+    .leave = app_keyboard_leave,
+    .key = app_keyboard_key,
+    .modifiers = app_keyboard_modifiers,
+};
+
 static void keyboard_grab_keymap(void *data, struct zwp_input_method_keyboard_grab_v2 *grab,
                                  uint32_t format, int32_t fd, uint32_t size)
 {
@@ -370,6 +404,8 @@ int protocol_test_run(const char *socket_name)
     struct popup_events popup_events = {0};
     struct keyboard_grab_events grab_events = {0};
     struct wl_seat *app_seat = NULL;
+    struct wl_keyboard *app_keyboard = NULL;
+    unsigned int app_keymaps = 0;
     struct zwp_text_input_manager_v2 *text_manager = NULL;
     struct zwp_text_input_v2 *text_input = NULL;
     struct zwp_text_input_v2 *second_text_input = NULL;
@@ -487,9 +523,47 @@ int protocol_test_run(const char *socket_name)
         goto failed;
     stage = 5;
 
+    if (!invoke_on_server_thread(configure_keyboard_group, NULL))
+        goto failed;
     virtual_keyboard = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(
         virtual_keyboard_manager, app_seat);
     if (!virtual_keyboard || !send_keymap(virtual_keyboard) || wl_display_roundtrip(app.display) < 0)
+        goto failed;
+    int repeat_synced = 0;
+    if (!invoke_on_server_thread(select_keyboard_group, &repeat_synced) || !repeat_synced) {
+        TEST_ERROR("Virtual keyboard repeat update failed or replaced the keymap");
+        goto failed;
+    }
+    // Bind after the IME upload and initial switch to the group.
+    app_keyboard = wl_seat_get_keyboard(app_seat);
+    if (!app_keyboard || wl_keyboard_add_listener(app_keyboard, &app_keyboard_listener, &app_keymaps) < 0
+        || wl_display_roundtrip(app.display) < 0 || app_keymaps != 1) {
+        TEST_ERROR("Expected one initial wl_keyboard.keymap, received %u", app_keymaps);
+        goto failed;
+    }
+    zwp_virtual_keyboard_v1_modifiers(virtual_keyboard, 1, 4, 2, 1);
+    int preserved = 0;
+    if (wl_display_roundtrip(app.display) < 0
+        || !invoke_on_server_thread(check_virtual_keyboard, &preserved) || !preserved) {
+        TEST_ERROR("Virtual keyboard keymap or modifiers lost during keyboard switch");
+        goto failed;
+    }
+    zwp_virtual_keyboard_v1_modifiers(virtual_keyboard, 0, 0, 0, 1);
+    if (wl_display_roundtrip(app.display) < 0)
+        goto failed;
+    if (app_keymaps != 1) {
+        TEST_ERROR("Expected no extra wl_keyboard.keymap during switches, received %u", app_keymaps - 1);
+        goto failed;
+    }
+    wl_keyboard_destroy(app_keyboard);
+    app_keyboard = NULL;
+    int layout_preserved = 0;
+    if (!invoke_on_server_thread(check_virtual_keyboard_layout, &layout_preserved) || !layout_preserved) {
+        TEST_ERROR("Virtual keyboard lost its client keymap on layout change");
+        goto failed;
+    }
+    zwp_virtual_keyboard_v1_modifiers(virtual_keyboard, 0, 0, 0, 0);
+    if (wl_display_roundtrip(app.display) < 0)
         goto failed;
     grab = zwp_input_method_v2_grab_keyboard(first);
     if (!grab)
@@ -649,6 +723,8 @@ int protocol_test_run(const char *socket_name)
     return 0;
 
 failed:
+    if (app_keyboard)
+        wl_keyboard_destroy(app_keyboard);
     TEST_ERROR("input-method-v2 failure at stage %d: IM=(activate=%u surrounding=%u cause=%u content=%u done=%u unavailable=%u) text=(enter=%u commit=%u delete=%u preedit=%u leave=%u preedit_at_leave=%u) restarted_im=(activate=%u deactivate=%u surrounding=%u done=%u unavailable=%u) two_text_inputs=(activate=%u deactivate=%u done=%u unavailable=%u)\n",
             stage, first_events.activate, first_events.surrounding_text,
             first_events.text_change_cause, first_events.content_type, first_events.done,
