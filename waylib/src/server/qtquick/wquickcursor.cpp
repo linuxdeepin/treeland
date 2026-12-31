@@ -7,7 +7,7 @@
 #include "woutputrenderwindow.h"
 #include "woutputitem.h"
 #include "wcursorimage.h"
-#include "wsgtextureprovider.h"
+#include "wsgtextureproxyprovider_p.h"
 #include "wimagebuffer.h"
 #include "wseat.h"
 #include "wsurfaceitem.h"
@@ -20,75 +20,6 @@
 #include <private/qsgplaintexture_p.h>
 
 WAYLIB_SERVER_BEGIN_NAMESPACE
-
-class Q_DECL_HIDDEN CursorTextureProvider : public WSGTextureProvider
-{
-public:
-    CursorTextureProvider(WOutputRenderWindow *window)
-        : WSGTextureProvider(window)
-    {
-
-    }
-
-    void setImage(const QImage &image) {
-        if (image.isNull()) {
-            resetBuffer();
-            return;
-        }
-
-        // WImageBufferImpl owns the wlr_buffer; drop it with the provider.
-        auto *buffer = (new WImageBufferImpl(image))->handle();
-        this->buffer.reset(buffer);
-        setBuffer(this->buffer.get());
-    }
-
-    void setProxy(WSGTextureProvider *proxy) {
-        if (this->proxy == proxy)
-            return;
-
-        if (this->proxy) {
-            bool ok = this->proxy->disconnect(this);
-            Q_ASSERT(ok);
-        }
-
-        this->proxy = proxy;
-
-        if (this->proxy) {
-            connect(proxy, &WSGTextureProvider::textureChanged,
-                    this, &CursorTextureProvider::textureChanged);
-        }
-
-        Q_EMIT textureChanged();
-    }
-
-    void resetBuffer() {
-        setBuffer(nullptr);
-        buffer.reset();
-    }
-    void reset() {
-        resetBuffer();
-        setProxy(nullptr);
-    }
-
-    QSGTexture *texture() const override {
-        if (proxy)
-            return proxy->texture();
-        return WSGTextureProvider::texture();
-    }
-    wlr_texture *qwTexture() const override {
-        if (proxy)
-            return proxy->qwTexture();
-        return WSGTextureProvider::qwTexture();
-    }
-    wlr_buffer *wlrBuffer() const override {
-        if (proxy)
-            return proxy->wlrBuffer();
-        return WSGTextureProvider::wlrBuffer();
-    }
-
-    WBufferDropPtr buffer;
-    QPointer<WSGTextureProvider> proxy;
-};
 
 WQuickCursorAttached::WQuickCursorAttached(QQuickItem *parent)
     : QObject(parent)
@@ -125,6 +56,7 @@ public:
         return qq->d_func();
     }
 
+    void updateTextureProvider() const;
     void cleanTextureProvider();
 
     void invalidate() {
@@ -150,7 +82,7 @@ public:
 
     Q_DECLARE_PUBLIC(WQuickCursor)
 
-    mutable CursorTextureProvider *textureProvider = nullptr;
+    mutable WSGTextureProxyProvider *textureProvider = nullptr;
 
     QPointer<WCursor> cursor;
     QPointer<WOutput> output;
@@ -177,6 +109,19 @@ WQuickCursorPrivate::WQuickCursorPrivate(WQuickCursor *)
     : QQuickItemPrivate()
 {
 
+}
+
+void WQuickCursorPrivate::updateTextureProvider() const
+{
+    if (cursorSurfaceItem && cursorSurfaceItem->surface()) {
+        textureProvider->setProxy(cursorSurfaceItem->wTextureProvider());
+        return;
+    }
+
+    const auto &image = cursorImage->image();
+    auto *buffer = image.isNull() ? nullptr : WImageBufferImpl::create(image);
+    textureProvider->setOwnedBuffer(WBufferDropPtr(buffer));
+    textureProvider->setProxy(nullptr);
 }
 
 void WQuickCursorPrivate::cleanTextureProvider()
@@ -377,11 +322,8 @@ WSGTextureProvider *WQuickCursor::wTextureProvider() const
 
     if (!d->textureProvider) {
         Q_ASSERT(d->cursorImage);
-        d->textureProvider = new CursorTextureProvider(w);
-        if (d->cursorSurfaceItem && d->cursorSurfaceItem->surface())
-            d->textureProvider->setProxy(d->cursorSurfaceItem->wTextureProvider());
-        else
-            d->textureProvider->setImage(d->cursorImage->image());
+        d->textureProvider = new WSGTextureProxyProvider(w);
+        d->updateTextureProvider();
     }
     return d->textureProvider;
 }
@@ -570,23 +512,17 @@ QSGNode *WQuickCursor::updatePaintNode(QSGNode *node, UpdatePaintNodeData *)
     W_DC(WQuickCursor);
 
     Q_ASSERT(!d->cursorSurfaceItem);
-    auto tp = static_cast<CursorTextureProvider*>(wTextureProvider());
-    Q_ASSERT(tp);
     Q_ASSERT(QThread::currentThread() == thread());
+    if (d->textureProvider)
+        d->updateTextureProvider();
 
-    if (d->cursorSurfaceItem && d->cursorSurfaceItem->surface()) {
-        tp->setProxy(d->cursorSurfaceItem->wTextureProvider());
-    } else {
-        tp->setImage(d->cursorImage->image());
-    }
-
-    // Ignore the tp->proxy, Don't use tp->wlrBuffer()
-    if (!tp->buffer) {
+    auto *provider = wTextureProvider();
+    auto *texture = provider ? provider->WSGTextureProvider::texture() : nullptr;
+    if (!texture) {
         delete node;
         return nullptr;
     }
 
-    auto texture = tp->WSGTextureProvider::texture();
     auto imageNode = static_cast<QSGImageNode*>(node);
     if (!imageNode)
         imageNode = window()->createImageNode();
