@@ -7,7 +7,7 @@
 #include <wglobal.h>
 #include <woutput.h>
 
-#include <QQuickWindow>
+#include "wabstractrenderwindow.h"
 #include <QQmlParserStatus>
 
 Q_MOC_INCLUDE(<wquickoutputlayout.h>)
@@ -19,13 +19,12 @@ class WOutputLayer;
 class WBufferRenderer;
 class WOutputHelper;
 class WOutputRenderWindowPrivate;
-class WAYLIB_SERVER_EXPORT WOutputRenderWindow : public QQuickWindow, public QQmlParserStatus
+class WAYLIB_SERVER_EXPORT WOutputRenderWindow : public WAbstractRenderWindow, public QQmlParserStatus
 {
     Q_OBJECT
     Q_DECLARE_PRIVATE(WOutputRenderWindow)
     Q_PROPERTY(qreal width READ width WRITE setWidth NOTIFY widthChanged)
     Q_PROPERTY(qreal height READ height WRITE setHeight NOTIFY heightChanged)
-    Q_PROPERTY(bool disableLayers READ disableLayers WRITE setDisableLayers NOTIFY disableLayersChanged FINAL)
     Q_PROPERTY(DamageVisual damageVisual READ damageVisual WRITE setDamageVisual NOTIFY damageVisualChanged FINAL)
     QML_NAMED_ELEMENT(OutputRenderWindow)
     Q_INTERFACES(QQmlParserStatus)
@@ -39,15 +38,6 @@ public:
 
     explicit WOutputRenderWindow(QObject *parent = nullptr);
     ~WOutputRenderWindow();
-
-    QQuickRenderControl *renderControl() const;
-
-    // Process-wide damage-tracking switch (treeland's DConfig). Off restores
-    // the full-redraw behaviour the renderer had before damage tracking
-    // existed. Each renderer picks the value up on its next settle, i.e. the
-    // next rendered frame; no frame is scheduled from here.
-    static void setDamageTrackingEnabled(bool enabled);
-    static bool damageTrackingEnabled();
 
     void attach(WOutputViewport *output);
     void detach(WOutputViewport *output);
@@ -68,9 +58,6 @@ public:
     void requestBufferNodeDump(const QString &dir, QQuickItem *rootItem = nullptr);
 
     void init(wlr_renderer *renderer, wlr_allocator *allocator);
-    wlr_renderer *renderer() const;
-    wlr_allocator *allocator() const;
-
     qreal width() const;
     qreal height() const;
     WBufferRenderer *currentRenderer() const;
@@ -80,8 +67,6 @@ public:
 
     static QList<QPointer<QQuickItem>> paintOrderItemList(QQuickItem *root, std::function<bool(QQuickItem*)> filter);
 
-    bool disableLayers() const;
-    void setDisableLayers(bool newDisableLayers);
     DamageVisual damageVisual() const;
     void setDamageVisual(DamageVisual visual);
 
@@ -108,12 +93,12 @@ Q_SIGNALS:
     void heightChanged();
     void outputViewportInitialized(WAYLIB_SERVER_NAMESPACE::WOutputViewport *output);
     void initialized();
-    void disableLayersChanged();
     void damageVisualChanged();
     void renderEnd(QList<QPointer<WOutput>> committedOutputs);
     void effectiveDevicePixelRatioChanged(qreal scale);
 
 private:
+    void invalidateLayers() override;
     void classBegin() override;
     void componentComplete() override;
 
