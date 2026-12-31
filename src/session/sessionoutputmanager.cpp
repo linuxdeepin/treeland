@@ -400,11 +400,8 @@ void SessionOutput::arrangeLayerSurface(SurfaceWrapper *surface)
 void SessionOutput::arrangeLayerSurfaces()
 {
     auto *server = WaylandServer::instance();
-    if (auto *coordinator = server ? server->layerShellArrangeCoordinator() : nullptr) {
+    if (auto *coordinator = server ? server->layerShellArrangeCoordinator() : nullptr)
         coordinator->scheduleArrange(this);
-        return;
-    }
-    arrangeLayerSurfacesNow();
 }
 
 void SessionOutput::arrangeLayerSurfacesNow()

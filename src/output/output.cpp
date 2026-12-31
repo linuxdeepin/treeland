@@ -883,16 +883,11 @@ Output *Output::proxyOutput() const
 
 void Output::arrangeLayerSurfaces()
 {
+    // Without a live coordinator (startup before it exists, teardown after it is
+    // gone) there is nothing to arrange against, so the request is dropped.
     auto *server = WaylandServer::instance();
-    if (auto *coordinator = server ? server->layerShellArrangeCoordinator() : nullptr) {
+    if (auto *coordinator = server ? server->layerShellArrangeCoordinator() : nullptr)
         coordinator->scheduleArrangeOutput(this);
-        return;
-    }
-
-    // Fallback when called without a coordinator (e.g., during early startup/teardown).
-    for (auto *desktop : server ? server->desktopEnvironments() : QList<DesktopEnvironment *>())
-        desktop->outputs()->outputState(this)->arrangeLayerSurfacesNow();
-    finishArrangeLayerSurfaces();
 }
 
 void Output::finishArrangeLayerSurfaces()
