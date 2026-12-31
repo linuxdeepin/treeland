@@ -199,6 +199,18 @@ QPointF WXdgPopupSurface::getToplevelAnchorPoint() const
     // no-op and anchorBox.{x,y} equals the canonical anchor + offset point.
     wlr_xdg_positioner_rules anchorRules = handle()->scheduled.rules;
     anchorRules.size = { 0, 0 };
+    // The right and bottom edges of the anchor rect are exclusive.
+    const auto anchor = anchorRules.anchor;
+    if ((anchor == XDG_POSITIONER_ANCHOR_RIGHT
+         || anchor == XDG_POSITIONER_ANCHOR_TOP_RIGHT
+         || anchor == XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT)
+        && anchorRules.anchor_rect.width > 0)
+        --anchorRules.anchor_rect.width;
+    if ((anchor == XDG_POSITIONER_ANCHOR_BOTTOM
+         || anchor == XDG_POSITIONER_ANCHOR_BOTTOM_LEFT
+         || anchor == XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT)
+        && anchorRules.anchor_rect.height > 0)
+        --anchorRules.anchor_rect.height;
     wlr_box anchorBox {};
     wlr_xdg_positioner_rules_get_geometry(&anchorRules, &anchorBox);
 
