@@ -6,6 +6,7 @@
 #include "woutputrenderwindow.h"
 #include "woutput.h"
 #include "wqmlhelper_p.h"
+#include "wsgbatchrenderer_p.h"
 #include "wtools.h"
 #include "wayliblogging.h"
 
@@ -13,8 +14,10 @@
 
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <rhi/qrhi.h>
 
 #include <algorithm>
+#include <cstring>
 
 extern "C" {
 #include <pixman.h>
@@ -217,6 +220,9 @@ void WExtImageCaptureSourceV1Impl::releaseRendering()
 
     m_pendingFrames.clear();
     delete m_renderer.data();
+    m_captureBuffer.reset();
+    m_captureDamage = WDamageRegion(true);
+    m_readback = QByteArray();
     m_captureViewport.reset();
     delete m_renderRoot.data();
 }
@@ -256,17 +262,18 @@ bool WExtImageCaptureSourceV1Impl::configureFormats()
     if (!renderer)
         return false;
 
-    if (wlr_renderer_is_pixman(renderer)) {
-        // wlroots frees shm_formats with free() (ext_image_capture_source_v1),
-        // so the allocation must use the C allocator.
-        free(source.shm_formats);
-        source.shm_formats = static_cast<uint32_t *>(malloc(sizeof(uint32_t)));
-        if (!source.shm_formats)
-            return false;
-        source.shm_formats[0] = DRM_FORMAT_ARGB8888;
-        source.shm_formats_len = 1;
+    // wlroots frees shm_formats with free() (ext_image_capture_source_v1),
+    // so the allocation must use the C allocator.
+    free(source.shm_formats);
+    source.shm_formats = static_cast<uint32_t *>(malloc(2 * sizeof(uint32_t)));
+    if (!source.shm_formats)
+        return false;
+    source.shm_formats[0] = DRM_FORMAT_ARGB8888;
+    source.shm_formats[1] = DRM_FORMAT_XRGB8888;
+    source.shm_formats_len = 2;
+
+    if (wlr_renderer_is_pixman(renderer))
         return true;
-    }
 
     if (!renderer->impl->get_render_formats)
         return false;
@@ -320,15 +327,17 @@ void WExtImageCaptureSourceV1Impl::renderFrame()
     if (sizeChanged)
         updateConstraints(pixelSize);
 
-    // The renderer's settle step is the single "should this produce a frame"
-    // decision: tracker-committed damage while tracking is on, scene dirtiness
-    // otherwise. beginRender()'s forced full paint is a separate concern (the
-    // client buffer has no history), so it must not drive this event.
     const bool redraw = m_renderer->settleDamage();
-
+    const QRect bounds(QPoint(), pixelSize);
+    const auto sceneDamage = m_renderer->damage();
     WPixmanRegion damage;
-    if (sizeChanged || redraw || dprChanged) {
-        pixman_region32_union_rect(damage, damage, 0, 0, pixelSize.width(), pixelSize.height());
+    if (sizeChanged || dprChanged || sceneDamage.isFull || (redraw && sceneDamage.isEmpty())) {
+        damage = WPixmanRegion(bounds);
+        m_captureDamage = WDamageRegion(true);
+    } else if (redraw) {
+        damage = sceneDamage.region.mappedOuter(m_renderer->sceneToBufferTransform(pixelSize)) & bounds;
+        // DMA-BUF clients can consume viewport damage between two SHM captures.
+        m_captureDamage += WDamageRegion(damage);
     }
 
     // Sessions with accumulated damage still need a frame event on an unchanged scene.
@@ -356,15 +365,22 @@ void WExtImageCaptureSourceV1Impl::handleRenderEnd()
 
 void WExtImageCaptureSourceV1Impl::copy_frame(struct wlr_ext_image_capture_source_v1 *source,
                                               wlr_ext_image_copy_capture_frame_v1 *dst_frame,
-                                              wlr_ext_image_capture_source_v1_frame_event *frame_event)
+                                              wlr_ext_image_capture_source_v1_frame_event *)
 {
     auto *self = s_captureSourceMap.value(source);
     Q_ASSERT(self);
-    self->copy_frame(dst_frame, frame_event);
+    self->copy_frame(dst_frame);
 }
 
-void WExtImageCaptureSourceV1Impl::copy_frame(wlr_ext_image_copy_capture_frame_v1 *dst_frame,
-                                              wlr_ext_image_capture_source_v1_frame_event *frame_event)
+static void adjustGpuRenderDamage(WDamageRegion &damage)
+{
+    // Commit mode redraws the whole scene without clearing damaged pixels.
+    using Renderer = WSGBatchRenderer::Renderer;
+    if (!damage.isFull && Renderer::defaultDamageMode() == Renderer::DamageMode::Commit)
+        damage = WDamageRegion(true);
+}
+
+void WExtImageCaptureSourceV1Impl::copy_frame(wlr_ext_image_copy_capture_frame_v1 *dst_frame)
 {
     Q_ASSERT(dst_frame);
 
@@ -388,16 +404,18 @@ void WExtImageCaptureSourceV1Impl::copy_frame(wlr_ext_image_copy_capture_frame_v
         return;
     }
 
-    // The frame event's damage is the part of the destination buffer the
-    // client still needs updated: the client did not draw it, so this is the
-    // buffer age for the copy. Without an event, assume the whole buffer.
+    // Each render consumes the viewport, even when several sessions share an event.
+    if (!m_renderer->damageIsSettled())
+        m_renderer->settleDamage();
+
+    // wlroots has merged the session's accumulated damage into the client's.
+    const auto *session = dst_frame->session;
     WDamageRegion bufferAgeDamage(true);
-    if (frame_event && frame_event->damage) {
-        const WPixmanRegion damage(frame_event->damage);
-        const QRect fullRect(QPoint(0, 0), QSize(source.width, source.height));
-        bufferAgeDamage = (WPixmanRegion(fullRect) - damage).isEmpty()
-            ? WDamageRegion(true)
-            : WDamageRegion(damage, false);
+    if (session->resume_generation == session->manager->resume_generation) {
+        const QRect bounds(0, 0, buffer->width, buffer->height);
+        auto damage = WPixmanRegion(&dst_frame->buffer_damage) & bounds;
+        if (!damage.isEmpty() && !(WPixmanRegion(bounds) - damage).isEmpty())
+            bufferAgeDamage = WDamageRegion(std::move(damage));
     }
 
     auto *renderer = m_output->renderer();
@@ -411,13 +429,14 @@ void WExtImageCaptureSourceV1Impl::copy_frame(wlr_ext_image_copy_capture_frame_v
             return;
         }
 
+        adjustGpuRenderDamage(bufferAgeDamage);
         if (beginRender(dst_frame, buffer, bufferAgeDamage))
             finishRender(dst_frame, bufferAgeDamage);
         return;
     }
 
     wlr_shm_attributes shm;
-    if (!isSoftware || !source.shm_formats_len || !wlr_buffer_get_shm(buffer, &shm)) {
+    if (!source.shm_formats_len || !wlr_buffer_get_shm(buffer, &shm)) {
         wlr_ext_image_copy_capture_frame_v1_fail(dst_frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
         return;
     }
@@ -429,7 +448,10 @@ void WExtImageCaptureSourceV1Impl::copy_frame(wlr_ext_image_copy_capture_frame_v
         return;
     }
 
-    renderShm(dst_frame, buffer, bufferAgeDamage);
+    if (isSoftware)
+        renderShm(dst_frame, buffer, bufferAgeDamage);
+    else
+        renderShmGpu(dst_frame, buffer, bufferAgeDamage);
 }
 
 void WExtImageCaptureSourceV1Impl::renderShm(wlr_ext_image_copy_capture_frame_v1 *frame,
@@ -457,10 +479,148 @@ void WExtImageCaptureSourceV1Impl::renderShm(wlr_ext_image_copy_capture_frame_v1
     wlr_buffer_end_data_ptr_access(buffer);
     m_renderer->endRender();
 
-    auto &pending = m_pendingFrames.emplace_back();
-    pending.frame = frame;
-    pending.buffer = std::move(m_lockedCaptureBuffer);
-    pending.destroyListener.init(&frame->events.destroy, &pending, &PendingFrame::invalidate);
+    enqueueFrame(frame);
+}
+
+bool WExtImageCaptureSourceV1Impl::ensureCaptureBuffer(const QSize &pixelSize)
+{
+    if (m_captureBuffer && QSize(m_captureBuffer->width, m_captureBuffer->height) == pixelSize)
+        return true;
+
+    m_captureBuffer.reset();
+    m_captureDamage = WDamageRegion(true);
+
+    auto *allocator = m_output ? m_output->allocator() : nullptr;
+    const auto *format = wlr_drm_format_set_get(&source.dmabuf_formats, DRM_FORMAT_ARGB8888);
+    if (!allocator || !format) {
+        qCWarning(lcWlImageCapture) << "Cannot allocate capture DMA-BUF" << pixelSize
+                                    << (!allocator ? "missing allocator" : "ARGB8888 unavailable");
+        return false;
+    }
+
+    wlr_buffer *buffer = wlr_allocator_create_buffer(allocator, pixelSize.width(),
+                                                     pixelSize.height(), format);
+    if (!buffer) {
+        qCWarning(lcWlImageCapture) << "Failed to allocate ARGB8888 capture DMA-BUF" << pixelSize
+                                    << "modifier count:" << format->len;
+        return false;
+    }
+
+    m_captureBuffer.reset(buffer);
+    return true;
+}
+
+static bool readShmPixels(wlr_texture *texture, void *data, uint32_t format, size_t stride,
+                          const QRect &rect, QByteArray &scratch)
+{
+    if (format != DRM_FORMAT_ARGB8888 && format != DRM_FORMAT_XRGB8888) {
+        qCWarning(lcWlImageCapture) << "Unsupported SHM capture format:" << Qt::hex << format;
+        return false;
+    }
+
+    // GLES2 falls back to one glReadPixels per row for a non-packed destination.
+    const size_t rowBytes = size_t(rect.width()) * sizeof(uint32_t);
+    const bool direct = rect.x() == 0 && rowBytes == stride;
+    auto *dst = static_cast<char *>(data) + rect.y() * stride + rect.x() * sizeof(uint32_t);
+    if (!direct)
+        scratch.resize(rowBytes * rect.height());
+
+    const wlr_texture_read_pixels_options options{
+        .data = direct ? dst : scratch.data(),
+        .format = format,
+        .stride = static_cast<uint32_t>(rowBytes),
+        .dst_x = 0,
+        .dst_y = 0,
+        .src_box = { .x = rect.x(), .y = rect.y(), .width = rect.width(), .height = rect.height() },
+    };
+    if (!wlr_texture_read_pixels(texture, &options)) {
+        qCWarning(lcWlImageCapture) << "Failed to read capture texture pixels" << rect
+                                    << "SHM stride:" << stride << "format:" << Qt::hex << format;
+        return false;
+    }
+
+    if (!direct) {
+        for (int y = 0; y < rect.height(); ++y)
+            std::memcpy(dst + y * stride, scratch.constData() + y * rowBytes, rowBytes);
+    }
+    return true;
+}
+
+void WExtImageCaptureSourceV1Impl::renderShmGpu(wlr_ext_image_copy_capture_frame_v1 *frame,
+                                               wlr_buffer *buffer,
+                                               const WDamageRegion &bufferAgeDamage)
+{
+    Q_ASSERT(m_renderer && m_renderWindow && m_output);
+
+    const QSize pixelSize(buffer->width, buffer->height);
+    if (!ensureCaptureBuffer(pixelSize)) {
+        wlr_ext_image_copy_capture_frame_v1_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN);
+        return;
+    }
+
+    if (!wlr_buffer_lock(buffer)) {
+        qCWarning(lcWlImageCapture) << "Failed to lock SHM capture buffer" << pixelSize;
+        wlr_ext_image_copy_capture_frame_v1_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN);
+        return;
+    }
+    m_lockedCaptureBuffer.reset(buffer);
+
+    if (!m_captureDamage.isEmpty()) {
+        adjustGpuRenderDamage(m_captureDamage);
+
+        const auto mode = m_captureDamage.isFull ? WGlobal::ColorLoadPolicy::Clear
+                                                 : WGlobal::ColorLoadPolicy::Preserve;
+        if (!m_renderer->beginRender(m_captureBuffer.get(), mode)) {
+            qCWarning(lcWlImageCapture) << "Failed to begin rendering to capture DMA-BUF" << pixelSize
+                                        << "full redraw:" << m_captureDamage.isFull;
+            m_lockedCaptureBuffer.reset();
+            wlr_ext_image_copy_capture_frame_v1_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN);
+            return;
+        }
+        m_renderer->render(m_captureDamage);
+        m_renderer->endRender();
+
+        // Vulkan records the image release in Qt's pending command buffer.
+        auto *rhi = m_renderWindow->rhi();
+        if (rhi->backend() == QRhi::Vulkan) {
+            const auto result = rhi->finish();
+            if (result != QRhi::FrameOpSuccess) {
+                qCWarning(lcWlImageCapture) << "Failed to synchronize Vulkan capture" << pixelSize
+                                            << "QRhi result:" << result;
+                m_captureDamage = WDamageRegion(true);
+                m_lockedCaptureBuffer.reset();
+                wlr_ext_image_copy_capture_frame_v1_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN);
+                return;
+            }
+        }
+        m_captureDamage.clear();
+    }
+
+    auto *renderer = m_output->renderer();
+    std::unique_ptr<wlr_texture, decltype(&wlr_texture_destroy)> texture(
+        wlr_texture_from_buffer(renderer, m_captureBuffer.get()), &wlr_texture_destroy);
+    void *data = nullptr;
+    uint32_t format = 0;
+    size_t stride = 0;
+    bool ok = false;
+    if (!texture) {
+        qCWarning(lcWlImageCapture) << "Failed to import capture DMA-BUF as a texture" << pixelSize;
+    } else if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_WRITE,
+                                                  &data, &format, &stride)) {
+        qCWarning(lcWlImageCapture) << "Failed to access SHM capture buffer for writing" << pixelSize;
+    } else {
+        const QRect rect = bufferAgeDamage.isFull ? QRect(QPoint(), pixelSize)
+                                                  : bufferAgeDamage.region.boundingRect();
+        ok = readShmPixels(texture.get(), data, format, stride, rect, m_readback);
+        wlr_buffer_end_data_ptr_access(buffer);
+    }
+    if (!ok) {
+        m_lockedCaptureBuffer.reset();
+        wlr_ext_image_copy_capture_frame_v1_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN);
+        return;
+    }
+
+    enqueueFrame(frame);
 }
 
 bool WExtImageCaptureSourceV1Impl::beginRender(wlr_ext_image_copy_capture_frame_v1 *dst_frame,
@@ -468,7 +628,7 @@ bool WExtImageCaptureSourceV1Impl::beginRender(wlr_ext_image_copy_capture_frame_
                                                const WDamageRegion &bufferAgeDamage)
 {
     // The renderer borrows the buffer for the whole beginRender()…endRender()
-    // cycle, so hold a lock across it; finishRender() hands it to the pending
+    // cycle, so hold a lock across it; enqueueFrame() hands it to the pending
     // frame.
     if (!wlr_buffer_lock(buffer)) {
         wlr_ext_image_copy_capture_frame_v1_fail(dst_frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN);
@@ -477,9 +637,6 @@ bool WExtImageCaptureSourceV1Impl::beginRender(wlr_ext_image_copy_capture_frame_
     m_lockedCaptureBuffer.reset(buffer);
 
     m_renderer->setDevicePixelRatio(m_renderWindow->effectiveDevicePixelRatio());
-    // The frame event says which buffer areas the client still has to update;
-    // everything else already holds the previous frame. A full-damage event
-    // means the target content cannot be trusted and is cleared instead.
     const auto mode = bufferAgeDamage.isFull ? WGlobal::ColorLoadPolicy::Clear
                                              : WGlobal::ColorLoadPolicy::Preserve;
     if (!m_renderer->beginRender(buffer, mode)) {
@@ -497,13 +654,17 @@ void WExtImageCaptureSourceV1Impl::finishRender(wlr_ext_image_copy_capture_frame
 {
     m_renderer->render(bufferAgeDamage);
     m_renderer->endRender();
+    enqueueFrame(dst_frame);
+}
 
+void WExtImageCaptureSourceV1Impl::enqueueFrame(wlr_ext_image_copy_capture_frame_v1 *frame)
+{
     // Keep the client buffer alive until the frame is reported ready, even if
     // the protocol frame dies first.
     auto &pending = m_pendingFrames.emplace_back();
-    pending.frame = dst_frame;
+    pending.frame = frame;
     pending.buffer = std::move(m_lockedCaptureBuffer);
-    pending.destroyListener.init(&dst_frame->events.destroy, &pending, &PendingFrame::invalidate);
+    pending.destroyListener.init(&frame->events.destroy, &pending, &PendingFrame::invalidate);
 }
 
 wlr_ext_image_capture_source_v1_cursor *WExtImageCaptureSourceV1Impl::get_pointer_cursor(

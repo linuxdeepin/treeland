@@ -11,6 +11,7 @@
 #include <wscoplistener.h>
 #include <wlr_all.h>
 
+#include <QByteArray>
 #include <QObject>
 #include <QPointer>
 #include <QSize>
@@ -50,14 +51,16 @@ private:
     void start(bool with_cursors);
     void releaseRendering();
     void schedule_frame(bool schedule_frame);
-    void copy_frame(wlr_ext_image_copy_capture_frame_v1 *dst_frame,
-                    wlr_ext_image_capture_source_v1_frame_event *frame_event);
+    void copy_frame(wlr_ext_image_copy_capture_frame_v1 *dst_frame);
     void renderShm(wlr_ext_image_copy_capture_frame_v1 *frame, wlr_buffer *buffer,
                    const WDamageRegion &bufferAgeDamage);
+    void renderShmGpu(wlr_ext_image_copy_capture_frame_v1 *frame, wlr_buffer *buffer,
+                      const WDamageRegion &bufferAgeDamage);
     bool beginRender(wlr_ext_image_copy_capture_frame_v1 *frame, wlr_buffer *buffer,
                      const WDamageRegion &bufferAgeDamage);
     void finishRender(wlr_ext_image_copy_capture_frame_v1 *frame,
                       const WDamageRegion &bufferAgeDamage);
+    void enqueueFrame(wlr_ext_image_copy_capture_frame_v1 *frame);
     wlr_ext_image_capture_source_v1_cursor *get_pointer_cursor(wlr_seat *seat);
     static void start(struct wlr_ext_image_capture_source_v1 *source, bool with_cursors);
     static void stop(struct wlr_ext_image_capture_source_v1 *source);
@@ -75,6 +78,7 @@ private Q_SLOTS:
 
 private:
     bool configureFormats();
+    bool ensureCaptureBuffer(const QSize &pixelSize);
     void updateConstraints(const QSize &pixelSize);
     void handleResourceDestroy();
 
@@ -105,9 +109,13 @@ private:
     // The capture renderer's damage/mapping state. An offscreen target has no
     // output behind it, so the source owns it (the renderer only borrows it).
     std::shared_ptr<WSGViewport> m_captureViewport;
-    // The client buffer while beginRender()…endRender() runs; finishRender()
+    // The client buffer while beginRender()…endRender() runs; enqueueFrame()
     // moves it into the pending frame.
     WBufferUnlockPtr m_lockedCaptureBuffer;
+    // Hardware-rendered backing buffer for SHM capture clients.
+    WBufferDropPtr m_captureBuffer;
+    WDamageRegion m_captureDamage{true};
+    QByteArray m_readback;
     std::list<PendingFrame> m_pendingFrames;
 };
 
