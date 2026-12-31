@@ -24,7 +24,6 @@ public:
     Q_PROPERTY(qreal refWrap READ refWrap NOTIFY refWrapChanged FINAL)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged FINAL)
     Q_PROPERTY(qreal viewportPos READ viewportPos WRITE setViewportPos NOTIFY viewportPosChanged FINAL)
-    Q_PROPERTY(uint pendingWorkspaceIndex READ pendingWorkspaceIndex NOTIFY pendingWorkspaceIndexChanged FINAL)
     qreal refWidth() const;
     void setRefWidth(qreal newRefWidth);
     qreal refGap() const;
@@ -37,7 +36,6 @@ public:
     bool running() const;
     qreal viewportPos() const;
     void setViewportPos(qreal newViewportPos);
-    uint pendingWorkspaceIndex() const;
 
     // Whether the corresponding automatic transition may play; the caller can
     // skip creating the visual switcher layer entirely when it cannot.
@@ -59,7 +57,6 @@ Q_SIGNALS:
     void refWrapChanged();
     void runningChanged();
     void viewportPosChanged();
-    void pendingWorkspaceIndexChanged();
     void finished();
 
 public Q_SLOTS:
@@ -83,7 +80,6 @@ private:
     qreal m_bounceFactor = 0.3;
     bool m_running = false;
     qreal m_viewportPos = 0;
-    uint m_pendingWorkspaceIndex = 0;
     qreal m_animationInitial = 0;
     qreal m_animationDestination = 0;
     bool m_needBounce = false;

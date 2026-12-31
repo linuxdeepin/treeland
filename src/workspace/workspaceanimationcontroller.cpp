@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 #include "workspaceanimationcontroller.h"
 
-#include "plugins/multitaskview/multitaskview.h"
-
 #include <cmath>
 #include "core/waylandserver.h"
 #include "dconfig/effectlevel.h"
@@ -132,11 +130,6 @@ bool WorkspaceAnimationController::running() const
 qreal WorkspaceAnimationController::viewportPos() const
 {
     return m_viewportPos;
-}
-
-uint WorkspaceAnimationController::pendingWorkspaceIndex() const
-{
-    return m_pendingWorkspaceIndex;
 }
 
 void WorkspaceAnimationController::slideRunning(uint toWorkspaceIndex)

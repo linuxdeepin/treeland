@@ -7,6 +7,7 @@
 #include "modules/shortcut/shortcutcontroller.h"
 #include "rep_treelandwindowtree_source.h"
 #include "treelanddebugsocket.h"
+#include "core/stackingorder.h"
 
 #include <wglobal.h>
 
@@ -18,7 +19,6 @@
 #include <QElapsedTimer>
 
 class SurfaceWrapper;
-class SurfaceContainer;
 class TreelandConfig;
 class WaylandServer;
 class WorkspaceModel;
@@ -46,6 +46,7 @@ public:
 
     QPointF cursorPosition() const override;
     TreelandInfo getTreelandInfo() override;
+    QList<RootUiItemInfo> getRootUiItems() override;
 
     // ---- access ----
     // The Release no-auth window opens the debug socket to every local user for
@@ -154,22 +155,12 @@ private:
     void onLogStreamIdleTimeout();
     void collectSurfaceInfos(QList<WindowInfo> &infos,
                              SurfaceWrapper *surface,
-                             int layer,
-                             const QString &containerName,
+                             StackingLayer band,
                              int z) const;
-    void collectWorkspaceModelWindows(QList<WindowInfo> &infos,
-                                      WorkspaceModel *workspaceModel,
-                                      int layer,
-                                      const QString &containerName) const;
-    void collectCurrentWorkspaceModelWindows(QList<WindowInfo> &infos,
-                                             WorkspaceModel *workspaceModel,
-                                             int layer,
-                                             const QString &containerName) const;
     WindowInfo buildWindowInfo(SurfaceWrapper *surface,
                                int layer,
-                               const QString &containerName,
                                int z) const;
-    LayerInfo buildLayerInfo(SurfaceContainer *container) const;
+    LayerInfo buildLayerInfo(StackingLayer layer) const;
 
     // Collects every toplevel SurfaceWrapper (no parent surface) reachable from
     // the root container, in a stable display order. Used by the flat window

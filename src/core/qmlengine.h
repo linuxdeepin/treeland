@@ -54,7 +54,7 @@ public:
                                        WSurface *sourceSurface = nullptr,
                                        int direction = 0);
     QQuickItem *createMenuBar(WOutputItem *output, QQuickItem *parent);
-    QQuickItem *createWorkspaceSwitcher(Workspace *parent);
+    QQuickItem *createWorkspaceSwitcher(Workspace *workspace, QQuickItem *parent);
     QQuickItem *createNewAnimation(SurfaceWrapper *surface, QQuickItem *parent, uint direction);
     QQuickItem *createLaunchpadAnimation(SurfaceWrapper *surface,
                                          uint direction,

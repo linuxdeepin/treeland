@@ -12,7 +12,8 @@ POD WindowInfo(
     QString appId,
     QString title,
     QString output,
-    QString container,
+    QString session,
+    QString layerName,
     int workspace,
     int layer,
     int z,
@@ -73,6 +74,19 @@ POD LayerInfo(
 POD TreelandInfo(
     QString currentMode,
     QList<LayerInfo> layers
+)
+
+POD RootUiItemInfo(
+    QString role,
+    QString layerName,
+    int layer,
+    int subOffset,
+    int z,
+    bool dynamic,
+    QString anchorNote,
+    bool visible,
+    QRectF geometry,
+    QString tag
 )
 
 // A connected Wayland client (pid 0 when not available) together with the
@@ -156,6 +170,7 @@ class WindowTreeRemote {
     // Explicit privileged debug bypass; clears Treeland's lock state.
     SLOT(bool requestUnlock());
     SLOT(TreelandInfo getTreelandInfo());
+    SLOT(QList<RootUiItemInfo> getRootUiItems());
     SLOT(QList<WindowInfo> getWindows());
     SLOT(QList<ClientInfo> getClients());
     SLOT(IdleInfo getIdleInfo());

@@ -15,8 +15,7 @@ Multitaskview {
 
     property D.Palette outerShadowColor: DS.Style.highlightPanel.dropShadow
     clip: true
-    width: root.desktop.workspace.width
-    height: root.desktop.workspace.height
+    anchors.fill: parent
 
     property bool initialized: false
     property bool exited: false
@@ -187,8 +186,7 @@ Multitaskview {
                         exited: root.exited
                         partialGestureFactor: root.taskviewVal
                         inProgress: !Number.isInteger(taskviewVal)
-                        width: parent.width
-                        height: parent.height
+                        anchors.fill: parent
                         visible: workspace.visible
                         multitaskview: root
                         output: outputPlacementItem.output

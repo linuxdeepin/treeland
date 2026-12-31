@@ -7,7 +7,8 @@
 #include "common/treelandlogging.h"
 #include "output/output.h"
 #include "core/waylandserver.h"
-#include "surface/surfacecontainer.h"
+#include "core/rootsurfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 #include "treelanduserconfig.hpp"
 #include "workspace/workspace.h"
 
@@ -639,19 +640,12 @@ void MultitaskviewSurfaceModel::doCalculateLayout(const QList<ModelDataPtr> &raw
 
 void MultitaskviewSurfaceModel::doUpdateZOrder(const QList<ModelDataPtr> &rawData)
 {
-    auto surfaces = WOutputRenderWindow::paintOrderItemList(
-        workspace()->workspaceManager(),
-        [this](QQuickItem *item) -> bool {
-            auto surfaceWrapper = qobject_cast<SurfaceWrapper *>(item);
-            if (surfaceWrapper && surfaceWrapper->showOnWorkspace(workspace()->id())) {
-                return true;
-            } else {
-                return false;
-            }
-        });
-    std::for_each(rawData.begin(), rawData.end(), [surfaces](ModelDataPtr modelData) {
-        modelData->zorder = surfaces.indexOf(modelData->wrapper);
-    });
+    // Z order comes from the explicit stacking table, not from QtQuick paint
+    // order: workspaces are logic objects and no longer own wrapper items.
+    auto *root = WaylandServer::instance()->rootSurfaceContainer();
+    const auto &order = root->stackingOrder();
+    for (const auto &modelData : rawData)
+        modelData->zorder = order.indexOf(modelData->wrapper);
 }
 
 std::pair<int, int> MultitaskviewSurfaceModel::commitAndGetUpdateRange(

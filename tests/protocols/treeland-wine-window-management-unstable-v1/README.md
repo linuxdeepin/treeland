@@ -42,21 +42,23 @@ serial=0；round-trip 后标志复位，后续 `xChanged`/`yChanged` 信号正�
 E 级测试通过 `invoke_on_server_thread(wine_wm_read_state, &state)` 直接读取
 `SurfaceWrapper` 的 QQuickItem 属性，验证协议事件与渲染树状态一致：
 
-| 阶段 | `state.x` | `state.y` | `state.z` | `state.effective_always_on_top` | `state.parent_item_count` |
-| --- | --- | --- | --- | --- | --- |
-| `get_window_control` 后 | ≥0 | ≥0 | **0** | **0** | **≥1** |
-| `set_position(100,200)` 后 | **100** | **200** | 0 | 0 | ≥1 |
-| `set_z_order(TOPMOST)` 后 | 100 | 200 | **1** | **1** | ≥1 |
-| `set_z_order(NOTOPMOST)` 后 | 100 | 200 | **0** | **0** | ≥1 |
+| 阶段 | `state.x` | `state.y` | `state.layer` | `state.z` | `state.effective_always_on_top` | `state.parent_item_count` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `get_window_control` 后 | ≥0 | ≥0 | **400** | **400** | **0** | **≥1** |
+| `set_position(100,200)` 后 | **100** | **200** | 400 | 400 | 0 | ≥1 |
+| `set_z_order(TOPMOST)` 后 | 100 | 200 | **500** | **500** | **1** | ≥1 |
+| `set_z_order(NOTOPMOST)` 后 | 100 | 200 | **400** | **400** | **0** | ≥1 |
 
 - `x`/`y`：直接对应 `QQuickItem::x()` / `QQuickItem::y()`，由 `setPosition` 驱动。
-- `z`：对应 `QQuickItem::z()`。`HWND_TOPMOST` 时 wrapper 被移到 always-on-top 子容器，
-  z=1；`HWND_NOTOPMOST` 时移回普通子容器，z=0。
+- `layer`：对应 `SurfaceWrapper::stackingLayer()`；`z`：对应 `QQuickItem::z()`。
+  两者都断言为 `src/core/stackingorder.h` 步长层表的层值（`band * 100`）：
+  `HWND_TOPMOST` 落在 `NormalAlwaysOnTop`（500），`HWND_NOTOPMOST` 回到 `Normal`（400）。
+  场景扁平化后不再有「always-on-top 子容器」，层由 `deriveStackingLayer()` 从角色派生。
 - `effective_always_on_top`：对应 `SurfaceWrapper::effectiveAlwaysOnTop()`。
-  当 wrapper 处于 TOPMOST 层时为 1，即使 wrapper 本身的 `alwaysOnTop()` 为 false，
-  只要其处于 topmost 容器中 `effectiveAlwaysOnTop()` 即返回 true。
+  TOPMOST 后为 1，即使 wrapper 本身的 `alwaysOnTop()` 为 false，只要其父链置顶
+  `effectiveAlwaysOnTop()` 即返回 true。
 - `parent_item_count`：对应 `parentItem()->childItems().size()`，验证 surface item
-  始终在父容器中（minimize 时会从渲染树摘除，E 级不测试该场景）。
+  始终挂在唯一场景根 `RootSurfaceContainer` 下（minimize 时会从渲染树摘除，E 级不测试该场景）。
 
 服务端实现位于 `src/modules/wine-window-management/winewindowmanagement.h`、
 `winewindowmanagement.cpp`。

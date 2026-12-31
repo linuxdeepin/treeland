@@ -780,7 +780,7 @@ private Q_SLOTS:
                                                                  nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(
             splash && splash->type() == SurfaceWrapper::Type::SplashScreen
-                && splash->hasInitializeContainer(),
+                && splash->hasInitialized(),
             5s);
 
         HeadlessClientDriver client(session->socket()->fullServerName().toUtf8());
@@ -810,7 +810,7 @@ private Q_SLOTS:
         QVERIFY(client.createWindow(280, 200));
         QTRY_VERIFY_WITH_TIMEOUT(
             splash->type() == SurfaceWrapper::Type::XdgToplevel
-                && splash->hasInitializeContainer()
+                && splash->hasInitialized()
                 && !splash->geometry().isEmpty(),
             5s);
 
@@ -1087,7 +1087,7 @@ private:
         QTimer timeoutTimer;
         timeoutTimer.setSingleShot(true);
         const auto isMapped = [&created] {
-            return created && created->hasInitializeContainer()
+            return created && created->hasInitialized()
                 && !created->geometry().isEmpty();
         };
         QObject::connect(&pollTimer, &QTimer::timeout, &waitLoop, [&waitLoop, &isMapped] {

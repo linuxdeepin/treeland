@@ -23,7 +23,7 @@ Wayland 线上请求与事件；本文档规定发出请求后，测试必须观
 
 | 协议 | 覆盖等级 | 主要生产结果 |
 | --- | --- | --- |
-| [Session 窗口隔离](session-isolation/README.md) | E（新增，待执行） | pointer-gestures 每连接单 global、切换账户保留后台 seat 的指针能力和绑定（新增待执行）、两个真实 Session 的窗口模型、工作区、三种 foreign-toplevel 枚举、跨 Session 预览及 LayerShell 逻辑输出/专属区域、最小化模型隔离及共享系统缩放（A/B=1.5，切换不恢复）、三个 output head 的身份和账户往返切换稳定性、四个捕获协议 registry 实例隔离（待执行）、xdg-foreign 单 global 接口对象（待执行）、shell 协议实例及 appearance 请求/事件隔离；快捷键后台即时绑定、upsert/解绑及切换保留；同 appId 闪屏关闭及各用户历史尺寸隔离、后台子 socket 窗口激活恢复及协议 socket 归属（待执行），以及停用 Session 全 surface 隐藏/禁用/NonLive（新增待执行）；同账户换 ID 重登、延迟清理旧 Session 后的桌面激活与 registry 隔离 |
+| [Session 窗口隔离](session-isolation/README.md) | E（新增，待执行） | pointer-gestures 每连接单 global、切换账户保留后台 seat 的指针能力和绑定（新增待执行）、两个真实 Session 的窗口模型、工作区（含扁平化后 `workspaceSurfaces()` 不混入另一 Session 的同号工作区窗口、`Workspace::isActive()` 与 Session active 一致且互斥）、三种 foreign-toplevel 枚举、跨 Session 预览及 LayerShell 逻辑输出/专属区域（含 `validGeometry()` 高度 = 几何高度 - bottom zone）、最小化模型隔离及共享系统缩放（A/B=1.5，切换不恢复）、三个 output head 的身份和账户往返切换稳定性、四个捕获协议 registry 实例隔离（待执行）、xdg-foreign 单 global 接口对象（待执行）、shell 协议实例及 appearance 请求/事件隔离；快捷键后台即时绑定、upsert/解绑及切换保留；同 appId 闪屏关闭及各用户历史尺寸隔离、后台子 socket 窗口激活恢复及协议 socket 归属（待执行），以及停用 Session 全 surface 隐藏/禁用/NonLive（新增待执行）；同账户换 ID 重登、延迟清理旧 Session 后的桌面激活与 registry 隔离 |
 | [Session 协议销毁](session-protocol-lifecycle/README.md) | E（新增，待编译、待执行） | 八个原生销毁信号、两个无 destroy 信号的 capture manager global 清理、重复 detach、Session 接口移除、真实客户端连接关闭及其他 Session 连接保留、同账户重建；新增额外共享引用下同步 shutdown、mapped 窗口和子 socket 断连、重复 shutdown 断言（待编译执行） |
 | [用户 socket 生命周期](session-isolation/README.md#用户-socket-生命周期) | E（新增，待执行） | 真实 D-Bus 注册、重复注册保留连接、原 owner 注销保留替换连接、当前 owner 注销释放监听器、用户 socket 启停跟随 Session 且不受当前显示用户影响、Session 注销断开该会话的用户 socket 和后代 socket 连接 |
 | [测试框架架构](framework/README.md) | 基础设施 | runner、fixture、C client、生产状态桥接与 E/V 断言边界 |
@@ -32,7 +32,7 @@ Wayland 线上请求与事件；本文档规定发出请求后，测试必须观
 | [compositor-action-v1](treeland-compositor-action-v1/README.md) | E / P | trigger 路由到真实 Workspace 切换与 show-desktop 状态；zoom/未知动作被忽略不断连 |
 | [active-notify-unstable-v1](treeland-active-notify-unstable-v1/README.md) | P | notifier 创建/重建与无输入不发事件边界 |
 | [activation-token-unstable-v1](treeland-activation-token-unstable-v1/README.md) | E / P | 两次 `request_token` 各铸一个非空且互不相同的 token，第一个 token 经 `xdg_activation_v1.activate()` 处置为 `Active`；跨 Session：两 Session 各自 bind 各自的 manager、A 铸的 token 在 B 处置为 `Invalid` |
-| [dde-shell-v2](treeland-dde-shell-v2/README.md) | E / P / I | v2 元数据、placement hint、skip 位域、重复创建报错；接口版本 2 的 role 初始与变化通知、always_on_top 真实层级、用户置顶/取消置顶双向同步、Overlay 子窗口层级及旧版本兼容；定位与 skip 的 wrapper 集成仍待补 |
+| [dde-shell-v2](treeland-dde-shell-v2/README.md) | E / P / I | v2 元数据、placement hint、skip 位域、重复创建报错；接口版本 2 的 role 初始与变化通知、always_on_top 真实层级（`Normal` 400 / `NormalAlwaysOnTop` 500 / `NormalOverlay` 600）、用户置顶/取消置顶双向同步、Overlay 子窗口层级及旧版本兼容；定位与 skip 的 wrapper 集成仍待补 |
 | [ddm-v1](treeland-ddm-v1/README.md) | I | 客户端连接生命周期 |
 | [foreign-toplevel-manager-v3](treeland-foreign-toplevel-manager-v3/README.md) | E | 真实 toplevel、dock preview、窗口状态（含最小化与布局正交）、激活/焦点与 icon rectangle |
 | [input-manager-unstable-v1](treeland-input-manager-unstable-v1/README.md) | I / E（可选） | 默认空设备 manager 生命周期；uinput 驱动真实 libinput capability 热插拔 |
@@ -52,7 +52,7 @@ Wayland 线上请求与事件；本文档规定发出请求后，测试必须观
 | [wallpaper-shell-unstable-v1](treeland-wallpaper-shell-unstable-v1/README.md) | I / P | wallpaper shell 与 notifier 生命周期 |
 | [wallpaper desktop 联合路径](treeland-wallpaper-desktop-v1/README.md) | P / E | manager 配置、shell surface 与真实 output 的关联 |
 | [treeland-xwindow-control-unstable-v1](treeland-xwindow-control-unstable-v1/README.md) | P | 仅 `DISABLE_XWAYLAND=OFF` 注册；`set_xwindow_position_relative` 失败回调；成功路径需 Xwayland，当前环境未覆盖 |
-| [wine-window-management-unstable-v1](treeland-wine-window-management-unstable-v1/README.md) | P / E | 真实 wrapper 的位置与置顶层同步 |
+| [wine-window-management-unstable-v1](treeland-wine-window-management-unstable-v1/README.md) | P / E | 真实 wrapper 的位置与置顶层同步（`stackingLayer()` 与 `z()` 同为 `Normal` 400 / `NormalAlwaysOnTop` 500） |
 | [wine-window-state-unstable-v1](treeland-wine-window-state-unstable-v1/README.md) | P / E | 真实 wrapper 的最小化、attention 与可见性同步 |
 | [window-transition-unstable-v1](treeland-window-transition-unstable-v1/README.md) | P / I / E | transition rect 进入生产 pending 集合、同 token 覆盖发一次 `closed`、旧 rect 析构不误删新 rect、销毁回收；map 前激活把**未 map** 的目标 arm 成 40×40 带 source surface（同 token 消费、他 token 不受影响），并跟随几何更新、0×0 禁用/重启用、source 清空/重设；激活迟到与无 originating surface 各发一次 `closed`；`invalid_geometry` / `invalid_surface` 协议错误 |
 | [workspace owns-output](treeland-workspace-owns-output/README.md) | E | 双 output 下真实 wrapper 的 `ownsOutput()` 选择：完全落屏跟随所在输出、对半保持当前、多数跟随面积更大的输出、移出后仍有启用输出 |
@@ -64,7 +64,7 @@ Wayland 线上请求与事件；本文档规定发出请求后，测试必须观
 | [wlr-export-dmabuf-unstable-v1](wlr-export-dmabuf-unstable-v1/README.md) | P / V（GPU 条件） | pixman temporary-cancel；GPU DMA-BUF export/readback |
 | [wlr-foreign-toplevel-management-unstable-v1](wlr-foreign-toplevel-management-unstable-v1/README.md) | P / E | 标准 foreign manager 的 toplevel 枚举、状态与焦点 |
 | [wlr-gamma-control-unstable-v1](wlr-gamma-control-unstable-v1/README.md) | P / I（DRM 条件） | headless failed 边界及可选 hardware LUT 路径 |
-| [wlr-layer-shell-unstable-v1](wlr-layer-shell-unstable-v1/README.md) | P / E | layer surface 的状态、container、焦点、独占区扩大对拖拽窗口及 v5 `exclusive_edge` 的影响；`get_popup` 嵌套子菜单的 `xdg_positioner` 约束翻转与 `reposition`；output 移除时的迁移/closed、主屏清空、所有权清理与重新接入 |
+| [wlr-layer-shell-unstable-v1](wlr-layer-shell-unstable-v1/README.md) | P / E | layer surface 的状态、stacking band、焦点、独占区扩大对拖拽窗口及 v5 `exclusive_edge` 的影响；多层确定性排列（协议层 + 全宽权重）与 Show Desktop 保持面板可见；`get_popup` 嵌套子菜单的 `xdg_positioner` 约束翻转与 `reposition`；output 移除时的迁移/closed、主屏清空、所有权清理与重新接入、多轮热插拔 band 一致性与迁移事务合并 |
 | [wlr-output-management-unstable-v1](wlr-output-management-unstable-v1/README.md) | P / E | 真实 output configuration、位置、transform、scale |
 | [wlr-output-power-management-unstable-v1](wlr-output-power-management-unstable-v1/README.md) | P / E | output enable/disable 的生产状态与 desktop 成员关系回读 |
 | [wlr-virtual-pointer-unstable-v1](wlr-virtual-pointer-unstable-v1/README.md) | 接入完成；client 待补 | native virtual pointer 的生产 seat 接入 |
@@ -87,7 +87,7 @@ xdg-shell 由共享 xdg-toplevel 夹具覆盖（多个 toplevel 测试复用）�
 | [wayland-ext-foreign-toplevel-list-v1](wayland-ext-foreign-toplevel-list-v1/README.md) | E | 映射 toplevel 后回读真实 `wlr_ext_foreign_toplevel_list_v1::toplevels` 列表非空 |
 | [wayland-ext-idle-notify-v1](wayland-ext-idle-notify-v1/README.md) | E | 跨协议验证：创建 idle inhibitor 后 `idled` 不触发，销毁 inhibitor 后 `idled` 触发，证明生产 `wlr_idle_notifier_v1` inhibited 状态被修改 |
 | [wayland-ext-image-copy-capture-v1](wayland-ext-image-copy-capture-v1/README.md) | P | 绑定两个 manager，并从真实 headless `wl_output` 创建、销毁非空 capture source |
-| [wayland-ext-session-lock-v1](wayland-ext-session-lock-v1/README.md) | E | `lock`→`locked` 后回读真实 `WSessionLock::isLocked()` 为 true；提交 lock surface buffer 后回读生产 wrapper，断言其尺寸 == `Output::geometry()`（全屏，而非去掉 exclusive zone 的工作区）、位置 == 输出原点 |
+| [wayland-ext-session-lock-v1](wayland-ext-session-lock-v1/README.md) | E | `lock`→`locked` 后回读真实 `WSessionLock::isLocked()` 为 true；提交 lock surface buffer 后回读生产 wrapper，断言其尺寸 == `Output::geometry()`（全屏，而非去掉 exclusive zone 的工作区）、位置 == 输出原点；锁屏 band 内 wrapper(1290) < UI 根宿主(1300) < 登录视图宿主(1310)；锁屏期映射的普通窗口被纯标志隐藏、锁屏前窗口的辅助项被回收、锁屏期策略不变量与激活准入、解锁只刷新一次并恢复可见 |
 | [wayland-fractional-scale-v1](wayland-fractional-scale-v1/README.md) | E | 回读真实 `WOutput::scale()`，断言 `preferred_scale` == round(scale×120) |
 | [wayland-idle-inhibit-unstable-v1](wayland-idle-inhibit-unstable-v1/README.md) | E | 回读真实 `wlr_idle_inhibitor_v1` 已关联 mapped `WSurface`，销毁后确认 resource 已移除 |
 | [wayland-keyboard-shortcuts-inhibit-unstable-v1](wayland-keyboard-shortcuts-inhibit-unstable-v1/README.md) | I / P | mapped toplevel 获取 seat focus 后，inhibitor 收到 `active` | `inactive`、真实快捷键分发和失焦 policy |
@@ -105,7 +105,7 @@ xdg-shell 由共享 xdg-toplevel 夹具覆盖（多个 toplevel 测试复用）�
 | [wayland-xdg-dialog-v1](wayland-xdg-dialog-v1/README.md) | E | 回读真实 `SurfaceWrapper::modal()` 在 `set_modal` 后由 false 翻转为 true |
 | [wayland-xdg-foreign-unstable-v2](wayland-xdg-foreign-unstable-v2/README.md) | E | 两个 mapped toplevel，`export_toplevel` + `import_toplevel` + `set_parent_of`，回读真实 `WXdgToplevelSurface::parentXdgSurface()` 非空 |
 | [wayland-xdg-output-unstable-v1](wayland-xdg-output-unstable-v1/README.md) | E | 客户端 `logical_position`/`logical_size` 事件与回读的真实 `WOutput::position()`/`effectiveSize()` 逐字段一致 |
-| [wayland-xdg-toplevel-tag-v1](wayland-xdg-toplevel-tag-v1/README.md) | E | 回读真实 `WXdgToplevelSurface::tag()` 等于客户端设置值 |
+| [wayland-xdg-toplevel-tag-v1](wayland-xdg-toplevel-tag-v1/README.md) | E | 回读真实 `WXdgToplevelSurface::tag()` 等于客户端设置值；特权 overlay tag 升到 `PrivilegedOverlay`（1600）且保持工作区归属；销毁后 workspace/model/激活历史无残留 |
 
 ## XML request / event / 业务链路盘点
 
@@ -147,7 +147,7 @@ request stub 算作 request 覆盖；生成的 client-protocol 文件本身不�
 | wallpaper-manager-unstable-v1 | 4 / 5 | `failed/changed`；`set_image_source` 与 wallpaper shell/output 关联 | `set_video_source`、实际映射/QML 接入、媒体解码失败、最终 output 像素 |
 | wallpaper-shell-unstable-v1 | 5 / 6 | notifier add/remove、play/pause/slow-down；wallpaper shell 资源生命周期 | `ready` 的实际 owner 映射路径、`position/set_playback_rate` event payload、媒体播放和最终 output 像素 |
 | layer-shell-extension-unstable-v1 | 4 / 4 | `begin_resize` 的 `resize_rejected(bad_serial)` | 成功 resize、clamp、`resizing` 生命周期 |
-| wine-window-management-unstable-v1 | 5 / 5 | `window_id/configure_position/configure_stacking`；真实 QQuickItem 位置/Z 值 | bottom/insert-after、多窗口 sibling、无效 sibling、重复 bind、越界坐标 |
+| wine-window-management-unstable-v1 | 5 / 5 | `window_id/configure_position/configure_stacking`；真实 wrapper 的位置、`stackingLayer()` 与 `z()` | bottom/insert-after、多窗口 sibling、无效 sibling、重复 bind、越界坐标 |
 | wine-window-state-unstable-v1 | 6 / 7 | `state_changed`；真实最小化、attention 与可见性 | `activate/activate_denied`、重复 bind、toplevel 销毁后的 inert 状态 |
 | window-transition-unstable-v1 | 5 / 5 | `get_window_transition_rect` 进入生产 pending 集合；同 token 覆盖发一次 `closed`，旧 rect 析构不误删当前 rect；销毁后集合移除；map 前激活把未 map 的目标 arm 成 40×40 带 source surface（同 token 消费、他 token 不受影响），并跟随几何更新、0×0 禁用/重启用、source 清空/重设；激活迟到与无 originating surface 各发一次 `closed`；`invalid_geometry` / `invalid_surface` 协议错误 | 目标销毁触发的 `closed`、60 s sweep、跨 client 的 `invalid_surface`、rect 全局位置、source surface 身份 |
 
@@ -180,7 +180,7 @@ focus 到 `active` event 的链路；`ext-image-copy-capture-v1` 已验证 outpu
 | `ext-data-control-v1` | `wlr_seat::selection_source` 非空 |
 | `ext-foreign-toplevel-list-v1` | `wlr_ext_foreign_toplevel_list_v1::toplevels` 列表非空 |
 | `ext-idle-notify-v1` | 跨协议：inhibitor 创建/销毁后 `idled` 行为变化证明 `wlr_idle_notifier_v1` inhibited 状态被修改 |
-| `ext-session-lock-v1` | `WSessionLock::isLocked()` 为 true；锁屏 wrapper 尺寸 == `Output::geometry()` |
+| `ext-session-lock-v1` | `WSessionLock::isLocked()` 为 true；锁屏 wrapper 尺寸 == `Output::geometry()`；锁屏 band 内 wrapper z 低于 UI 根宿主与登录视图宿主 |
 | `fractional-scale-v1` | `WOutput::scale()` 与 `preferred_scale` 一致 |
 | `idle-inhibit-unstable-v1` | `wlr_idle_inhibitor_v1` 关联 mapped `WSurface`，销毁后 resource 移除 |
 | `pointer-constraints-unstable-v1` | `wlr_pointer_constraint_v1::type` == Locked |
@@ -197,7 +197,7 @@ focus 到 `active` event 的链路；`ext-image-copy-capture-v1` 已验证 outpu
 | `xdg-dialog-v1` | `SurfaceWrapper::modal()` 由 false 翻转为 true |
 | `xdg-foreign-unstable-v2` | `WXdgToplevelSurface::parentXdgSurface()` 非空 |
 | `xdg-output-unstable-v1` | `WOutput::position()`/`effectiveSize()` 与客户端事件一致 |
-| `xdg-toplevel-tag-v1` | `WXdgToplevelSurface::tag()` 等于客户端设置值 |
+| `xdg-toplevel-tag-v1` | `WXdgToplevelSurface::tag()` 等于客户端设置值；特权 overlay tag 使 `stackingLayer()` 变为 `PrivilegedOverlay` 且 `workspaceId() >= 0` |
 
 **P 级测试（1 个）**——验证全局存在、资源创建与事件/错误：
 `ext-image-copy-capture-v1`。

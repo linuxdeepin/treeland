@@ -3,7 +3,7 @@
 #include "core/rootsurfacecontainer.h"
 #include "server-bridge.h"
 #include "core/waylandserver.h"
-#include "surface/surfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 #include "surface/surfacewrapper.h"
 #include "treeland-app-id-resolver-desktop-v2.h"
 #include "workspace/workspace.h"
@@ -48,7 +48,7 @@ void protocol_test_setup(WaylandServer *server)
     }
 
     QObject::connect(server->workspace(),
-                     &SurfaceContainer::surfaceAdded,
+                     &Workspace::surfaceAdded,
                      server,
                      [](SurfaceWrapper *wrapper) {
                          if (isTestSplash(wrapper))
@@ -70,7 +70,7 @@ extern "C" void app_id_resolver_desktop_wait_for_splash(void *data)
 
     QEventLoop eventLoop;
     QObject::connect(WaylandServer::instance()->workspace(),
-                     &SurfaceContainer::surfaceAdded,
+                     &Workspace::surfaceAdded,
                      &eventLoop,
                      [&eventLoop, created](SurfaceWrapper *wrapper) {
                          if (isTestSplash(wrapper)) {

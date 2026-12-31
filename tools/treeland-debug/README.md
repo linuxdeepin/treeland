@@ -364,14 +364,14 @@ its frame callbacks, and `+Min` a minimized window:
 $ treeland-debug tree
 Mode: Normal
   (per window: active id type app-id state geometry [outputs] title)
-├─ Layer: normal (2)
+├─ Layer: normal (400)
 │  ├─ Workspace 1 (active)
 │     └─ * 93824992268800    xdg-toplevel   dde-file-manager        Normal          800x600+100+50      [+eDP-1]  Documents
 │  └─ Workspace 2
 │     └─  (no windows)
-├─ Layer: top (3)
+├─ Layer: layerTop (900)
 │  └─   93824992269056    layer-shell    dde-dock                Normal          1920x40+0+1040      [eDP-1,+HDMI-A-1]
-└─ Layer: overlay (4)
+└─ Layer: lockScreen (1300)
    └─   93824992269568    lock-screen    dde-lock                Fullscreen      1920x1080+0+0       [+eDP-1]
 ```
 
@@ -397,7 +397,8 @@ $ treeland-debug window 93824992268800
 Window id: 93824992268800 "Documents"
   App ID:               dde-file-manager
   Shell type:           xdg-toplevel
-  Layer:                2  Z: 3
+  Layer:                normal (400)  Z: 400
+  Session:              session-1
   Workspace:            1
   State:                Normal
   Visible:              yes
@@ -753,10 +754,10 @@ Run `treeland-debug <command>` for any of the following.
 
 | Command | Description |
 | --- | --- |
-| `tree` | Print the complete layout tree (human-readable by default; `--json` for JSON). |
+| `tree` | Print the complete layout tree (human-readable by default; `--json` for JSON). The human-readable form ends with a `Root UI:` section listing the registered root-level UI items; `--json` adds a `rootUiItems` array. `tree` issues **two** RPCs (`getTreelandInfo()` + `getRootUiItems()`), so its worst-case latency is 2× `--timeout-ms`. |
 | `cursor` | Print the cursor position, xdotool-style: `x:100 y:50 window:93824992268800`. |
 | `windows` | List every window (table, or JSON with `--json`): id, shell type, appId, state, active/minimized, outputs, geometry. |
-| `window <id\|appId>` | Show one window in full, xwininfo-style: shell type, container, layer/z, workspace, state, outputs, geometry, SSD rects, frame counter, damage, input and opaque regions. |
+| `window <id\|appId>` | Show one window in full, xwininfo-style: shell type, session, layer (name + global z), workspace, state, outputs, geometry, SSD rects, frame counter, damage, input and opaque regions. |
 | `clients` | List connected Wayland clients and the windows each owns. |
 | `idle` | Show the idle state (time since the last input activity), whether idle is inhibited, and every idle-inhibit source (window/idle-inhibitor or screensaver) holding it off. |
 | `shortcuts` | List the registered shortcuts (key bindings and touchpad gestures). |
@@ -1014,7 +1015,7 @@ OPTIONS preflight is handled, so a browser frontend can call the API directly.
 
 | Method | Path | Body / Query | Description |
 | --- | --- | --- | --- |
-| GET | `/api/tree` | — | Layout tree JSON |
+| GET | `/api/tree` | — | Layout tree JSON, including `rootUiItems` (omitted when the RPC fails) |
 | GET | `/api/cursor` | — | Cursor position JSON, plus `window` (id under the cursor, `0` for none) |
 | GET | `/api/windows` | — | All windows JSON |
 | GET | `/api/clients` | — | All clients JSON |
@@ -1092,7 +1093,7 @@ The 27 available tools mirror the HTTP REST API and CLI commands:
 
 | Tool | Args | Description |
 | --- | --- | --- |
-| `tree` | — | Layout tree JSON |
+| `tree` | — | Layout tree JSON (with `rootUiItems`) |
 | `cursor` | — | Cursor position |
 | `windows` | — | All windows |
 | `clients` | — | All clients |
@@ -1176,6 +1177,41 @@ transparent.
 client committing a region with thousands of boxes inflates the polls of `top`
 as well (which does not display them); use `window <id>` when you need the
 regions and a cheap `windows` poll while you look at something else.
+
+### Window record fields
+
+A window record carries `session` (the logical session it belongs to) and
+`layerName` / `layer` / `z` (its `StackingLayer` name, global band number and
+QtQuick z).
+
+> **Breaking change:** the `container` field was removed when the surface scene
+> was flattened to a single root. It is replaced by `session` + `layerName`.
+> Scripts reading `--json windows`, `--json window`, `GET /api/windows`,
+> `GET /api/window` or the MCP `window` tool must stop reading `container`.
+
+### `rootUiItems` (tree / `GET /api/tree`)
+
+`tree` and `GET /api/tree` add a `rootUiItems` array listing the root-level UI
+items registered through `RootSurfaceContainer::registerRootUiItem()` (lock
+screen host, login view host, dock preview, workspace/task switcher, multitask
+view, capture selector, quick overlay, edge-tile preview). Each entry has:
+
+| Field | Meaning |
+| --- | --- |
+| `role` | `RootUiRole` name, e.g. `lockScreenRoot`, `dockPreview` |
+| `layerName` | `StackingLayer` name, or `dynamic` when the z is not band-derived |
+| `layer` | global band number (`band * 100`), `-1` for dynamic items |
+| `subOffset` | sub-slot offset inside the band, `0` when unused |
+| `z` | live `QQuickItem::z()` |
+| `dynamic` | `true` when the item sets its own z (not from `RootUiSpec`) |
+| `anchorNote` | how a dynamic item picks its z, empty otherwise |
+| `visible` | `QQuickItem::isVisible()` |
+| `geometry` | `{x,y,width,height}` |
+| `tag` | session tag for per-session items, empty otherwise |
+
+The field is **omitted** when the `getRootUiItems()` RPC fails or times out, so
+a caller can distinguish failure from an empty list. In the human-readable
+`tree` output the `Root UI:` section is simply absent in that case.
 
 `WindowInfo` is a `WindowTreeRemote` POD, and Qt Remote Objects serialises a POD
 by field order with no version negotiation: a `treeland-debug` built from a

@@ -45,6 +45,7 @@ public:
     SessionOutput(SessionOutputManager *manager, Output *output);
 
     QMargins exclusiveZone() const { return m_exclusiveZone; };
+    Output *output() const { return m_output.data(); }
     QRectF geometry() const;
     QRectF validGeometry() const;
     QList<SurfaceWrapper *> layerSurfaces() const;
@@ -59,6 +60,9 @@ Q_SIGNALS:
     void validGeometryChanged();
 
 private:
+    friend class LayerShellArrangeCoordinator;
+    friend class Output;
+    void arrangeLayerSurfacesNow();
     void arrangeLayerSurface(SurfaceWrapper *surface);
     void addExclusiveZone(Qt::Edge edge, int value);
     SurfaceListModel *m_windows = nullptr;
@@ -86,6 +90,7 @@ public:
     bool hardwareAttached() const ;
     OutputConfig *config(const QString &outputId);
     SessionOutput *outputState(Output *output);
+    SessionOutput *findOutputState(Output *output) const { return m_outputs.value(output, nullptr); }
     WAYLIB_SERVER_NAMESPACE::WOutputManagerV1 *protocol() const { return m_protocol; }
     void refresh();
     Q_INVOKABLE void setScale(WAYLIB_SERVER_NAMESPACE::WOutput *output, qreal scale);

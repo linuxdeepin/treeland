@@ -7,7 +7,6 @@
 #include "core/waylandserver.h"
 #include "core/rootsurfacecontainer.h"
 #include "desktop/desktopenvironment.h"
-#include "workspace/workspace.h"
 
 SessionMultitaskView::SessionMultitaskView(Session *session, WaylandServer *runtime)
     : SessionComponent(session)
@@ -55,10 +54,16 @@ void SessionMultitaskView::toggleMultitaskView(IMultitaskView::ActiveReason reas
         if (!m_view)
             return;
         Q_ASSERT(view());
-        m_view->setZ(RootSurfaceContainer::OverlayZOrder);
+        if (auto *root = m_runtime->rootSurfaceContainer()) {
+            root->registerRootUiItem(RootUiRole::MultitaskView,
+                                     m_view,
+                                     m_desktop ? m_desktop->objectName() : QString());
+        }
+        if (m_desktop)
+            m_desktop->setMultitaskViewItem(m_view);
         connect(m_view, &QQuickItem::visibleChanged,
                 this, &SessionMultitaskView::onVisibleChanged);
-        m_desktop->workspace()->setSwitcherEnabled(false);
+        m_desktop->setWorkspaceSwitcherEnabled(false);
     }
     if (auto *impl = view())
         impl->toggleMultitaskView(reason);
@@ -105,7 +110,7 @@ void SessionMultitaskView::onVisibleChanged()
     if (m_view && !m_view->isVisible()) {
         m_closing = true;
         if (m_desktop)
-            m_desktop->workspace()->setSwitcherEnabled(true);
+            m_desktop->setWorkspaceSwitcherEnabled(true);
         m_view->deleteLater();
     }
 }
@@ -114,11 +119,14 @@ void SessionMultitaskView::reset()
 {
     if (m_view) {
         disconnect(m_view, nullptr, this, nullptr);
+        if (m_desktop)
+            m_desktop->setMultitaskViewItem(nullptr);
+        m_view->setParentItem(nullptr);
         delete m_view.data();
         m_view = nullptr;
     }
 
     m_closing = false;
-    if (m_desktop && m_desktop->workspace())
-        m_desktop->workspace()->setSwitcherEnabled(true);
+    if (m_desktop)
+        m_desktop->setWorkspaceSwitcherEnabled(true);
 }

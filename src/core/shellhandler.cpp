@@ -9,7 +9,6 @@
 #include "core/imcandidatepanelmanager.h"
 #include "core/qmlengine.h"
 #include "core/windowconfigstore.h"
-#include "layersurfacecontainer.h"
 #include "modules/snap-target/snaphandler.h"
 #include "modules/dde-shell/ddeshellmanagerinterfacev1.h"
 #include "modules/dde-shell/ddeshellmanagerinterfacev2.h"
@@ -25,6 +24,7 @@
 #include "session/session.h"
 #include "session/sessionseatmanager.h"
 #include "session/sessionoutputmanager.h"
+#include "session/layershellarrangecoordinator.h"
 #include "session/sessionprotocols.h"
 #include "surface/seatsurfacemanager.h"
 #include "surface/surfacewrapper.h"
@@ -79,36 +79,12 @@ static_assert(
 
 ShellHandler::ShellHandler(RootSurfaceContainer *rootContainer, [[maybe_unused]] WServer *server)
     : m_rootSurfaceContainer(rootContainer)
-    , m_backgroundContainer(new LayerSurfaceContainer(rootContainer))
-    , m_bottomContainer(new LayerSurfaceContainer(rootContainer))
-    , m_workspace(new Workspace(rootContainer, WaylandServer::instance()->config()))
-    , m_topContainer(new LayerSurfaceContainer(rootContainer))
-    , m_overlayContainer(new LayerSurfaceContainer(rootContainer))
-    , m_popupContainer(new SurfaceContainer(rootContainer))
-    , m_privilegedOverlayContainer(new SurfaceContainer(rootContainer))
-    , m_snapMaskContainer(new SurfaceContainer(rootContainer))
+    , m_workspace(new Workspace(WaylandServer::instance()->config(), this))
 {
     qmlRegisterUncreatableType<ForeignToplevelManagerInterfaceV3>(
         "Treeland.Protocols", 1, 0, "ForeignToplevelManagerInterfaceV3",
         "Owned by Session");
     qRegisterMetaType<ForeignToplevelManagerInterfaceV3::PreviewDirection>();
-
-    m_backgroundContainer->setZ(RootSurfaceContainer::BackgroundZOrder);
-    m_backgroundContainer->setObjectName(QStringLiteral("BackgroundContainer"));
-    m_bottomContainer->setZ(RootSurfaceContainer::BottomZOrder);
-    m_bottomContainer->setObjectName(QStringLiteral("BottomContainer"));
-    m_workspace->setZ(RootSurfaceContainer::NormalZOrder);
-    m_workspace->setObjectName(QStringLiteral("WorkspaceContainer"));
-    m_topContainer->setZ(RootSurfaceContainer::TopZOrder);
-    m_topContainer->setObjectName(QStringLiteral("TopContainer"));
-    m_overlayContainer->setZ(RootSurfaceContainer::OverlayZOrder);
-    m_overlayContainer->setObjectName(QStringLiteral("OverlayContainer"));
-    m_popupContainer->setZ(RootSurfaceContainer::PopupZOrder);
-    m_popupContainer->setObjectName(QStringLiteral("PopupContainer"));
-    m_privilegedOverlayContainer->setZ(RootSurfaceContainer::PrivilegedOverlayZOrder);
-    m_privilegedOverlayContainer->setObjectName(QStringLiteral("PrivilegedOverlayContainer"));
-    m_snapMaskContainer->setZ(RootSurfaceContainer::SnapMaskLayerZOrder);
-    m_snapMaskContainer->setObjectName(QStringLiteral("SnapMaskContainer"));
 
     auto *runtime = WaylandServer::instance();
     connect(this, &ShellHandler::workspaceChanged, runtime, &WaylandServer::onWorkspaceChanged);
@@ -137,6 +113,10 @@ ShellHandler::ShellHandler(RootSurfaceContainer *rootContainer, [[maybe_unused]]
     watchXWaylandWorkspaceNames();
 #endif
     connect(m_workspace, &Workspace::workspaceAdded, this, &ShellHandler::workspaceAdded);
+    connect(m_rootSurfaceContainer,
+            &RootSurfaceContainer::surfaceAboutToRemove,
+            this,
+            &ShellHandler::onRootSurfaceAboutToRemove);
 }
 
 #ifndef DISABLE_XWAYLAND
@@ -225,65 +205,87 @@ void ShellHandler::updateXWaylandDesktopProperties()
 }
 #endif
 
-void ShellHandler::updateWrapperContainer(SurfaceWrapper *wrapper, WSurface *parentSurface)
+void ShellHandler::addRootSurface(SurfaceWrapper *wrapper)
 {
+    // Every top-level wrapper enters the flat root scene once; its logical
+    // workspace membership is tracked separately by WorkspaceModel.
+    m_rootSurfaceContainer->addSurface(wrapper);
+    if (wrapper->workspaceId() == -1 && wrapper->session()
+        && wrapper->type() != SurfaceWrapper::Type::Layer) {
+        workspaceForSurface(wrapper)->addSurface(wrapper);
+    }
+}
+
+void ShellHandler::onRootSurfaceAboutToRemove(SurfaceWrapper *surface)
+{
+    // Logical workspace membership is detached here via signal so
+    // RootSurfaceContainer never reaches back into ShellHandler/Workspace.
+    if (surface && surface->workspaceId() != -1)
+        workspaceForSurface(surface)->removeSurface(surface);
+}
+
+void ShellHandler::updateWrapperParent(SurfaceWrapper *wrapper, WSurface *parentSurface)
+{
+    RootSurfaceContainer::StackingUpdateBlocker blocker(m_rootSurfaceContainer);
+
+    // Refuse a cross-session parent before detaching from the current one: after
+    // removeSubSurface() the wrapper is a parentless top-level, and returning
+    // there would leave its derived band and workspace membership stale. The
+    // stacking band is inherited from the parent, so bailing out half-way is not
+    // recoverable by a later refresh.
+    if (parentSurface) {
+        auto *parent = m_rootSurfaceContainer->getSurface(parentSurface);
+        if (parent && parent->session() != wrapper->session()) {
+            qCWarning(lcTlShell) << "Refusing cross-session parent for surface" << wrapper
+                                 << "parent =" << parent;
+            return;
+        }
+    }
+
     if (wrapper->parentSurface())
         wrapper->parentSurface()->removeSubSurface(wrapper);
 
-    auto oldContainer = wrapper->container();
-    if (parentSurface) {
-        auto *parent = m_rootSurfaceContainer->getSurface(parentSurface);
-        if (parent && parent->session() != wrapper->session())
-            return;
-    }
 #ifndef DISABLE_XWAYLAND
     if (auto *x11Surface = qobject_cast<WXWaylandSurface *>(wrapper->shellSurface());
         x11Surface && x11Surface->isPopupLike()) {
         auto *parentWrapper = parentSurface
             ? m_rootSurfaceContainer->getSurface(parentSurface) : nullptr;
-        // Unlike xdg popups, an X11 popup's transient parent is always a
-        // toplevel in a workspace, so the popup container already stacks above
-        // it and there is no higher container to follow.
         if (parentWrapper) {
             parentWrapper->addSubSurface(wrapper);
             wrapper->setOwnsOutput(parentWrapper->ownsOutput());
+            if (parentWrapper->workspaceId() != -1) {
+                auto *ws = workspaceForSurface(wrapper);
+                if (wrapper->workspaceId() == -1)
+                    ws->addSurface(wrapper, parentWrapper->workspaceId());
+                else if (wrapper->workspaceId() != parentWrapper->workspaceId())
+                    ws->moveSurfaceTo(wrapper, parentWrapper->workspaceId());
+            }
+        } else if (wrapper->workspaceId() == -1) {
+            workspaceForSurface(wrapper)->addSurface(wrapper);
         }
-        if (oldContainer != m_popupContainer) {
-            if (oldContainer)
-                oldContainer->removeSurface(wrapper);
-            m_popupContainer->addSurface(wrapper);
-        }
-        // Plain containers do not initialize surfaces like Workspace does.
-        wrapper->setHasInitializeContainer(true);
+        wrapper->setInitialized(true);
+        wrapper->updateStackingLayer();
         return;
     }
 #endif
     if (parentSurface) {
-        auto parentWrapper = m_rootSurfaceContainer->getSurface(parentSurface);
+        auto *parentWrapper = m_rootSurfaceContainer->getSurface(parentSurface);
         if (!parentWrapper)
             return;
-
-        auto parentContainer = qobject_cast<SurfaceContainer *>(parentWrapper->container());
         parentWrapper->addSubSurface(wrapper);
-        if (oldContainer != parentContainer) {
-            if (oldContainer)
-                oldContainer->removeSurface(wrapper);
-            if (auto ws = qobject_cast<Workspace *>(parentContainer))
+        // A transient child follows its parent's workspace membership, also
+        // when its Qt parent moves to a window on another workspace.
+        if (parentWrapper->workspaceId() != -1) {
+            auto *ws = workspaceForSurface(wrapper);
+            if (wrapper->workspaceId() == -1)
                 ws->addSurface(wrapper, parentWrapper->workspaceId());
-            else
-                parentContainer->addSurface(wrapper);
+            else if (wrapper->workspaceId() != parentWrapper->workspaceId())
+                ws->moveSurfaceTo(wrapper, parentWrapper->workspaceId());
         }
-    } else {
-        if (oldContainer) {
-            if (qobject_cast<Workspace *>(oldContainer) == nullptr) {
-                oldContainer->removeSurface(wrapper);
-                workspaceForSurface(wrapper)->addSurface(wrapper);
-            }
-            // else do nothing, already in workspace
-        } else {
-            workspaceForSurface(wrapper)->addSurface(wrapper);
-        }
+    } else if (wrapper->workspaceId() == -1) {
+        workspaceForSurface(wrapper)->addSurface(wrapper);
     }
+    wrapper->updateStackingLayer();
 }
 
 SessionPrelaunch *ShellHandler::prelaunchForSurface(WToplevelSurface *surface) const
@@ -303,11 +305,8 @@ void ShellHandler::setWorkspace(Workspace *workspace)
     Q_ASSERT(workspace);
     if (workspace == m_workspace)
         return;
-    workspace->setOpacity(m_workspace->opacity());
-    workspace->setScale(m_workspace->scale());
-    m_workspace->setEnabled(false);
-    m_workspace->resetView();
-    m_workspace->setVisible(false);
+    workspace->setActive(true);
+    m_workspace->setActive(false);
     disconnect(m_workspace, nullptr, this, nullptr);
     m_workspace = workspace;
 #ifndef DISABLE_XWAYLAND
@@ -340,16 +339,6 @@ Workspace *ShellHandler::workspace() const
     return m_workspace;
 }
 
-SurfaceContainer *ShellHandler::popupContainer() const
-{
-    return m_popupContainer;
-}
-
-SurfaceContainer *ShellHandler::snapMaskContainer() const
-{
-    return m_snapMaskContainer;
-}
-
 RootSurfaceContainer *ShellHandler::rootSurfaceContainer() const
 {
     return m_rootSurfaceContainer;
@@ -359,11 +348,6 @@ ForeignToplevelManagerInterfaceV3 *ShellHandler::foreignToplevel() const
 {
     auto *session = WaylandServer::instance()->activeSession();
     return session ? session->windowManagement() : nullptr;
-}
-
-SurfaceContainer *ShellHandler::privilegedOverlayContainer() const
-{
-    return m_privilegedOverlayContainer;
 }
 
 void ShellHandler::createComponent(QmlEngine *engine, QQuickItem *parentItem)
@@ -396,8 +380,8 @@ void ShellHandler::init(WServer *server, WSeat *seat)
     }
 
     auto *overlay = QQuickOverlay::overlay(m_rootSurfaceContainer->window());
-    overlay->setZ(RootSurfaceContainer::GlobalOverlayZOrder);
     overlay->setParentItem(m_rootSurfaceContainer);
+    m_rootSurfaceContainer->registerRootUiItem(RootUiRole::QuickOverlay, overlay);
 }
 
 #ifndef DISABLE_XWAYLAND
@@ -510,7 +494,7 @@ void ShellHandler::ensureXdgWrapper(WXdgToplevelSurface *surface, const QString 
                                      surface,
                                      SurfaceWrapper::Type::XdgToplevel,
                                      targetAppId);
-        workspaceForSurface(wrapper)->addSurface(wrapper);
+        addRootSurface(wrapper);
         isNewWrapper = true; // newly created
     }
 
@@ -522,16 +506,16 @@ void ShellHandler::ensureXdgWrapper(WXdgToplevelSurface *surface, const QString 
     } else if (DDEShellSurfaceInterface::get(surface->surface())) {
         handleDdeShellSurfaceAdded(surface->surface(), wrapper);
     }
-    auto updateSurfaceWithParentContainer = [this, wrapper, surface] {
+    auto updateSurfaceParent = [this, wrapper, surface] {
         if (wrapper->surfaceRole() == SurfaceWrapper::SurfaceRole::PrivilegedOverlay)
             return;
-        updateWrapperContainer(wrapper, surface->parentSurface());
+        updateWrapperParent(wrapper, surface->parentSurface());
     };
 
     QObject::connect(surface, &WXdgToplevelSurface::parentXdgSurfaceChanged,
                          this,
-                         updateSurfaceWithParentContainer);
-    updateSurfaceWithParentContainer();
+                         updateSurfaceParent);
+    updateSurfaceParent();
     Q_ASSERT(wrapper->parentItem());
     setupSurfaceWindowMenu(wrapper);
     // Only setup active watcher for newly created wrappers;
@@ -587,14 +571,10 @@ void ShellHandler::applyPrivilegedOverlay(SurfaceWrapper *wrapper)
 {
     qCInfo(lcTlShellXdg) << "Privileged overlay promoted (tag)"
                                   << "wrapper =" << wrapper << "appId =" << wrapper->appId();
-    // Move from the original container to the privileged overlay container
-    if (auto *oldContainer = wrapper->container())
-        oldContainer->removeSurface(wrapper);
-    m_privilegedOverlayContainer->addSurface(wrapper);
+    // Band-only promotion: the wrapper stays in its workspace and root parent.
     wrapper->disableWindowAnimation();
     wrapper->setSurfaceRole(SurfaceWrapper::SurfaceRole::PrivilegedOverlay);
     wrapper->setPositionAutomatic(false);
-    wrapper->setHasInitializeContainer(true);
     wrapper->setSkipDockPreView(true);
     wrapper->setSkipMutiTaskView(true);
 }
@@ -603,15 +583,11 @@ void ShellHandler::revokePrivilegedOverlay(SurfaceWrapper *wrapper)
 {
     qCInfo(lcTlShellXdg) << "Privileged overlay revoked (tag removed)"
                                   << "wrapper =" << wrapper << "appId =" << wrapper->appId();
-    // Move from the privileged overlay container back to the workspace
-    if (auto *oldContainer = wrapper->container())
-        oldContainer->removeSurface(wrapper);
     wrapper->setSurfaceRole(SurfaceWrapper::SurfaceRole::Normal);
     wrapper->setPositionAutomatic(true);
     wrapper->disableWindowAnimation(false);
     wrapper->setSkipDockPreView(false);
     wrapper->setSkipMutiTaskView(false);
-    workspaceForSurface(wrapper)->addSurface(wrapper);
 }
 
 void ShellHandler::onXdgToplevelSurfaceRemoved(WXdgToplevelSurface *surface)
@@ -661,28 +637,18 @@ void ShellHandler::onXdgPopupSurfaceAdded(WXdgPopupSurface *surface)
 
     auto parent = surface->parentSurface();
     auto parentWrapper = m_rootSurfaceContainer->getSurface(parent);
-    parentWrapper->addSubSurface(wrapper);
 
-    // When the `parent` is in a specific `container`. for example, when the parent's
-    // 'container' has a higher z-index than the `popup`, it is necessary to add the `popup`
-    // to the parent's `container` to ensure that the `popup` displays above it's `parent`.
-    QQuickItem *ancestorContainer = parentWrapper->container();
-    while (ancestorContainer && ancestorContainer->parentItem() != m_popupContainer->parentItem()) {
-        ancestorContainer = ancestorContainer->parentItem();
+    // Popups live in the flat root scene: their band is max(Popup, parent band).
+    // Add to root before attaching as a subsurface inside one stacking block so
+    // the stacking table never sees an unparented wrapper or flushes twice.
+    {
+        RootSurfaceContainer::StackingUpdateBlocker blocker(m_rootSurfaceContainer);
+        if (!wrapper->ownsOutput())
+            wrapper->setOwnsOutput(parentWrapper->ownsOutput());
+        wrapper->setInitialized(true);
+        m_rootSurfaceContainer->addSurface(wrapper);
+        parentWrapper->addSubSurface(wrapper);
     }
-    if (ancestorContainer && ancestorContainer->z() > m_popupContainer->z()) {
-        // Set the z-index of the popup itself to ensure it is higher
-        // than other types of windows within the same container
-        wrapper->setZ(5);
-        parentWrapper->container()->addSurface(wrapper);
-    } else {
-        m_popupContainer->addSurface(wrapper);
-    }
-    // m_popupContainer is a Simple `SurfaceContainer`
-    // Need to call `setHasInitializeContainer` manually
-    wrapper->setHasInitializeContainer(true);
-    if (!wrapper->ownsOutput())
-        wrapper->setOwnsOutput(parentWrapper->ownsOutput());
     setupSurfaceActiveWatcher(wrapper);
 
     Q_ASSERT(wrapper->parentItem());
@@ -693,7 +659,7 @@ void ShellHandler::onXdgPopupSurfaceRemoved(WXdgPopupSurface *surface)
 {
     auto wrapper = m_rootSurfaceContainer->getSurface(surface);
     Q_EMIT surfaceWrapperAboutToRemove(wrapper);
-    wrapper->setHasInitializeContainer(false);
+    wrapper->setInitialized(false);
     m_rootSurfaceContainer->destroyForSurface(wrapper);
 }
 
@@ -842,7 +808,7 @@ void ShellHandler::ensureXwaylandWrapper(WXWaylandSurface *surface, const QStrin
                                      surface,
                                      SurfaceWrapper::Type::XWayland,
                                      targetAppId);
-        workspaceForSurface(wrapper)->addSurface(wrapper);
+        addRootSurface(wrapper);
         isNewWrapper = true; // newly created
     }
 
@@ -857,11 +823,11 @@ void ShellHandler::ensureXwaylandWrapper(WXWaylandSurface *surface, const QStrin
     wrapper->setModal(surface->isModal());
     auto surfaceGuard = QPointer<WXWaylandSurface>(surface);
     auto wrapperGuard = QPointer<SurfaceWrapper>(wrapper);
-    auto updateSurfaceWithParentContainer = [this, surfaceGuard, wrapperGuard] {
+    auto updateSurfaceParent = [this, surfaceGuard, wrapperGuard] {
         if (!surfaceGuard || !wrapperGuard || wrapperGuard->shellSurface() != surfaceGuard)
             return;
 
-        updateWrapperContainer(wrapperGuard, surfaceGuard->parentSurface());
+        updateWrapperParent(wrapperGuard, surfaceGuard->parentSurface());
 
         if (!surfaceGuard->isBypassManager()) {
             if (auto *parent = surfaceGuard->parentXWaylandSurface())
@@ -871,12 +837,12 @@ void ShellHandler::ensureXwaylandWrapper(WXWaylandSurface *surface, const QStrin
     QObject::connect(surface,
                      &WXWaylandSurface::parentSurfaceChanged,
                      wrapper,
-                     updateSurfaceWithParentContainer);
+                     updateSurfaceParent);
     QObject::connect(surface,
                      &WXWaylandSurface::windowTypesChanged,
                      wrapper,
-                     updateSurfaceWithParentContainer);
-    updateSurfaceWithParentContainer();
+                     updateSurfaceParent);
+    updateSurfaceParent();
     Q_ASSERT(wrapper->parentItem());
     const auto initialState = surface->handle()->fullscreen
         ? SurfaceWrapper::State::Fullscreen
@@ -926,11 +892,6 @@ bool ShellHandler::checkAndApplySnapMask(SurfaceWrapper *wrapper)
     wrapper->setSkipMutiTaskView(true);
     wrapper->disableWindowAnimation();
 
-    if (auto *oldContainer = wrapper->container())
-        oldContainer->removeSurface(wrapper);
-    m_snapMaskContainer->addSurface(wrapper);
-
-    wrapper->setHasInitializeContainer(true);
     wrapper->setSnapMask(true);
     return true;
 }
@@ -1061,7 +1022,6 @@ void ShellHandler::updateSurfaceAcceptKeyboardFocus(SurfaceWrapper *wrapper, boo
 
 void ShellHandler::setupSurfaceActiveWatcher(SurfaceWrapper *wrapper)
 {
-    Q_ASSERT_X(wrapper->container(), Q_FUNC_INFO, "Must setContainer at first!");
 
     if (wrapper->type() == SurfaceWrapper::Type::XdgPopup) {
         // When the popup surface gains focus capability (mapped + grab active),
@@ -1121,7 +1081,9 @@ void ShellHandler::setupSurfaceActiveWatcher(SurfaceWrapper *wrapper)
 
 void ShellHandler::onLayerSurfaceAdded(WLayerSurface *surface)
 {
-    if (!surface->output() && !m_rootSurfaceContainer->primaryOutput()) {
+    auto *output = surface->output() ? WaylandServer::instance()->getOutput(surface->output())
+        : m_rootSurfaceContainer->primaryOutput();
+    if (!output) {
         qCWarning(lcTlShell) << "No output, will close layer surface!";
         surface->closed();
         return;
@@ -1131,11 +1093,14 @@ void ShellHandler::onLayerSurfaceAdded(WLayerSurface *surface)
 
     wrapper->setSkipSwitcher(true);
     wrapper->setSkipMutiTaskView(true);
-    updateLayerSurfaceContainer(wrapper);
+    if (!updateLayerSurfaceBand(wrapper))
+        return;
 
-    connect(surface, &WLayerSurface::layerChanged, this, [this, wrapper] {
-        updateLayerSurfaceContainer(wrapper);
-    });
+    connect(surface, &WLayerSurface::layerChanged, this,
+            [this, wrapper = QPointer<SurfaceWrapper>(wrapper)] {
+                if (wrapper)
+                    updateLayerSurfaceBand(wrapper);
+            });
 
     setupSurfaceActiveWatcher(wrapper);
     Q_ASSERT(wrapper->parentItem());
@@ -1146,44 +1111,38 @@ void ShellHandler::onLayerSurfaceRemoved(WLayerSurface *surface)
 {
     auto wrapper = m_rootSurfaceContainer->getSurface(surface->surface());
     if (!wrapper) {
-        qCWarning(lcTlShell) << "A layerSurface that not in any Container is removing!";
+        qCWarning(lcTlShell) << "A layerSurface that is not registered in the root container is being removed!";
         return;
     }
     Q_EMIT surfaceWrapperAboutToRemove(wrapper);
     m_rootSurfaceContainer->destroyForSurface(wrapper);
 }
 
-void ShellHandler::updateLayerSurfaceContainer(SurfaceWrapper *surface)
+bool ShellHandler::updateLayerSurfaceBand(SurfaceWrapper *surface)
 {
+    auto *server = WaylandServer::instance();
+    LayerShellArrangeCoordinator::ArrangeBlocker blocker(
+        server ? server->layerShellArrangeCoordinator() : nullptr);
     auto layer = qobject_cast<WLayerSurface *>(surface->shellSurface());
     Q_ASSERT(layer);
 
-    if (auto oldContainer = surface->container())
-        oldContainer->removeSurface(surface);
+    // Band is derived in SurfaceWrapper from the layer-shell layer (plus the
+    // desktop/launchpad sub-bands). Output ownership is assigned below.
+    if (!m_rootSurfaceContainer->surfaces().contains(surface))
+        m_rootSurfaceContainer->addSurface(surface);
 
-    switch (layer->layer()) {
-    case WLayerSurface::LayerType::Background:
-        m_backgroundContainer->addSurface(surface);
-        // wlr-layer-shell leaves the order inside one layer to the compositor.
-        // Keep the DDE desktop (icon canvas) above other background surfaces,
-        // such as third-party wallpapers, whatever order they were mapped in.
-        if (surface->isDesktop())
-            surface->setZ(1);
-        break;
-    case WLayerSurface::LayerType::Bottom:
-        m_bottomContainer->addSurface(surface);
-        break;
-    case WLayerSurface::LayerType::Top:
-        m_topContainer->addSurface(surface);
-        if (surface->isLaunchpad() || surface->isQuickLaunchpad())
-            surface->setZ(-1);
-        break;
-    case WLayerSurface::LayerType::Overlay:
-        m_overlayContainer->addSurface(surface);
-        break;
-    default:
-        Q_UNREACHABLE_RETURN();
+    auto *output = layer->output() ? WaylandServer::instance()->getOutput(layer->output())
+        : m_rootSurfaceContainer->primaryOutput();
+    if (!output) {
+        qCWarning(lcTlShell) << "No output, will close layer surface!";
+        layer->closed();
+        return false;
     }
+    surface->setOutputs({output->output()});
+    surface->setOwnsOutput(output);
+    surface->setInitialized(true);
+    surface->updateStackingLayer();
+    return true;
 }
 
 void ShellHandler::updateInputPopupParent(SurfaceWrapper *wrapper, WInputPopupSurface *surface)
@@ -1216,10 +1175,10 @@ void ShellHandler::onInputPopupSurfaceV2Added(WInputPopupSurface *surface)
     auto wrapper = new SurfaceWrapper(WaylandServer::instance()->qmlEngine(),
                                       surface,
                                       SurfaceWrapper::Type::InputPopup);
-    m_popupContainer->addSurface(wrapper);
-    // m_popupContainer is a simple SurfaceContainer, so input popups need the
-    // same explicit initialization marker as xdg popups for their first layout.
-    wrapper->setHasInitializeContainer(true);
+    m_rootSurfaceContainer->addSurface(wrapper);
+    // Input popups need the same explicit initialization marker as xdg popups
+    // for their first layout.
+    wrapper->setInitialized(true);
     updateInputPopupParent(wrapper, surface);
     connect(surface, &WInputPopupSurface::parentSurfaceChanged,
             this, &ShellHandler::onInputPopupParentSurfaceChanged);
@@ -1235,7 +1194,7 @@ void ShellHandler::onInputPopupSurfaceV2Removed(WInputPopupSurface *surface)
     disconnect(surface, &WInputPopupSurface::parentSurfaceChanged,
                this, &ShellHandler::onInputPopupParentSurfaceChanged);
     Q_EMIT surfaceWrapperAboutToRemove(wrapper);
-    wrapper->setHasInitializeContainer(false);
+    wrapper->setInitialized(false);
     m_rootSurfaceContainer->destroyForSurface(wrapper);
 }
 

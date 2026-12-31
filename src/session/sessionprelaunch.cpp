@@ -105,6 +105,7 @@ void SessionPrelaunch::create(const QString &appId, const QString &instanceId, q
                                        icon ? wlr_buffer_lock(icon.get()) : nullptr,
                                        QColor(dark ? darkPalette : lightPalette));
     wrapper->setSession(session());
+    m_runtime->rootSurfaceContainer()->addSurface(wrapper);
     m_splashes.append({wrapper, instanceId});
     session()->workspace()->addSurface(wrapper);
     Q_EMIT splashCreated(wrapper);

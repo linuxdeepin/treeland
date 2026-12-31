@@ -27,6 +27,7 @@
 #include "server-bridge-api.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "xdg-toplevel-client.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -55,6 +56,8 @@ static struct wl_surface *lock_surface;
 static struct ext_session_lock_surface_v1 *lock_surface_v1;
 static struct wl_buffer *lock_buffer;
 static struct ext_session_lock_v1 *lock;
+static struct xdg_toplevel_client early_window;
+static struct xdg_toplevel_client late_window;
 
 /* Every observable event the test waits for, and the stage reached for
  * diagnostics. */
@@ -199,6 +202,8 @@ static int read_server_state(struct session_lock_server_state *state) {
 
 static int run(void) {
 	struct session_lock_server_state srv = { 0 };
+	memset(&early_window, 0, sizeof(early_window));
+	memset(&late_window, 0, sizeof(late_window));
 
 	/* 1. Reserve a panel area so validGeometry() differs from geometry(): without
 	 *    an exclusive zone the surface-size assertion below would pass trivially. */
@@ -262,8 +267,25 @@ static int run(void) {
 		return 1;
 	}
 
+	/* 2b. Map an ordinary window BEFORE locking, so its open animation is
+	 *     still running when the lock screen comes up: the pure-flag channel
+	 *     has to retire that animation item, and a window mapped during the
+	 *     lock could not exercise it (noAnimation() is already true by then). */
+	stage = 25;
+	if (!xdg_toplevel_client_create_with_solid_buffer(&conn, &early_window, 220, 160, 0xff445566u)) {
+		TEST_ERROR("ext-session-lock failure at stage %u: early window map failed\n",
+			stage);
+		return 1;
+	}
+	if (wl_display_roundtrip(conn.display) < 0) {
+		TEST_ERROR("ext-session-lock failure at stage %u: early window commit failed\n",
+			stage);
+		return 1;
+	}
+
 	/* 3. Lock the session. */
 	stage = 3;
+	invoke_on_server_thread(session_lock_begin_policy_snapshot, NULL);
 	lock = ext_session_lock_manager_v1_lock(lock_manager);
 	if (!lock) {
 		TEST_ERROR("ext-session-lock failure at stage %u: lock() returned NULL\n", stage);
@@ -280,6 +302,19 @@ static int run(void) {
 			TEST_ERROR(
 				"ext-session-lock failure at stage %u: no locked or finished event\n",
 				stage);
+		return 1;
+	}
+
+	/* 3b. Map an ordinary window while the lock screen is up. It must stay
+	 *     hidden (pure visibility flag), not be refused or unmapped. */
+	stage = 31;
+	if (!xdg_toplevel_client_create_with_solid_buffer(&conn, &late_window, 200, 150, 0xff112233u)) {
+		TEST_ERROR("ext-session-lock failure at stage %u: late window map failed\n", stage);
+		return 1;
+	}
+	if (wl_display_roundtrip(conn.display) < 0) {
+		TEST_ERROR("ext-session-lock failure at stage %u: late window commit failed\n",
+			stage);
 		return 1;
 	}
 
@@ -321,6 +356,46 @@ static int run(void) {
 		return 1;
 	}
 
+	/* 4b. The late window is hidden while locked and the lock surface exists. */
+	stage = 45;
+	{
+		struct session_lock_server_state window_state = { 0 };
+		if (!invoke_on_server_thread(session_lock_read_window_state, &window_state)
+		    || !window_state.window_valid || !window_state.window_hidden) {
+			TEST_ERROR(
+				"ext-session-lock failure at stage %u: window mapped during lock "
+				"(valid=%d hidden=%d)\n",
+				stage, window_state.window_valid, window_state.window_hidden);
+			return 1;
+		}
+	}
+
+	/* 4c. The window mapped before the lock must have had its auxiliary items
+	 *     retired: they are root children at the wrapper's z, so a survivor
+	 *     would keep painting above the lock screen. */
+	stage = 46;
+	{
+		struct session_lock_aux_check aux = { 0 };
+		if (!invoke_on_server_thread(session_lock_verify_aux_retired, &aux) || !aux.scanned) {
+			TEST_ERROR("ext-session-lock failure at stage %u: aux scan did not run\n",
+				stage);
+			return 1;
+		}
+		if (aux.live_aux_items != 0) {
+			TEST_ERROR("ext-session-lock failure at stage %u: %d of %d toplevels kept "
+				   "auxiliary items above the lock screen (hidden=%d no_animation=%d)\n",
+				stage, aux.live_aux_items, aux.toplevels, aux.hidden_windows,
+				aux.no_animation);
+			return 1;
+		}
+		if (aux.hidden_windows < 1) {
+			TEST_ERROR("ext-session-lock failure at stage %u: no toplevel hidden by the "
+				   "pure lock flag (toplevels=%d)\n",
+				stage, aux.toplevels);
+			return 1;
+		}
+	}
+
 	/* 5. The production wrapper must cover the whole output, not the work area. */
 	stage = 5;
 	if (!read_server_state(&srv))
@@ -352,11 +427,87 @@ static int run(void) {
 			srv.output_width, srv.output_height, srv.valid_area_height);
 		return 1;
 	}
+	if (!srv.lock_screen_ui_visible || srv.lock_surface_count < 1) {
+		TEST_ERROR(
+			"ext-session-lock failure at stage %u: lock UI visible=%d lock surfaces=%d\n",
+			stage, srv.lock_screen_ui_visible, srv.lock_surface_count);
+		return 1;
+	}
+	if (!srv.wrapper_visible) {
+		TEST_ERROR(
+			"ext-session-lock failure at stage %u: lock surface wrapper is hidden while locked\n",
+			stage);
+		return 1;
+	}
+	if (srv.lock_ui_login_z <= srv.wrapper_z) {
+		TEST_ERROR(
+			"ext-session-lock failure at stage %u: lock UI z=%d does not sit above wrapper z=%d\n",
+			stage, srv.lock_ui_login_z, srv.wrapper_z);
+		return 1;
+	}
 	if (srv.wrapper_x != srv.output_x || srv.wrapper_y != srv.output_y) {
 		TEST_ERROR(
 			"ext-session-lock failure at stage %u: lock surface wrapper at (%d,%d), "
 			"expected the output origin (%d,%d)\n",
 			stage, srv.wrapper_x, srv.wrapper_y, srv.output_x, srv.output_y);
+		return 1;
+	}
+
+	/* 6. Verify P3 runtime policy invariants against real wrappers. */
+	stage = 6;
+	struct session_lock_policy_check policy = { 0 };
+	invoke_on_server_thread(session_lock_verify_policy_runtime, &policy);
+	if (!policy.atomic_mode_invariant_ok
+	    || policy.lock_refresh_delta != 1
+	    || !policy.lock_surface_enabled_ok
+	    || !policy.panel_disabled_before_refresh
+	    || !policy.panel_disabled_after_scene_refresh
+	    || !policy.opaque_false_add_refreshes_policy
+	    || !policy.can_activate_lock_ok
+	    || !policy.can_activate_panel_blocked
+	    || !policy.request_focus_panel_blocked) {
+		TEST_ERROR(
+			"ext-session-lock policy failure at stage %u: "
+			"atomic=%d refresh_delta=%d lock_enabled=%d panel_before=%d "
+			"panel_after_scene_refresh=%d opaque_false_add=%d "
+			"can_activate_lock=%d can_activate_panel_blocked=%d "
+			"request_focus_blocked=%d\n",
+			stage, policy.atomic_mode_invariant_ok, policy.lock_refresh_delta,
+			policy.lock_surface_enabled_ok, policy.panel_disabled_before_refresh,
+			policy.panel_disabled_after_scene_refresh,
+			policy.opaque_false_add_refreshes_policy,
+			policy.can_activate_lock_ok, policy.can_activate_panel_blocked,
+			policy.request_focus_panel_blocked);
+		return 1;
+	}
+
+	/* 7. Unlock and verify single coalesced refresh plus real mapped window
+	 *    visibility restoration when revoking showOnAllWorkspace on a hidden workspace. */
+	stage = 7;
+	invoke_on_server_thread(session_lock_begin_policy_snapshot, NULL);
+	ext_session_lock_surface_v1_destroy(lock_surface_v1);
+	lock_surface_v1 = NULL;
+	ext_session_lock_v1_unlock_and_destroy(lock);
+	lock = NULL;
+	if (wl_display_roundtrip(conn.display) < 0) {
+		TEST_ERROR("ext-session-lock failure at stage %u: unlock roundtrip failed\n",
+			stage);
+		return 1;
+	}
+	struct session_lock_unlock_policy_check unlock_check = { 0 };
+	invoke_on_server_thread(session_lock_verify_unlock_policy, &unlock_check);
+	if (!unlock_check.atomic_mode_invariant_ok
+	    || unlock_check.unlock_refresh_delta != 1
+	    || !unlock_check.window_visible_after_unlock
+	    || !unlock_check.hidden_ws_show_on_all_restored) {
+		TEST_ERROR(
+			"ext-session-lock unlock policy failure at stage %u: "
+			"atomic=%d unlock_refresh_delta=%d window_visible=%d "
+			"hidden_ws_show_on_all_restored=%d\n",
+			stage, unlock_check.atomic_mode_invariant_ok,
+			unlock_check.unlock_refresh_delta,
+			unlock_check.window_visible_after_unlock,
+			unlock_check.hidden_ws_show_on_all_restored);
 		return 1;
 	}
 
@@ -367,6 +518,10 @@ static void cleanup(void) {
 	/* Destroy the lock surface before the lock: unlocking destroys the lock's
 	 * surfaces server side, so destroying it afterwards would send a request on
 	 * an already destroyed object and raise a protocol error. */
+	if (late_window.toplevel)
+		xdg_toplevel_client_destroy(&late_window);
+	if (early_window.toplevel)
+		xdg_toplevel_client_destroy(&early_window);
 	if (lock_surface_v1)
 		ext_session_lock_surface_v1_destroy(lock_surface_v1);
 	if (lock) {

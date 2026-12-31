@@ -5,7 +5,6 @@
 #include "core/waylandserver.h"
 #include "core/rootsurfacecontainer.h"
 #include "core/shellhandler.h"
-#include "core/layersurfacecontainer.h"
 #include "output/outputmanager.h"
 #include "seat/seatmanager.h"
 #include "surface/surfacewrapper.h"
@@ -43,11 +42,11 @@ void ShowDesktop::setState(State state)
     }
 
     if (state == State::Show) {
-        // Find the desktop background surface first
+        // Find the desktop background surface first: it is the layer-shell
+        // surface in the BackgroundDesktop band.
         SurfaceWrapper *desktopSurface = nullptr;
-        const auto &backgroundSurfaces = m_server->shellHandler()->backgroundContainer()->surfaces();
-        for (SurfaceWrapper *w : backgroundSurfaces) {
-            if (w->isDesktop()) {
+        for (SurfaceWrapper *w : std::as_const(m_server->rootContainer()->surfaces())) {
+            if (w->isDesktop() && w->desktop() == m_server->desktop()) {
                 desktopSurface = w;
                 break;
             }
@@ -93,10 +92,11 @@ void ShowDesktop::cancelShowDesktop(SurfaceWrapper *excludeSurface)
     for (auto &surface : surfaces) {
         if (surface == excludeSurface)
             continue;
-        if (!surface->isMinimized() && !surface->isVisible()) {
-            surface->setHideByShowDesk(true);
+        if (!surface->isHiddenByShowDesk())
+            continue;
+        if (!surface->isMinimized())
             surface->minimize(/*onAnimation=*/ false);
-        }
+        surface->setHiddenByShowDesk(false);
     }
 }
 

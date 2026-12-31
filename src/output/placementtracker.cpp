@@ -20,8 +20,8 @@ PlacementTracker::PlacementTracker(RootSurfaceContainer *rootContainer,
     Q_ASSERT(m_rootContainer);
     Q_ASSERT(m_outputManager);
 
-    connect(m_rootContainer, &SurfaceContainer::surfaceAdded, this, &PlacementTracker::add);
-    connect(m_rootContainer, &SurfaceContainer::surfaceRemoved, this, &PlacementTracker::remove);
+    connect(m_rootContainer, &RootSurfaceContainer::surfaceAdded, this, &PlacementTracker::add);
+    connect(m_rootContainer, &RootSurfaceContainer::surfaceRemoved, this, &PlacementTracker::remove);
 
     const auto existing = m_rootContainer->surfaces();
     for (SurfaceWrapper *surface : existing) {

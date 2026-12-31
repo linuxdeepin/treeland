@@ -8,7 +8,7 @@
 #include <utility>
 #include "sessionmanager.h"
 #include "desktop/desktopenvironment.h"
-#include "surface/surfacecontainer.h"
+#include "surface/surfacelistmodel.h"
 #include "sessionseatmanager.h"
 #include "sessionworkspace.h"
 #include "sessionscene.h"

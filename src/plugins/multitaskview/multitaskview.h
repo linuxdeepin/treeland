@@ -9,7 +9,7 @@
 #include <QPointer>
 #include <Qt>
 
-Q_MOC_INCLUDE("surface/surfacecontainer.h")
+Q_MOC_INCLUDE("surface/surfacelistmodel.h")
 Q_MOC_INCLUDE("workspace/workspacemodel.h")
 Q_MOC_INCLUDE("output/output.h")
 class DesktopEnvironment;

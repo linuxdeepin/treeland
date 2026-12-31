@@ -5,9 +5,13 @@
 - 测试源码：`tests/protocols/treeland-dde-shell-v2/`
 - Fixture：headless output、普通 `wl_surface` 和真实 mapped XDG toplevel
 - 覆盖等级：**E / P / I**——真实 C 客户端检查 `role` 事件载荷，并读取生产
-  `SurfaceWrapper` 的置顶状态与 z 层级；其余元数据与生命周期通过协议对象状态验证。
+  `SurfaceWrapper` 的置顶状态、`stackingLayer()` 与 `z()`；其余元数据与生命周期通过协议对象状态验证。
 - 用户操作通过 fixture 调用与窗口菜单相同的 `SurfaceWrapper::setAlwaysOnTop()`，
   不直接设置协议状态或发送事件；本测试不模拟鼠标点击菜单。
+
+层与 z 的期望值来自 `src/core/stackingorder.h` 的步长层表（`band * 100`）：
+`Normal` 400、`NormalAlwaysOnTop` 500、`NormalOverlay` 600。`check_role()` 同时断言
+`stackingLayer()` 与 `z()` 等于同一个层值。
 
 v2 适配期间 v1 全局对象保留并行注册；本测试只覆盖
 `dde/treeland-dde-shell-unstable-v2.xml` 的 manager/surface 两个接口。
@@ -20,13 +24,13 @@ v2 适配期间 v1 全局对象保留并行注册；本测试只覆盖
 | role | `set_role(overlay=1)` | 服务端 role 保持 overlay |
 | role（normal） | `set_role(normal=0)` | 服务端 role 切到 normal（回归普通窗口层） |
 | 初始通知 | 绑定接口版本 2，创建对象后请求 normal | 客户端先收到初始 overlay，再收到 normal |
-| 置顶请求 | `set_role(always_on_top)` | 客户端收到 always_on_top，真实 wrapper 置顶且 z=1 |
+| 置顶请求 | `set_role(always_on_top)` | 客户端收到 always_on_top，真实 wrapper 置顶且层为 `NormalAlwaysOnTop`（z=500） |
 | 重复请求 | 再次请求相同 role | 不重复发送通知 |
-| 用户取消置顶 | 对生产 wrapper 调用 `setAlwaysOnTop(false)` | role 与通知均为 normal，置顶清除且 z=0 |
-| 用户手动置顶 | 对生产 wrapper 调用 `setAlwaysOnTop(true)` | role 与通知均为 always_on_top，z=1 |
-| 客户端从 overlay 切换为置顶 | `set_role(always_on_top)` | 切换为 always_on_top，z=1 |
-| 请求切换角色 | 从置顶切到 overlay 或 normal | 清除普通置顶标志，实际 z 分别为 2、0，通知与实际角色一致 |
-| Overlay 子窗口 | 父窗口切换置顶和普通角色 | 子窗口保持 z=2，且无额外 role 事件 |
+| 用户取消置顶 | 对生产 wrapper 调用 `setAlwaysOnTop(false)` | role 与通知均为 normal，置顶清除且层为 `Normal`（z=400） |
+| 用户手动置顶 | 对生产 wrapper 调用 `setAlwaysOnTop(true)` | role 与通知均为 always_on_top，层为 `NormalAlwaysOnTop`（z=500） |
+| 客户端从 overlay 切换为置顶 | `set_role(always_on_top)` | 切换为 always_on_top，层为 `NormalAlwaysOnTop`（z=500） |
+| 请求切换角色 | 从置顶切到 overlay 或 normal | 清除普通置顶标志，实际层分别为 `NormalOverlay`（z=600）、`Normal`（z=400），通知与实际角色一致 |
+| Overlay 子窗口 | 父窗口切换置顶和普通角色 | 子窗口保持 `NormalOverlay`（z=600），且无额外 role 事件 |
 | 旧版本兼容 | 绑定接口版本 1，执行既有请求且不安装事件监听器 | 连接正常，不发送版本 2 的 role 事件 |
 | 定位 hint | `set_position_hint(output, 42, 24)` | 服务端解析为全局坐标 `positionHint == (42,24)`，cursor hint 为空 |
 | 定位 hint（空 output） | `set_position_hint(NULL, 7, 9)` | 以主屏原点为锚点解析，`positionHint == (7,9)` |

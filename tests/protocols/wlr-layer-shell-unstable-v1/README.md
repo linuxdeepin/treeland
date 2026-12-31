@@ -27,6 +27,10 @@ waylib 发布版本由 v4 修正为 v5，故 XML 的 `set_exclusive_edge` 已可
 | output 移除（全部） | 继续销毁剩下的 output，直到没有 output | `primaryOutput()` 变为 `nullptr`，浮动 layer surface 收到 `closed`；compositor 不 abort（本用例回归 `Q_ASSERT(container)`） | E |
 | output 移除后所有权清理 | 全部 output 移除后读取仍然存活的 xdg-toplevel | toplevel 的 `ownsOutput()` 为 `nullptr`：不允许留下指向已删除 `Output` 的悬垂指针 | E |
 | output 重新接入 | 全部 output 移除后，compositor 线程再 `add_headless_output()` 一个 headless output | 新 output 成为主屏；toplevel 仍然 mapped，`ownsOutput()` 指向新主屏（只重新归属、不重新摆放位置） | E |
+| 确定性排列（多层） | 同一 output 上按不同顺序创建 narrow/full-width 的 `TOP` 面板、未初始化的 surface，以及 `OVERLAY`/`TOP`/`BOTTOM` 三层面板 | `LayerArrangeKey` 排序下，各面板的 `SessionOutput::validGeometry()` 与 `exclusiveZone()` 与协议层顺序 + 全宽权重一致；结果与创建顺序无关（稳定回退） | E |
+| Show Desktop | 在 layer 面板与普通窗口同时 mapped 时触发 Show Desktop，再退出 | layer 面板不在 `workspaceSurfaces()` 中且全程可见；普通窗口隐藏，退出后两者恢复 | E |
+| 迁移合并 | `moveSurfacesToOutput()` 一次迁移两个 layer surface | `LayerShellArrangeCoordinator::flushCount()` 只增加 1（事务合并），两个 surface 均迁到目标 output | E |
+| 多轮热插拔 band 一致性 | 在新主屏上创建浮动（`output=NULL`）layer surface，保持 mapped 的同时反复移除/重新接入 output 3 轮 | 每轮该 surface 的 `stackingLayer()` 仍为 `LayerTop`（900），`ownsOutput()` 指向主屏，`outputs()` 只有 1 个且自洽 | E |
 | 生命周期 | `zwlr_layer_surface_v1.destroy`、`zwlr_layer_shell_v1.destroy` | layer resource 与 manager 均可正常销毁，无 protocol error | P |
 
 ## 生产结果
@@ -37,21 +41,19 @@ commit，等待生产 compositor 的 `configure`，ack 后才 attach buffer。fi
 
 该 buffer commit 进入 wlroots native layer-shell；waylib `WLayerShell` 创建
 `WLayerSurface`，`ShellHandler::onLayerSurfaceAdded()` 为同一 surface 创建 `SurfaceWrapper`，
-并由 `updateLayerSurfaceContainer()` 放入 Treeland top layer 对应的 output container。测试通过
-compositor-thread bridge 读取此真实 wrapper、其 `WLayerSurface` 属性和 container 归属。
+并由 `updateLayerSurfaceBand()` 归入 Treeland 对应的 layer band 与 output 归属。测试通过
+compositor-thread bridge 读取此真实 wrapper、其 `WLayerSurface` 属性、`ownsOutput()` 与 stacking band。
 
 top layer 的 exclusive keyboard interactivity 经生产 focus 规则使该 wrapper 成为默认 seat 的
 keyboard focus。之后同一 client 的 `set_layer(overlay)` commit 触发 waylib 的 `layerChanged`；
-`ShellHandler` 将原 wrapper 移至 overlay container。上述映射、container placement、focus 与
+`ShellHandler` 将原 wrapper 的 band 切到 overlay。上述映射、band placement、focus 与
 迁移构成 E 级业务链路；configure/ack、exclusive-edge 与 destroy 仅证明协议/生命周期，属于 P。
 
 output 移除用例不伪造事件：compositor 线程直接 `wlr_output_destroy()` 一个 real headless
 output，走的是与 DRM 拔出、VT 切换相同的 `WBackend::outputRemoved()` →
 `OutputManager::outputRemoved()` → `RootSurfaceContainer::removeOutput()` 链。浮动 surface 的
-`WLayerSurface::output()` 恒为 `nullptr`，正是 `LayerSurfaceContainer::removeOutput()` 判定的
-「迁移到主屏」条件；主屏切换若晚于 per-output 容器拆除，就会在
-`addSurfaceToContainer()` 的 `Q_ASSERT(container)` abort（本用例在未修复版本上稳定复现
-`ASSERT: "container"`，修复后通过）。
+`WLayerSurface::output()` 恒为 `nullptr`，正是 `RootSurfaceContainer::removeOutput()` 判定的
+「迁移到主屏」条件。
 
 同一个用例还盯住主屏移除的另外两个结果：`OutputManager::onScreenRemoved()` 必须把该屏上的
 普通窗口迁移到剩余主屏（否则窗口坐标停在已删除屏的坐标系、`ownsOutput` 被置空后不可见），
@@ -76,5 +78,8 @@ output，走的是与 DRM 拔出、VT 切换相同的 `WBackend::outputRemoved()
 - 已覆盖 `get_popup` 挂载父菜单与嵌套子菜单的 `xdg_positioner` 约束翻转及 `reposition`；尚未覆盖 `popup_done` 关闭链路。
 - 未在独立失败连接覆盖 role、invalid layer、already constructed、invalid size/anchor/keyboard
   interactivity/exclusive edge 等 protocol error。
-- 未验证多个 layer surface 的 z-order、exclusive-zone 对 maximized toplevel usable area 的最终
-  几何影响，或最终 output 像素。
+- 已验证多个 layer surface 的确定性排列（协议层 + 全宽权重 + 稳定回退）与 exclusive-zone 对
+  `SessionOutput::validGeometry()` 的影响；未验证其对 maximized toplevel usable area 的最终几何
+  影响，或最终 output 像素。
+- 确定性排列用例断言的是绝对像素（依赖 headless output 的默认 1920×1080 / scale 1.0），
+  output 尺寸或缩放变化需要同步更新期望值。

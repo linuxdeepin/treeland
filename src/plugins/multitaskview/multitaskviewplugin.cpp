@@ -28,6 +28,6 @@ void MultitaskViewPlugin::shutdown()
 QQuickItem *MultitaskViewPlugin::createMultitaskView(DesktopEnvironment *desktop)
 {
     return m_proxy->qmlEngine()->createComponent(
-        m_multitaskViewComponent, desktop->viewRoot(),
+        m_multitaskViewComponent, WaylandServer::instance()->rootSurfaceContainer(),
         {{"desktop", QVariant::fromValue(desktop)}});
 }

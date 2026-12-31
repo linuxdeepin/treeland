@@ -5,6 +5,7 @@
 #include "session/sessionmanager.h"
 #include "session/session.h"
 #include "session/sessionprotocols.h"
+#include "surfacepolicycoordinator.h"
 #include "waylandserver.h"
 #include "showdesktop/showdesktop.h"
 #include "modules/activation-token/activationtokenmanagerinterfacev1.h"
@@ -89,6 +90,16 @@ void FocusController::activateSurface(SurfaceWrapper *wrapper,
         return;
     }
 
+    if (wrapper) {
+        const ActivationRefusal refusal =
+            m_server->policyCoordinator()->activationRefusal(wrapper);
+        if (refusal != ActivationRefusal::None) {
+            qCDebug(lcTlShell) << "Refusing to activate surface, policy refused:"
+                               << activationRefusalText(refusal) << "surface =" << wrapper;
+            return;
+        }
+    }
+
     if (!wrapper || wrapper->hasActiveCapability()) {
         setActivatedSurface(wrapper, seat, raise);
     } else {
@@ -111,6 +122,12 @@ void FocusController::forceActivateSurface(SurfaceWrapper *wrapper, Qt::FocusRea
         return;
     if (!wrapper->shellSurface()) {
         qCWarning(lcTlShell) << "Try to force activate a destroyed surface!";
+        return;
+    }
+    if (const ActivationRefusal refusal = m_server->policyCoordinator()->activationRefusal(wrapper);
+        refusal != ActivationRefusal::None) {
+        qCDebug(lcTlShell) << "Refusing to force activate surface, policy refused:"
+                           << activationRefusalText(refusal) << "surface =" << wrapper;
         return;
     }
 
@@ -215,7 +232,7 @@ void FocusController::setActivatedSurface(SurfaceWrapper *newActivateSurface, WS
     if (newActivateSurface) {
         if (m_server->showDesktopState() == ShowDesktop::State::Show) {
             m_server->cancelShowDesktop(newActivateSurface);
-            newActivateSurface->setHideByShowDesk(true);
+            newActivateSurface->setHiddenByShowDesk(false);
             wasShowingDesktop = true;
         }
 
@@ -259,6 +276,15 @@ void FocusController::requestKeyboardFocus(SurfaceWrapper *wrapper, Qt::FocusRea
     if (wrapper && !m_server->sessionManager()->isActiveWindow(wrapper))
         return;
     if (wrapper) {
+        const ActivationRefusal refusal =
+            m_server->policyCoordinator()->activationRefusal(wrapper);
+        if (refusal != ActivationRefusal::None) {
+            qCDebug(lcTlShell) << "Refusing keyboard focus, policy refused:"
+                               << activationRefusalText(refusal) << "surface =" << wrapper;
+            return;
+        }
+    }
+    if (wrapper) {
         // Pop up through parent hierarchy until we find a non-popup surface or grabbed popup
         while (wrapper) {
             auto *popupSurface = qobject_cast<WXdgPopupSurface *>(wrapper->shellSurface());
@@ -271,6 +297,14 @@ void FocusController::requestKeyboardFocus(SurfaceWrapper *wrapper, Qt::FocusRea
         if (!wrapper || !wrapper->hasFocusCapability()) {
             qCDebug(lcTlShell) << "Request keyboard focus for surface without focus capability!"
                                  << "surface =" << wrapper;
+            return;
+        }
+        if (const ActivationRefusal refusal =
+                m_server->policyCoordinator()->activationRefusal(wrapper);
+            refusal != ActivationRefusal::None) {
+            qCDebug(lcTlShell) << "Refusing keyboard focus for resolved popup ancestor, "
+                                  "policy refused:"
+                               << activationRefusalText(refusal) << "surface =" << wrapper;
             return;
         }
     }
@@ -416,9 +450,8 @@ void FocusController::onActivationRequested(const QString &token,
         return;
     }
 
-    if (!wrapper->hasInitializeContainer()) {
-        qCWarning(lcTlCore) << "Activation request for surface without initialized container:"
-                           << "container =" << wrapper->container();
+    if (!wrapper->hasInitialized()) {
+        qCWarning(lcTlCore) << "Activation request for surface that is not initialized yet" << wrapper;
         return;
     }
 
