@@ -5,7 +5,7 @@
 #include "woutputviewport_p.h"
 #include "woutput.h"
 #include "woutputhelper.h"
-#include "wsgtextureprovider.h"
+#include "wsgtextureproxyprovider_p.h"
 #include "woutputbufferrenderer_p.h"
 
 #include <wlr_all.h>
@@ -14,6 +14,13 @@
 #include <private/qquickitem_p.h>
 
 WAYLIB_SERVER_BEGIN_NAMESPACE
+
+void WOutputViewportPrivate::setFrameRenderer(WOutputBufferRenderer *renderer)
+{
+    frameRenderer = renderer;
+    if (frameProvider)
+        frameProvider->setProxy(renderer ? renderer->wTextureProvider() : nullptr);
+}
 
 void WOutputViewportPrivate::init()
 {
@@ -101,6 +108,7 @@ WBufferRenderer *WOutputViewport::bufferRenderer() const
 void WOutputViewport::invalidate()
 {
     W_D(WOutputViewport);
+    d->setFrameRenderer(nullptr);
     if (d->attached && d->output && d->window) {
         // detach() can synchronously notify layer changes after removing this
         // viewport from the render window. Mark it detached first so slots
@@ -127,17 +135,25 @@ bool WOutputViewport::isTextureProvider() const
 
 QSGTextureProvider *WOutputViewport::textureProvider() const
 {
-    W_DC(WOutputViewport);
     if (auto tp = QQuickItem::textureProvider())
         return tp;
 
-    return d->bufferRenderer->textureProvider();
+    return wTextureProvider();
 }
 
 WSGTextureProvider *WOutputViewport::wTextureProvider() const
 {
     W_DC(WOutputViewport);
-    return qobject_cast<WSGTextureProvider*>(d->bufferRenderer->textureProvider());
+    auto *renderer = d->frameRenderer ? d->frameRenderer.data() : d->bufferRenderer;
+    auto *source = renderer->wTextureProvider();
+    if (!source)
+        return nullptr;
+    if (!d->frameProvider) {
+        d->frameProvider = new WSGTextureProxyProvider(source->window());
+        d->frameProvider->setParent(d->bufferRenderer);
+    }
+    d->frameProvider->setProxy(source);
+    return d->frameProvider;
 }
 
 WOutputRenderWindow *WOutputViewport::outputRenderWindow() const

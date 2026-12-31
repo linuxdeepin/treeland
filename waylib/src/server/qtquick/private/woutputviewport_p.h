@@ -15,7 +15,7 @@
 
 WAYLIB_SERVER_BEGIN_NAMESPACE
 
-class OutputTextureProvider;
+class WSGTextureProxyProvider;
 class Q_DECL_HIDDEN WOutputViewportPrivate : public QQuickItemPrivate
 {
 public:
@@ -66,6 +66,7 @@ public:
 
     void updateImplicitSize();
     void updateRenderBufferSource();
+    void setFrameRenderer(WOutputBufferRenderer *renderer);
 
     W_DECLARE_PUBLIC(WOutputViewport)
     QList<WOutputViewport*> depends;
@@ -76,6 +77,8 @@ public:
 
     qreal devicePixelRatio = 1.0;
     WOutputBufferRenderer *bufferRenderer = nullptr;
+    QPointer<WOutputBufferRenderer> frameRenderer;
+    mutable WSGTextureProxyProvider *frameProvider = nullptr;
     std::shared_ptr<WSGViewport> viewport = std::make_shared<WSGViewport>();
     QRectF sourceRect;
     QRectF targetRect;

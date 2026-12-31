@@ -1808,6 +1808,8 @@ void WOutputRenderWindowPrivate::doRender(OutputHelper *helper, bool doCommit, b
     }
 
     WOutputBufferRenderer *bufferRenderer = helper->afterRender(forceRender);
+    if (bufferRenderer && bufferRenderer->currentBuffer())
+        WOutputViewportPrivate::get(helper->outputViewport())->setFrameRenderer(bufferRenderer);
     rendererList.clear();
 
     Q_EMIT q->afterRendering();

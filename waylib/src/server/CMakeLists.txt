@@ -167,6 +167,7 @@ set(SOURCES
     qtquick/private/wswapchainbufferrenderer.cpp
     qtquick/private/woutputbufferrenderer.cpp
     qtquick/private/wcursorbufferrenderer.cpp
+    qtquick/private/wsgtextureproxyprovider.cpp
     qtquick/private/wrenderbuffernode.cpp
     qtquick/scenegraph/wsgbatchrenderer.cpp
     qtquick/scenegraph/wsgrhivisualizer.cpp
@@ -368,6 +369,7 @@ set(PRIVATE_HEADERS
     kernel/private/wsubsurface_p.h
     kernel/private/wprivateaccessor_p.h
     qtquick/private/woutputviewport_p.h
+    qtquick/private/wsgtextureproxyprovider_p.h
     qtquick/private/wquickcoordmapper_p.h
     qtquick/private/woutputitem_p.h
     qtquick/private/wquicksocketattached_p.h

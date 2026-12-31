@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 
 #include <wbackend.h>
+#include <wbufferrenderer.h>
+#include <wquicktextureproxy.h>
 #include <woutput.h>
 #include <woutputlayer.h>
 #include <woutputrenderwindow.h>
@@ -51,6 +53,88 @@ class OutputFrameTest : public QObject
         QCOMPARE(image.pixelColor(8, 8), QColor(Qt::red));
         if (buffer->height > 16)
             QCOMPARE(image.pixelColor(8, 16), QColor(Qt::transparent));
+    }
+
+    QColor mirrorPixel(WOutputViewport &mirror, int x)
+    {
+        auto *buffer = mirror.bufferRenderer()->lastBuffer();
+        void *data = nullptr;
+        uint32_t format = 0;
+        size_t stride = 0;
+        if (!buffer || !wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ,
+                                                         &data, &format, &stride))
+            return {};
+        const auto end = qScopeGuard([&] { wlr_buffer_end_data_ptr_access(buffer); });
+        return QImage(static_cast<const uchar *>(data), buffer->width, buffer->height,
+                      stride, QImage::Format_RGB32).pixelColor(x, 18);
+    }
+
+    void mirrorCursor(WOutputRenderWindow &window, WOutputViewport &source, WOutputViewport &mirror)
+    {
+        source.setColorLoadPolicy(WGlobal::ColorLoadPolicy::Clear);
+        source.bufferRenderer()->setClearColor(Qt::black);
+        QQuickItem content(window.contentItem());
+        content.setX(64);
+        content.setSize({64, 64});
+        WQuickTextureProxy proxy(&content);
+        proxy.setSize(content.size());
+        proxy.setSourceItem(&source);
+        mirror.setX(64);
+        mirror.setInput(&content);
+        mirror.setDepends({&source});
+
+        CursorImage image(window.contentItem());
+        image.setSize({16, 16});
+        image.setPosition({8, 10});
+        WOutputLayer layer(&image);
+        layer.setFlags(WOutputLayer::Cursor);
+        layer.setOutputs({&source});
+        layer.setKeepLayer(true);
+        source.output()->setForceSoftwareCursor(true);
+        const auto cleanup = qScopeGuard([&] {
+            layer.setEnabled(false);
+            source.output()->setForceSoftwareCursor(false);
+            mirror.resetInput();
+            mirror.setDepends({});
+        });
+        auto render = [&] {
+            source.output()->handle()->frame_pending = false;
+            window.render(&source, true);
+            mirror.output()->handle()->frame_pending = false;
+            window.render(&mirror, true);
+        };
+        // Inline software cursor before the independent cursor layer is enabled.
+        render();
+        render();
+        QCOMPARE(mirrorPixel(mirror, 16), QColor(Qt::red));
+        image.setVisible(false);
+        render();
+        QVERIFY(mirrorPixel(mirror, 16) != QColor(Qt::red));
+        layer.setEnabled(true);
+        image.setVisible(true);
+        render();
+        QVERIFY(source.output()->handle()->cursor_front_buffer);
+        checkCursorPixels(source.output()->handle()->cursor_front_buffer);
+        QCOMPARE(mirrorPixel(mirror, 16), QColor(Qt::red));
+        image.setX(32);
+        source.output()->handle()->frame_pending = false;
+        wlr_output_send_frame(source.output()->handle());
+        mirror.output()->handle()->frame_pending = false;
+        wlr_output_send_frame(mirror.output()->handle());
+        QVERIFY(mirrorPixel(mirror, 16) != QColor(Qt::red));
+        QCOMPARE(mirrorPixel(mirror, 40), QColor(Qt::red));
+
+        // Hardware planes are mapped separately and must leave the texture.
+        source.output()->setForceSoftwareCursor(false);
+        render();
+        QVERIFY(source.output()->handle()->hardware_cursor);
+        QVERIFY(mirrorPixel(mirror, 40) != QColor(Qt::red));
+        source.output()->setForceSoftwareCursor(true);
+        render();
+        QCOMPARE(mirrorPixel(mirror, 40), QColor(Qt::red));
+        image.setVisible(false);
+        render();
+        QVERIFY(mirrorPixel(mirror, 40) != QColor(Qt::red));
     }
 
     void cursorCapture(WOutputRenderWindow &window, WOutputViewport &viewport)
@@ -211,6 +295,7 @@ private Q_SLOTS:
                  QList<QPointer<WOutput>>{outputs[1]});
 
         cursorCapture(window, a);
+        mirrorCursor(window, a, b);
     }
 };
 
