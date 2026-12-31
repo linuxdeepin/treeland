@@ -21,6 +21,8 @@
 #include <wseat.h>
 #include <wbackend.h>
 
+#include <limits>
+
 InputManager::InputManager(ConfigProvider configuration, SeatProvider seats, SeatManager *hardware,
                            WBackend *backend, QObject *parent)
     : QObject(parent)
@@ -544,6 +546,53 @@ void InputManager::onInputAssigned(WInputDevice *input)
         configAccelSpeed(inputDevice, seatConfig->mouseAccelSpeed());
         configAccelProfile(inputDevice, static_cast<libinput_config_accel_profile>(seatConfig->mouseAccelerationProfile()));
         configNaturalScroll(inputDevice, seatConfig->mouseNaturalScroll());
+
+        const qlonglong configuredMethod = seatConfig->mouseScrollMethod();
+        if (configuredMethod >= 0
+            && configuredMethod <= std::numeric_limits<uint32_t>::max()
+            && isValidMouseScrollMethod(static_cast<uint32_t>(configuredMethod))) {
+            const auto method = static_cast<uint32_t>(configuredMethod);
+            const uint32_t methods = libinput_device_config_scroll_get_methods(inputDevice);
+            const uint32_t configurableMethods = methods & ~LIBINPUT_CONFIG_SCROLL_NO_SCROLL;
+            if (configurableMethods != 0
+                && (method == LIBINPUT_CONFIG_SCROLL_NO_SCROLL
+                    || (methods & method) == method)) {
+                if (method == LIBINPUT_CONFIG_SCROLL_ON_BUTTON_DOWN) {
+                    const qlonglong configuredButton = seatConfig->mouseScrollButton();
+                    if (configuredButton >= 0
+                        && configuredButton <= std::numeric_limits<uint32_t>::max()
+                        && isValidMouseScrollButton(static_cast<uint32_t>(configuredButton))) {
+                        const auto button = static_cast<uint32_t>(configuredButton);
+                        if (button == 0
+                            || libinput_device_pointer_has_button(inputDevice, button) > 0) {
+                            configScrollButton(inputDevice, button);
+                            if (button != 0) {
+                                configScrollButtonLock(
+                                    inputDevice,
+                                    seatConfig->mouseScrollButtonLock()
+                                        ? LIBINPUT_CONFIG_SCROLL_BUTTON_LOCK_ENABLED
+                                        : LIBINPUT_CONFIG_SCROLL_BUTTON_LOCK_DISABLED);
+                            }
+                            configScrollMethod(
+                                inputDevice,
+                                static_cast<libinput_config_scroll_method>(method));
+                        } else {
+                            qCDebug(lcTlInput)
+                                << "Ignoring unsupported mouse scroll button" << button;
+                        }
+                    } else {
+                        qCDebug(lcTlInput)
+                            << "Ignoring invalid mouse scroll button" << configuredButton;
+                    }
+                } else {
+                    configScrollMethod(inputDevice,
+                                       static_cast<libinput_config_scroll_method>(method));
+                }
+            }
+        } else {
+            qCDebug(lcTlInput)
+                << "Ignoring invalid mouse scroll method" << configuredMethod;
+        }
     }
 
     if (udev_device_get_property_value(udevDevice, "ID_INPUT_TOUCHPAD")) {
