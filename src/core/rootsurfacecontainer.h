@@ -3,12 +3,14 @@
 #pragma once
 
 #include <memory>
+#include <type_traits>
 #include "surface/surfacelistmodel.h"
 #include "surface/seatsurfacemanager.h"
 #include "core/stackingorder.h"
 #include "core/rootuiregistry.h"
 
 #include <wglobal.h>
+#include <woutputlayout.h>
 
 Q_MOC_INCLUDE(<wcursor.h>)
 Q_MOC_INCLUDE(<woutputlayout.h>)
@@ -18,13 +20,30 @@ WAYLIB_SERVER_BEGIN_NAMESPACE
 class WSurface;
 class WSurfaceItem;
 class WToplevelSurface;
-class WOutputLayout;
 class WCursor;
 class WSeat;
 class WInputDevice;
 WAYLIB_SERVER_END_NAMESPACE
 
 WAYLIB_SERVER_USE_NAMESPACE
+
+// Z ordering for QQuickItem overlays parented directly to
+// WOutputRenderWindow::contentItem() (siblings of RootSurfaceContainer, outside
+// StackingLayer's coordinate space). Anchored below WOutputLayout::Layer::Cursor
+// so their relative order is explicit and single-sourced:
+//   DebugMenuBar < FpsDisplay < DragSurface < Cursor
+enum class ContentOverlayLayer : int
+{
+    DebugMenuBar = -3,
+    FpsDisplay = -2,
+    DragSurface = -1,
+};
+
+constexpr qreal contentOverlayZ(ContentOverlayLayer layer) noexcept
+{
+    return static_cast<std::underlying_type_t<WOutputLayout::Layer>>(WOutputLayout::Layer::Cursor)
+        + static_cast<int>(layer);
+}
 
 class Output;
 

@@ -122,9 +122,7 @@ void RootSurfaceContainer::init(WServer *server)
     });
 
     m_dragSurfaceItem = new WSurfaceItem(window()->contentItem());
-    m_dragSurfaceItem->setZ(
-        static_cast<std::underlying_type_t<WOutputLayout::Layer>>(WOutputLayout::Layer::Cursor)
-        - 1);
+    m_dragSurfaceItem->setZ(contentOverlayZ(ContentOverlayLayer::DragSurface));
     m_dragSurfaceItem->setFlags(WSurfaceItem::DontCacheLastBuffer);
 
     QObject::connect(m_cursor, &WCursor::positionChanged, this, [this] {

@@ -929,6 +929,8 @@ void WaylandServer::toggleFpsDisplay()
     }
 
     m_fpsDisplay = qmlEngine()->createFpsDisplay(m_renderWindow->contentItem());
+    // contentItem() debug overlay sibling of RootSurfaceContainer; see contentOverlayZ().
+    m_fpsDisplay->setZ(contentOverlayZ(ContentOverlayLayer::FpsDisplay));
 }
 
 #ifndef DISABLE_XWAYLAND

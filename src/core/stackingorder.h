@@ -43,7 +43,6 @@ enum class StackingLayer : int
 inline constexpr int CaptureMaskZOffset = 10;
 inline constexpr int LockScreenLoginViewZOffset = 10;
 inline constexpr int DockPreviewZOffset = 10;
-inline constexpr int LayerTopMenuBarZOffset = 10;
 // Lock surface wrappers sit below the lock-screen root UI host, which shares the
 // LockScreen band. syncStackingBand() only reorders wrappers, so two items at
 // the same z would otherwise fall back to childItems() insertion order, which

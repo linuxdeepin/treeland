@@ -15,9 +15,14 @@
 class QQuickItem;
 
 // Roles of non-window UI items hosted directly under RootSurfaceContainer.
-// Output::m_debugMenuBar (parent = contentItem, per-Output), m_dragSurfaceItem
-// (contentItem), WindowMenu/QQuickPopup (hosted by QQuickOverlay) and
-// SurfaceProxy are intentionally excluded.
+// Intentionally excluded:
+// - contentItem() siblings of RootSurfaceContainer (separate z coordinate space,
+//   ordered relative to WOutputLayout::Layer::Cursor): Output::m_debugMenuBar
+//   (per-Output), WaylandServer::m_fpsDisplay, RootSurfaceContainer::m_dragSurfaceItem;
+// - per-wrapper auxiliary items parented to RootSurfaceContainer (window/geometry/
+//   minimize/show-desktop animations and LaunchpadCover), whose z and sibling order
+//   are kept anchored to their target SurfaceWrapper by restackAuxiliaryItems();
+// - non-root items: WindowMenu/QQuickPopup (hosted by QQuickOverlay) and SurfaceProxy.
 enum class RootUiRole
 {
     LockScreenRoot,

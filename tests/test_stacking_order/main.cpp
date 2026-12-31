@@ -605,15 +605,13 @@ void TestStackingOrder::subSlotAuxiliaryOrder()
 {
     // Fixed same-band auxiliary ordering must stay strictly inside its band:
     // Capture mask > selector UI, LockScreen login view > lock surfaces,
-    // DockPreview > popups, debug menu bar > LayerTop wrappers.
+    // DockPreview > popups.
     QVERIFY(stackingZ(StackingLayer::Capture, CaptureMaskZOffset)
             > stackingZ(StackingLayer::Capture));
     QVERIFY(stackingZ(StackingLayer::LockScreen, LockScreenLoginViewZOffset)
             > stackingZ(StackingLayer::LockScreen));
     QVERIFY(stackingZ(StackingLayer::Popup, DockPreviewZOffset)
             > stackingZ(StackingLayer::Popup));
-    QVERIFY(stackingZ(StackingLayer::LayerTop, LayerTopMenuBarZOffset)
-            > stackingZ(StackingLayer::LayerTop));
     QVERIFY(stackingZ(StackingLayer::Capture, CaptureMaskZOffset)
             < stackingZ(StackingLayer::LockScreen));
     QVERIFY(stackingZ(StackingLayer::LockScreen, LockScreenLoginViewZOffset)

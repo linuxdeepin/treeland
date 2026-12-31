@@ -173,9 +173,9 @@ QQuickWindow::contentItem()
 │  ├─ WorkspaceSwitcher / TaskSwitcher / MultitaskView
 │  ├─ CaptureSourceSelector
 │  └─ EdgeTilePreview                   动态 z，紧贴被拖拽窗口下方
-├─ m_dragSurfaceItem                    光标拖拽中的表面
-└─ Output 的 WOutputItem
-   └─ Output::m_debugMenuBar            按 output，z = LayerTop + 10
+├─ m_dragSurfaceItem                    光标拖拽层（contentOverlayZ(DragSurface)，Cursor - 1）
+├─ WaylandServer::m_fpsDisplay          FPS 调试浮层（contentOverlayZ(FpsDisplay)，Cursor - 2）
+└─ Output 的 WOutputItem / m_debugMenuBar 调试菜单栏（per-Output，contentOverlayZ(DebugMenuBar)，Cursor - 3）
 ```
 
 `Workspace`、`LockScreen`、`SessionWorkspace` 等已改为纯 `QObject`，不再充当 QQuickItem 容器；`SurfaceContainer` 空壳和 `LayerSurfaceContainer` 均已删除。逻辑归属由 `WorkspaceModel`、`SessionOutput` 与 `SurfaceWrapper` 属性维护。
@@ -245,7 +245,7 @@ SurfaceWrapper.parentSurface() ──> 父 wrapper    └─ RootUiItem       z 
 | 6 | `NormalOverlay` | 600 | `Overlay` 角色窗口，或其普通子窗口 |
 | 7 | `DesktopUi` | 700 | 根级桌面 UI：工作区/任务切换器、多任务视图 |
 | 8 | `LayerTopLaunchpad` | 800 | 启动器（`LayerTop` + `isLaunchpad`） |
-| 9 | `LayerTop` | 900 | layer-shell `Top` 层（面板、Dock）；调试菜单栏在 `+10` |
+| 9 | `LayerTop` | 900 | layer-shell `Top` 层（面板、Dock） |
 | 10 | `LayerOverlay` | 1000 | layer-shell `Overlay` 层 |
 | 11 | `Popup` | 1100 | xdg/input/X11 popup；`DockPreview` 在 `+10`；IM 候选面板至少在此层 |
 | 12 | `Capture` | 1200 | 截图选择器；capture mask 及其子树在 `+10` |
@@ -270,16 +270,12 @@ int stackingZ(StackingLayer layer, int subOffset = 0); // Unset 返回 0；其�
 | `LockScreenSurfaceZOffset` | -10 | 锁屏 `WSessionLockSurface` wrapper（`LockScreen` 层内，位于 `LockScreenRoot` 之下） |
 | `LockScreenLoginViewZOffset` | 10 | 登录视图宿主，盖住锁屏 wrapper 与 `LockScreenRoot` |
 | `DockPreviewZOffset` | 10 | 每 session 的 `DockPreview` |
-| `LayerTopMenuBarZOffset` | 10 | 每个 `Output` 的调试菜单栏 |
 
 每个 band 预留 100 个 z 值，子槽位只使用其中很小的偏移；band 之间不会重叠。
 
 ```text
 同一 band 内的 z 值预算（以 ±10 子槽位为例）：
 
-  LayerTop   900 ─┬─ 900   LayerTop 主层（面板、Dock）
-                  ├─ 910   LayerTopMenuBar（每个 Output 的调试菜单栏，+10）
-                  └─ ...   其余 z 预留给以后扩展
   Popup     1100 ─┬─ 1100  Popup 主层（xdg / input / X11 popup）
                   ├─ 1110  DockPreview（每个 session，+10）
                   └─ ...
@@ -879,10 +875,12 @@ blocker 内：markSessionOutput(so) / markOutput(out)  ──> 只记录 dirty �
 
 以下项**故意不进入** `RootUiRegistry`：
 
-- `Output::m_debugMenuBar`：父项在 output 相关的 contentItem 下，按 Output 多实例，z 由 `LayerTop + 10` 显式设置；
-- `m_dragSurfaceItem`：挂在 `contentItem()` 上，属于光标拖拽层；
-- `WindowMenu` / `QQuickPopup`：由 `QQuickOverlay` 承载；
-- `SurfaceProxy`：代理视觉项，不是独立根级 UI 角色。
+- `contentItem()` 下与 `RootSurfaceContainer` 平级的兄弟节点（独立 z 坐标系，由 `src/core/rootsurfacecontainer.h` 的 `contentOverlayZ(ContentOverlayLayer)` 统一按 `WOutputLayout::Layer::Cursor` 偏移排序）：
+  - `Output::m_debugMenuBar`（按 Output 多实例，`ContentOverlayLayer::DebugMenuBar = -3`）；
+  - `WaylandServer::m_fpsDisplay`（`ContentOverlayLayer::FpsDisplay = -2`）；
+  - `RootSurfaceContainer::m_dragSurfaceItem`（光标拖拽层，`ContentOverlayLayer::DragSurface = -1`）；
+- 挂在 `RootSurfaceContainer` 下的 per-wrapper 辅助项（窗口/几何/最小化/显示桌面动画与 `LaunchpadCover`）：由 `SurfaceWrapper::restackAuxiliaryItems()` 紧贴目标窗口上下维护 z 与兄弟顺序；
+- 非 root 项：`WindowMenu` / `QQuickPopup`（由 `QQuickOverlay` 承载）、`SurfaceProxy`（代理视觉项，不是独立根级 UI 角色）。
 
 ### 8.3 存活实例与调试输出
 
