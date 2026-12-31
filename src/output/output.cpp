@@ -707,7 +707,7 @@ void Output::deactivate()
     setActive(false);
 }
 
-bool Output::setPoweredOn(bool on)
+bool Output::setPoweredOn(bool on, wlr_output_mode *mode)
 {
     auto *native = output();
     if (!native)
@@ -718,6 +718,8 @@ bool Output::setPoweredOn(bool on)
 
     WOutputStateGuard state;
     wlr_output_state_set_enabled(state.get(), on);
+    if (on && mode)
+        wlr_output_state_set_mode(state.get(), mode);
     if (!wlr_output_commit_state(native->handle(), state.get())) {
         qCWarning(lcTlOutput) << "Failed to power" << (on ? "on" : "off")
                               << "output" << native->name();
