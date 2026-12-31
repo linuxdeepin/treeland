@@ -666,9 +666,13 @@ m_inputAllowed ────────┘
 FocusController 激活入口（activate / forceActivate / requestKeyboardFocus）
         │
         ▼
-canActivateSurface(surface) = computeSurfaceActivationAllowed()
-        = !isIMCandidatePanel && computeSurfaceInputAllowed()
-        // IM 候选面板可以接收指针输入，但永远不能成为激活目标
+ActivationRefusal refusal = activationRefusal(surface)
+  → 纯函数 computeActivationRefusal(inputs) 给出拒绝原因（None 表示允许）
+  → canActivateSurface(surface) = (refusal == ActivationRefusal::None)
+  → activationRefusalText(refusal) 渲染成日志文案
+
+computeSurfaceActivationAllowed() 是 computeActivationRefusal() 的投影
+（== ActivationRefusal::None），不再单独维护一份判定逻辑。
 ```
 
 `syncRenderingState()` 会调用 `updateEffectiveEnabled()`，因此重新渲染或场景刷新不会错误恢复被策略禁用的表面；`setRenderingEnabled()` 不再重复调用 `updateEffectiveEnabled()`。
@@ -683,9 +687,11 @@ canActivateSurface(surface) = computeSurfaceActivationAllowed()
 | `lockScreenActive` | false（禁止普通表面） |
 | 其他 | true |
 
-`computeSurfaceInputAllowed()` 额外叠乘 `renderingEnabled`；`computeSurfaceActivationAllowed()` 在输入允许的基础上再排除 `isIMCandidatePanel`：**IM 候选面板允许指针输入，但不能成为激活目标**。`computeSurfaceActivationAllowed()` 也是 `SurfacePolicyCoordinator::canActivateSurface()` 的实现核心。
+`computeSurfaceInputAllowed()` 额外叠乘 `renderingEnabled`；`computeActivationRefusal()` 在输入允许的基础上再排除 `isIMCandidatePanel`：**IM 候选面板允许指针输入，但不能成为激活目标**。
 
-`FocusController` 在 `activateSurface()`、`forceActivateSurface()`、`requestKeyboardFocus()` 路径统一调用 `canActivateSurface()` 作为准入检查；锁屏、会话切换、销毁中或 IM 面板都因此被一致性拦截。
+`ActivationRefusal` 的判定顺序：`IMCandidatePanel` → `AboutToRemove` → `RenderingDisabled` → `isLockScreenSurface`（跟随 `lockScreenUiVisible`）→ `isPrivilegedOverlay`（允许）→ `LockScreenActive`（拒绝）→ `None`。其中 `ShuttingDown` / `NoServer` 两个值只由 `SurfacePolicyCoordinator::activationRefusal()` 产生，纯函数不会返回它们。
+
+`FocusController` 在 `activateSurface()`、`forceActivateSurface()`、`requestKeyboardFocus()` 路径调用 `activationRefusal()`，把拒绝原因写进 `qCDebug(lcTlShell)`；锁屏、会话切换、销毁中或 IM 面板都因此被一致性拦截且可诊断。`canActivateSurface()` 保留为 `activationRefusal() == None` 的薄包装。
 
 ### 6.6 刷新时机与批处理
 
@@ -705,7 +711,7 @@ canActivateSurface(surface) = computeSurfaceActivationAllowed()
 | `refreshSurface(surface)` | 刷新单个表面的工作区隐藏、锁屏策略、输入门控 |
 | `refreshWorkspaceModel(model)` | 用 `RootSurfaceContainer::StackingUpdateBlocker` 包裹，遍历 model 表面批量刷新，合并堆叠同步 |
 | `refreshAll()` | 快照 root 表面后逐个刷新；被 `RefreshBlocker` 阻塞时只记录 pending |
-| `canActivateSurface(surface)` | 激活准入纯策略检查 |
+| `activationRefusal(surface)` / `canActivateSurface(surface)` | 激活准入与拒绝原因（`ActivationRefusal`） |
 | `RefreshBlocker` | RAII 合并多次 `refreshAll()`：最外层析构时若 pending 且未 shutdown，执行一次 `refreshAll()` |
 | `shutdown()` | 标记 shuttingDown，拒绝后续刷新 |
 
@@ -984,7 +990,7 @@ JSON 输出在 `getRootUiItems()` 成功时插入 `rootUiItems` 数组；RPC 失
 | 窗口层级不对 / 跑到错误 band | `deriveStackingLayer()` 输入：`surfaceRole`、`isSnapMask`/`isCaptureMask`/`isIMCandidatePanel`、父链角色、`alwaysOnTop/Bottom` | `treeland-debug tree` 看 Layer；检查 `stackingLayer()` / `applyStackingLayer()` |
 | popup 不在父窗口之上 | 父子约束是否登记、父子是否同 band、是否有 inversion 警告 | 日志搜索 `ignoring parent constraint`；检查 `parentSurface()` 与 `setParent()` |
 | 窗口不显示 | `expectedVisible()` 的输入：`hiddenByWorkspace`、锁屏标志、`minimized`、`mapped/splashVisible`、`socketEnabled`、`hasInputPopupParent` | `treeland-debug window` 看状态；检查 `SurfacePolicyCoordinator::refreshSurface()` 是否被调用 |
-| 窗口可见但点不动 / 无法聚焦 | `m_inputAllowed`、`lockScreenActive`、`lockScreenUiVisible`、是否为 IM 候选面板 | 检查 `canActivateSurface()`；确认 `FocusController` 是否在准入处被拦截 |
+| 窗口可见但点不动 / 无法聚焦 | `m_inputAllowed`、`lockScreenActive`、`lockScreenUiVisible`、是否为 IM 候选面板 | 打开 `treeland.shell debug` 看 `Refusing ... policy refused:` 的拒绝原因；对照 `activationRefusal()` |
 | 关闭动画期间断言 / 顺序索引异常 | `SurfaceListModel::orderIndex` 应返回 `-1` 而不是断言 | 检查 wrapper 是否已离开 `StackingOrder`（关闭动画/无 server） |
 | layer panel 的 work area 不对 | 协议层排序、全宽 anchor 权重、`SessionOutput` 是否初始化、active session 的 exclusiveZone | 查看 `arrangeLayerSurfacesNow()` 输入与 `SessionOutput` 所属会话；确认 `LayerShellArrangeCoordinator::flushCount()` |
 | 热插拔崩溃 / 残留脏项 | 是否调用 `discardOutput()`、blocker 是否在最外层正确析构 | 检查 `removeOutput()` / `Output::invalidate()` 路径与协调器 `shutdown()` |
@@ -1082,14 +1088,14 @@ ctest --preset ci -R "test_stacking_order|test_surface_policy|test_layer_shell_a
 | `src/core/stackingorder.h/.cpp` | 层枚举、`deriveStackingLayer`、`StackingBaseOrder`、`StackingConstraints`、`computeDerivedStackingOrder`、`StackingOrder`、`StackingUpdateTransaction` |
 | `src/core/rootsurfacecontainer.h/.cpp` | 场景根、表面增删、堆叠事务回调、输出归属、根级 UI 注册入口、EdgeTilePreview |
 | `src/core/surfacepolicy.h` | 可见性、工作区隐藏、锁屏通道、输入门控、激活准入纯函数 |
-| `src/core/surfacepolicycoordinator.h/.cpp` | 策略刷新协调、`RefreshBlocker`、`canActivateSurface()` |
+| `src/core/surfacepolicycoordinator.h/.cpp` | 策略刷新协调、`RefreshBlocker`、`activationRefusal()` / `canActivateSurface()` |
 | `src/core/rootuiregistry.h/.cpp` | `RootUiRole`、`RootUiSpec` 规范表、`RootUiRegistry` 存活实例与快照 |
 | `src/session/layershellarrange.h` | `LayerArrangeKey` 排序键、`LayerArrangeTransaction` 事务状态机 |
 | `src/session/layershellarrangecoordinator.h/.cpp` | `LayerShellArrangeCoordinator` 两阶段 flush 与 `ArrangeBlocker` |
 | `src/session/sessionoutputmanager.h/.cpp` | `SessionOutput`：每会话 layer 列表、exclusive zone、两轮排布 |
 | `src/surface/surfacewrapper.h/.cpp` | 表面状态、`stackingLayer()`/`applyStackingLayer()`、可见性/输入字段、堆叠操作入口 |
 | `src/surface/surfacelistmodel.h/.cpp` | `SurfaceListModel` 与过滤模型；`orderIndex` 查堆叠表 |
-| `src/core/focuscontroller.cpp` | 激活与键盘焦点入口，调用 `canActivateSurface()` 准入 |
+| `src/core/focuscontroller.cpp` | 激活与键盘焦点入口，调用 `activationRefusal()` 准入并记录拒绝原因 |
 | `src/core/shellhandler.h/.cpp` | 表面创建注册、QuickOverlay 注册、layer band 更新 |
 | `src/lockscreen/` | 锁屏根 UI 创建/销毁、显隐联动 |
 | `src/workspace/` | `Workspace` 纯 QObject、工作区模型 |

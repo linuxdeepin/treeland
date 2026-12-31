@@ -341,19 +341,18 @@ void SurfacePolicyCoordinator::flushDeferredRefreshes()
     drainPendingRefreshes();
 }
 
-const char *SurfacePolicyCoordinator::activationRefusalReason(const SurfaceWrapper *surface) const
+ActivationRefusal SurfacePolicyCoordinator::activationRefusal(const SurfaceWrapper *surface) const
 {
     if (!surface)
-        return nullptr;
+        return ActivationRefusal::None;
     if (m_queue.isShuttingDown())
-        return "policy coordinator shutting down";
+        return ActivationRefusal::ShuttingDown;
     if (!m_server)
-        return "no server";
-    const SurfaceInputPolicyInputs in = makeInputInputs(surface, m_server);
-    return computeSurfaceActivationAllowed(in) ? nullptr : surfaceActivationRefusalReason(in);
+        return ActivationRefusal::NoServer;
+    return computeActivationRefusal(makeInputInputs(surface, m_server));
 }
 
 bool SurfacePolicyCoordinator::canActivateSurface(const SurfaceWrapper *surface) const
 {
-    return activationRefusalReason(surface) == nullptr;
+    return activationRefusal(surface) == ActivationRefusal::None;
 }

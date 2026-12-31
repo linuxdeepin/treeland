@@ -135,34 +135,73 @@ inline constexpr bool computeSurfaceInputAllowed(const SurfaceInputPolicyInputs 
     return in.renderingEnabled && computeSurfaceModeInputAllowed(in);
 }
 
-inline constexpr bool computeSurfaceActivationAllowed(const SurfaceInputPolicyInputs &in)
+// Why an activation was refused. Single source of truth: both
+// computeSurfaceActivationAllowed() and the coordinator's diagnostics derive
+// from computeActivationRefusal(), so the two verdicts cannot drift.
+enum class ActivationRefusal
 {
-    return !in.isIMCandidatePanel && computeSurfaceInputAllowed(in);
-}
+    None,
+    // Coordinator state, never produced by computeActivationRefusal().
+    ShuttingDown,
+    NoServer,
+    IMCandidatePanel,
+    AboutToRemove,
+    RenderingDisabled,
+    LockScreenUiHidden,
+    LockScreenActive,
+};
 
-// Why computeSurfaceActivationAllowed() refused, for diagnostics only. Kept next
-// to the predicate and mirroring its branch order, so the two cannot drift; the
-// consistency check in tests/test_surface_policy walks every input combination.
-inline constexpr const char *surfaceActivationRefusalReason(const SurfaceInputPolicyInputs &in)
+// Reason for refusing activation of a surface described by @p in, or None when
+// it may be activated.
+inline constexpr ActivationRefusal computeActivationRefusal(const SurfaceInputPolicyInputs &in)
 {
     if (in.isIMCandidatePanel)
-        return "IM candidate panel";
+        return ActivationRefusal::IMCandidatePanel;
     if (in.aboutToRemove)
-        return "surface about to be removed";
+        return ActivationRefusal::AboutToRemove;
     if (!in.renderingEnabled)
-        return "rendering disabled (inactive session)";
-    // Mirrors computeSurfaceModeInputAllowed(): a lock surface is allowed exactly
-    // when the lock UI is visible, a privileged overlay always, and anything else
-    // only while the lock screen is inactive. The verdict is asserted to agree for
-    // all 128 input combinations in tests/test_surface_policy; only the message
-    // picked when several conditions fail at once depends on this order.
+        return ActivationRefusal::RenderingDisabled;
+    // A lock surface is allowed exactly when the lock UI is visible, a
+    // privileged overlay always, and anything else only while the lock screen
+    // is inactive.
     if (in.isLockScreenSurface)
-        return in.lockScreenUiVisible ? nullptr : "lock surface while lock UI is hidden";
+        return in.lockScreenUiVisible ? ActivationRefusal::None
+                                      : ActivationRefusal::LockScreenUiHidden;
     if (in.isPrivilegedOverlay)
-        return nullptr;
+        return ActivationRefusal::None;
     if (in.lockScreenActive)
+        return ActivationRefusal::LockScreenActive;
+    return ActivationRefusal::None;
+}
+
+inline constexpr bool computeSurfaceActivationAllowed(const SurfaceInputPolicyInputs &in)
+{
+    return computeActivationRefusal(in) == ActivationRefusal::None;
+}
+
+// Human-readable form of @p refusal, for diagnostics. Returns nullptr for
+// ActivationRefusal::None so callers can test the return value itself.
+inline constexpr const char *activationRefusalText(ActivationRefusal refusal)
+{
+    switch (refusal) {
+    case ActivationRefusal::None:
+        return nullptr;
+    case ActivationRefusal::ShuttingDown:
+        return "policy coordinator shutting down";
+    case ActivationRefusal::NoServer:
+        return "no server";
+    case ActivationRefusal::IMCandidatePanel:
+        return "IM candidate panel";
+    case ActivationRefusal::AboutToRemove:
+        return "surface about to be removed";
+    case ActivationRefusal::RenderingDisabled:
+        return "rendering disabled (inactive session)";
+    case ActivationRefusal::LockScreenUiHidden:
+        return "lock surface while lock UI is hidden";
+    case ActivationRefusal::LockScreenActive:
         return "lock screen active";
-    return nullptr;
+    }
+    return "unknown refusal";
 }
 
 inline constexpr bool computeSurfaceEffectiveEnabled(bool renderingEnabled, bool inputAllowed)

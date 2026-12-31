@@ -21,7 +21,7 @@ private Q_SLOTS:
     void queuePassBudgetOverflowsAndKeepsPending();
     void queueOverflowRetryCoalescesAndIsCapped();
     void queueShutdownRefusesEverything();
-    void activationRefusalReasonMatchesPredicate();
+    void activationRefusalMatchesPredicate();
     void previewingBypassesOnlyTheThreeHidingTerms();
 };
 
@@ -417,11 +417,10 @@ void TestSurfacePolicy::queueShutdownRefusesEverything()
     QVERIFY(!q.hasPendingRefreshAll());
 }
 
-void TestSurfacePolicy::activationRefusalReasonMatchesPredicate()
+void TestSurfacePolicy::activationRefusalMatchesPredicate()
 {
-    // surfaceActivationRefusalReason() exists only for diagnostics, so it must
-    // never disagree with computeSurfaceActivationAllowed() about the verdict.
-    // Walk every combination of the seven inputs instead of hand-picking cases.
+    // computeActivationRefusal() is the single source of truth; the boolean
+    // predicate must be its projection for every input combination.
     for (int mask = 0; mask < 128; ++mask) {
         SurfaceInputPolicyInputs in;
         in.aboutToRemove = mask & 1;
@@ -432,23 +431,31 @@ void TestSurfacePolicy::activationRefusalReasonMatchesPredicate()
         in.isPrivilegedOverlay = mask & 32;
         in.isIMCandidatePanel = mask & 64;
 
+        const ActivationRefusal refusal = computeActivationRefusal(in);
         const bool allowed = computeSurfaceActivationAllowed(in);
-        const char *reason = surfaceActivationRefusalReason(in);
-        QVERIFY2(allowed == (reason == nullptr),
-                 qPrintable(QStringLiteral("mask %1: allowed=%2 reason=%3")
+        QVERIFY2(allowed == (refusal == ActivationRefusal::None),
+                 qPrintable(QStringLiteral("mask %1: allowed=%2 refusal=%3")
                                 .arg(mask)
                                 .arg(allowed)
-                                .arg(QLatin1String(reason ? reason : "(null)"))));
+                                .arg(static_cast<int>(refusal))));
+
+        // Every refusal must render to a non-empty string, and None to null.
+        const char *text = activationRefusalText(refusal);
+        if (refusal == ActivationRefusal::None) {
+            QVERIFY(!text);
+        } else {
+            QVERIFY2(text && text[0] != '\0',
+                     qPrintable(QStringLiteral("mask %1: empty text").arg(mask)));
+        }
     }
 
-    // A refusal must name a reason, never return an empty string.
-    SurfaceInputPolicyInputs refused;
-    refused.renderingEnabled = true;
-    refused.lockScreenActive = true;
-    QVERIFY(!computeSurfaceActivationAllowed(refused));
-    const char *reason = surfaceActivationRefusalReason(refused);
-    QVERIFY(reason);
-    QVERIFY(QLatin1String(reason).size() > 0);
+    // Coordinator-level refusals (never produced by computeActivationRefusal())
+    // must also render.
+    for (ActivationRefusal r :
+         { ActivationRefusal::ShuttingDown, ActivationRefusal::NoServer }) {
+        const char *text = activationRefusalText(r);
+        QVERIFY(text && text[0] != '\0');
+    }
 }
 
 void TestSurfacePolicy::previewingBypassesOnlyTheThreeHidingTerms()
