@@ -151,6 +151,7 @@ FocusScope {
         }
 
         Text {
+            anchors.verticalCenter: parent.verticalCenter
             text: logoProvider.version
             font: D.DTK.fontManager.t6
             color: Qt.rgba(1, 1, 1, 153 / 255)
