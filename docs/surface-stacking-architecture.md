@@ -671,8 +671,8 @@ ActivationRefusal refusal = activationRefusal(surface)
   → canActivateSurface(surface) = (refusal == ActivationRefusal::None)
   → activationRefusalText(refusal) 渲染成日志文案
 
-computeSurfaceActivationAllowed() 是 computeActivationRefusal() 的投影
-（== ActivationRefusal::None），不再单独维护一份判定逻辑。
+激活准入只由 computeActivationRefusal() 判定（== ActivationRefusal::None 即可激活），
+不再另外维护一份布尔谓词。
 ```
 
 `syncRenderingState()` 会调用 `updateEffectiveEnabled()`，因此重新渲染或场景刷新不会错误恢复被策略禁用的表面；`setRenderingEnabled()` 不再重复调用 `updateEffectiveEnabled()`。

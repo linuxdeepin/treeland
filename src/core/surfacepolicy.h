@@ -135,9 +135,8 @@ inline constexpr bool computeSurfaceInputAllowed(const SurfaceInputPolicyInputs 
     return in.renderingEnabled && computeSurfaceModeInputAllowed(in);
 }
 
-// Why an activation was refused. Single source of truth: both
-// computeSurfaceActivationAllowed() and the coordinator's diagnostics derive
-// from computeActivationRefusal(), so the two verdicts cannot drift.
+// Why an activation was refused. Single source of truth: the coordinator's
+// admission check and its diagnostics both derive from computeActivationRefusal().
 enum class ActivationRefusal
 {
     None,
@@ -174,10 +173,6 @@ inline constexpr ActivationRefusal computeActivationRefusal(const SurfaceInputPo
     return ActivationRefusal::None;
 }
 
-inline constexpr bool computeSurfaceActivationAllowed(const SurfaceInputPolicyInputs &in)
-{
-    return computeActivationRefusal(in) == ActivationRefusal::None;
-}
 
 // Human-readable form of @p refusal, for diagnostics. Returns nullptr for
 // ActivationRefusal::None so callers can test the return value itself.

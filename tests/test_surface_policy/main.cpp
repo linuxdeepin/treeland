@@ -205,29 +205,30 @@ void TestSurfacePolicy::lockScreenPolicyChannels()
 
 void TestSurfacePolicy::inputAndActivationPolicyMatrix()
 {
+    constexpr auto kAllowed = ActivationRefusal::None;
     SurfaceInputPolicyInputs normal;
     normal.renderingEnabled = true;
     QVERIFY(computeSurfaceModeInputAllowed(normal));
     QVERIFY(computeSurfaceInputAllowed(normal));
-    QVERIFY(computeSurfaceActivationAllowed(normal));
+    QCOMPARE(computeActivationRefusal(normal), kAllowed);
 
     // Mode gate stays orthogonal to renderingEnabled so switching sessions
     // never leaves a stale m_inputAllowed == false.
     normal.renderingEnabled = false;
     QVERIFY(computeSurfaceModeInputAllowed(normal));
     QVERIFY(!computeSurfaceInputAllowed(normal));
-    QVERIFY(!computeSurfaceActivationAllowed(normal));
+    QCOMPARE(computeActivationRefusal(normal), ActivationRefusal::RenderingDisabled);
 
     // Lock screen blocks normal and layer surfaces.
     normal.renderingEnabled = true;
     normal.lockScreenActive = true;
     QVERIFY(!computeSurfaceModeInputAllowed(normal));
     QVERIFY(!computeSurfaceInputAllowed(normal));
-    QVERIFY(!computeSurfaceActivationAllowed(normal));
+    QCOMPARE(computeActivationRefusal(normal), ActivationRefusal::LockScreenActive);
 
     SurfaceInputPolicyInputs layer = normal;
     QVERIFY(!computeSurfaceModeInputAllowed(layer));
-    QVERIFY(!computeSurfaceActivationAllowed(layer));
+    QCOMPARE(computeActivationRefusal(layer), ActivationRefusal::LockScreenActive);
 
     // LockScreen surface follows lockScreenUiVisible.
     SurfaceInputPolicyInputs lockSurface;
@@ -236,10 +237,10 @@ void TestSurfacePolicy::inputAndActivationPolicyMatrix()
     lockSurface.isLockScreenSurface = true;
     lockSurface.lockScreenUiVisible = true;
     QVERIFY(computeSurfaceModeInputAllowed(lockSurface));
-    QVERIFY(computeSurfaceActivationAllowed(lockSurface));
+    QCOMPARE(computeActivationRefusal(lockSurface), kAllowed);
     lockSurface.lockScreenUiVisible = false;
     QVERIFY(!computeSurfaceModeInputAllowed(lockSurface));
-    QVERIFY(!computeSurfaceActivationAllowed(lockSurface));
+    QCOMPARE(computeActivationRefusal(lockSurface), ActivationRefusal::LockScreenUiHidden);
 
     // Privileged overlay bypasses lock screen.
     SurfaceInputPolicyInputs overlay;
@@ -247,7 +248,7 @@ void TestSurfacePolicy::inputAndActivationPolicyMatrix()
     overlay.lockScreenActive = true;
     overlay.isPrivilegedOverlay = true;
     QVERIFY(computeSurfaceModeInputAllowed(overlay));
-    QVERIFY(computeSurfaceActivationAllowed(overlay));
+    QCOMPARE(computeActivationRefusal(overlay), kAllowed);
 
     // IMCandidatePanel allows pointer input when unlocked, never activates.
     SurfaceInputPolicyInputs imPanel;
@@ -255,11 +256,11 @@ void TestSurfacePolicy::inputAndActivationPolicyMatrix()
     imPanel.isIMCandidatePanel = true;
     QVERIFY(computeSurfaceModeInputAllowed(imPanel));
     QVERIFY(computeSurfaceInputAllowed(imPanel));
-    QVERIFY(!computeSurfaceActivationAllowed(imPanel));
+    QCOMPARE(computeActivationRefusal(imPanel), ActivationRefusal::IMCandidatePanel);
 
     imPanel.lockScreenActive = true;
     QVERIFY(!computeSurfaceModeInputAllowed(imPanel));
-    QVERIFY(!computeSurfaceActivationAllowed(imPanel));
+    QCOMPARE(computeActivationRefusal(imPanel), ActivationRefusal::IMCandidatePanel);
 
     // Removing surface is always disallowed.
     SurfaceInputPolicyInputs removing;
@@ -268,7 +269,7 @@ void TestSurfacePolicy::inputAndActivationPolicyMatrix()
     removing.aboutToRemove = true;
     QVERIFY(!computeSurfaceModeInputAllowed(removing));
     QVERIFY(!computeSurfaceInputAllowed(removing));
-    QVERIFY(!computeSurfaceActivationAllowed(removing));
+    QCOMPARE(computeActivationRefusal(removing), ActivationRefusal::AboutToRemove);
 }
 
 void TestSurfacePolicy::effectiveEnabledCombinesRenderingAndInput()
@@ -432,12 +433,6 @@ void TestSurfacePolicy::activationRefusalMatchesPredicate()
         in.isIMCandidatePanel = mask & 64;
 
         const ActivationRefusal refusal = computeActivationRefusal(in);
-        const bool allowed = computeSurfaceActivationAllowed(in);
-        QVERIFY2(allowed == (refusal == ActivationRefusal::None),
-                 qPrintable(QStringLiteral("mask %1: allowed=%2 refusal=%3")
-                                .arg(mask)
-                                .arg(allowed)
-                                .arg(static_cast<int>(refusal))));
 
         // Every refusal must render to a non-empty string, and None to null.
         const char *text = activationRefusalText(refusal);
