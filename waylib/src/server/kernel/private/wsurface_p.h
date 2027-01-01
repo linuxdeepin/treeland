@@ -29,6 +29,8 @@ public:
     void init();
     void connect();
     void updateOutputs();
+    bool shouldDeferOutputEnter() const;
+    void sendPendingOutputEnters();
     void setBuffer(wlr_buffer *newBuffer);
     void updateBuffer();
     void updateBufferOffset();
@@ -63,6 +65,8 @@ public:
     bool needsFrame = false;
     WBufferUnlockPtr buffer;
     QList<WOutput*> outputs;
+    // Outputs whose enter event waits for the surface to be mapped.
+    QList<WOutput*> pendingOutputs;
     WOutput *framePacingOutput = nullptr;
     QMetaObject::Connection frameDoneConnection;
     QPoint bufferOffset;

@@ -57,6 +57,7 @@ Wayland 线上请求与事件；本文档规定发出请求后，测试必须观
 | [window-transition-unstable-v1](treeland-window-transition-unstable-v1/README.md) | P / I / E | transition rect 进入生产 pending 集合、同 token 覆盖发一次 `closed`、旧 rect 析构不误删新 rect、销毁回收；map 前激活把**未 map** 的目标 arm 成 40×40 带 source surface（同 token 消费、他 token 不受影响），并跟随几何更新、0×0 禁用/重启用、source 清空/重设；激活迟到与无 originating surface 各发一次 `closed`；`invalid_geometry` / `invalid_surface` 协议错误 |
 | [workspace owns-output](treeland-workspace-owns-output/README.md) | E | 双 output 下真实 wrapper 的 `ownsOutput()` 选择：完全落屏跟随所在输出、对半保持当前、多数跟随面积更大的输出、移出后仍有启用输出 |
 | [pointer cursor-surface commit](pointer-cursor-surface-commit/README.md) | E | 指针离开窗口、合成器改用自身光标后，同一轮事件循环内处理客户端对原光标 surface 的 commit：真实 `WSurface::bufferOffset()` 已更新，合成器继续响应且不再显示该 surface |
+| [xdg-toplevel output enter](xdg-toplevel-output-enter/README.md) | P / E | 窗口映射之前不发送 `wl_surface.enter`，但 `preferred_scale` 已到达；映射之前关闭窗口；映射之前移除真实 `WSurface::outputs()` 中的 output 后，只进入剩余的 output |
 | [drm (`wl_drm`)](drm/README.md) | P / V（GPU 条件） | wlroots native global、GBM DMA-BUF 与真实纹理 readback |
 | [input-method-unstable-v2](input-method-unstable-v2/README.md) | P / E | focused text-input 与 input method 的生产状态和编辑回传；disabled 期间创建及复用 popup 的延迟绑定与光标矩形下发；输入法重启后只激活一次；同一 surface 上两个 text input 各激活一次 |
 | [virtual-keyboard-unstable-v1](virtual-keyboard-unstable-v1/README.md) | P / E | 有效 keymap 的真实 seat 与 shortcut 链路 |

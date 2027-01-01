@@ -13,6 +13,8 @@
 
 #include <QDebug>
 
+#include <utility>
+
 WAYLIB_SERVER_BEGIN_NAMESPACE
 
 WSurfacePrivate::WSurfacePrivate(WSurface *qq, wlr_surface *handle)
@@ -64,6 +66,7 @@ void WSurfacePrivate::connect()
 {
     W_Q(WSurface);
     q->listeners()->add(&handle->events.commit, this, &WSurfacePrivate::on_commit);
+    q->listeners()->add(&handle->events.map, this, &WSurfacePrivate::sendPendingOutputEnters);
     q->listeners()->add(&handle->events.map, q, &WSurface::mappedChanged);
     q->listeners()->add(&handle->events.unmap, q, &WSurface::mappedChanged);
     q->listeners()->add(&handle->events.new_subsurface, q,
@@ -94,7 +97,29 @@ void WSurfacePrivate::updateOutputs()
         }
     }
 
+    for (auto *o : std::as_const(pendingOutputs)) {
+        outputs << o;
+        if (!framePacingOutput
+            || framePacingOutput->handle()->refresh < o->handle()->refresh) {
+            framePacingOutput = o;
+        }
+    }
+
     updatePreferredBufferScale();
+}
+
+// GTK 3 loses the size of a new window when enter arrives before the first
+// configure.
+bool WSurfacePrivate::shouldDeferOutputEnter() const
+{
+    return !handle->mapped && wlr_xdg_toplevel_try_from_wlr_surface(handle);
+}
+
+void WSurfacePrivate::sendPendingOutputEnters()
+{
+    const auto pending = std::exchange(pendingOutputs, {});
+    for (auto *output : pending)
+        wlr_surface_send_enter(handle, output->handle());
 }
 
 void WSurfacePrivate::setBuffer(wlr_buffer *newBuffer)
@@ -463,7 +488,10 @@ void WSurface::enterOutput(WOutput *output)
     W_D(WSurface);
     if (d->outputs.contains(output))
         return;
-    wlr_surface_send_enter(handle(), output->handle());
+    if (d->shouldDeferOutputEnter())
+        d->pendingOutputs << output;
+    else
+        wlr_surface_send_enter(handle(), output->handle());
 
     QObject::connect(output, &WOutput::beforeDestroy, this, [this, output] {
         leaveOutput(output);
@@ -502,7 +530,8 @@ void WSurface::leaveOutput(WOutput *output)
     W_D(WSurface);
     if (!d->outputs.contains(output))
         return;
-    wlr_surface_send_leave(handle(), output->handle());
+    if (!d->pendingOutputs.removeOne(output))
+        wlr_surface_send_leave(handle(), output->handle());
 
     output->disconnect(this);
     d->updateOutputs();
