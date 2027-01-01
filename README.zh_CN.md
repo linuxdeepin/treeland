@@ -41,6 +41,19 @@ $ cmake -Bbuild -DWITH_SUBMODULE_WAYLIB=ON
 $ cmake --build build
 ```
 
+## 从 TTY 启动 DDE
+
+安装 Treeland、用户会话入口和 DDE 后，先退出当前用户已有的图形会话。
+用普通用户登录本地 TTY，执行：
+
+```shell
+/usr/bin/treeland-user-wrapper
+```
+
+使用默认启用 DDM 支持的构建。此入口沿用 TTY 的 logind 会话，无需再次经过图形登录界面。
+`dde-session` 将 `XDG_SESSION_ID` 传给用户级 systemd，Treeland 在接受 Wayland 和 XWayland
+连接前激活该用户的桌面。请勿使用 `sudo` 或手动设置会话 ID。
+
 ## 打包
 
 在 *deepin* 桌面发行版进行此软件包的构建，我们还提供了一个 `debian` 目录。若要构建软件包，可参照下面的命令进行构建：

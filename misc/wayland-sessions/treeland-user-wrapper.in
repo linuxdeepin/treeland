@@ -1,5 +1,20 @@
 #!/bin/bash
 
-export TREELAND_RUN_MODE=user
+if [[ $XDG_SESSION_TYPE == tty || ( -z $XDG_SESSION_TYPE && -t 0 ) ]]; then
+    if (( EUID == 0 )) || [[ -z $XDG_SESSION_ID ]]; then
+        echo "Log in on a local TTY as a regular user before starting Treeland." >&2
+        exit 1
+    fi
+    if systemctl --user is-active --quiet graphical-session.target dde-session.target treeland.service; then
+        echo "Log out of the existing graphical session before starting Treeland." >&2
+        exit 1
+    fi
+    unset DISPLAY WAYLAND_DISPLAY DDM_DISPLAY_MANAGER WLR_BACKENDS
+    export XDG_SESSION_TYPE=wayland
+    export XDG_SESSION_DESKTOP=Treeland
+    export XDG_CURRENT_DESKTOP=DDE
+    export DESKTOP_SESSION=treeland-user
+fi
 
-exec ${CMAKE_INSTALL_FULL_BINDIR}/dde-session
+export TREELAND_RUN_MODE=user
+exec "${CMAKE_INSTALL_FULL_BINDIR}/dde-session"

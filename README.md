@@ -42,6 +42,21 @@ $ cmake -Bbuild -DWITH_SUBMODULE_WAYLIB=ON
 $ cmake --build build
 ```
 
+## Start DDE from a TTY
+
+Install Treeland with the default DDM support, its user session entry, and DDE.
+Log out of any graphical session for your account, sign in on a local TTY as
+a regular user, and run the installed wrapper.
+
+```shell
+/usr/bin/treeland-user-wrapper
+```
+
+This reuses your TTY login without a second graphical sign-in. `dde-session`
+forwards `XDG_SESSION_ID` to the systemd user manager. Treeland activates your
+desktop before accepting Wayland and XWayland connections. Avoid `sudo` and
+leave the session ID set by logind unchanged.
+
 ## Packaging
 
 A `debian` folder is provided to build the package under the *deepin* linux desktop distribution. To build the package, use the following command:
